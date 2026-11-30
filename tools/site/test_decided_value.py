@@ -1274,13 +1274,17 @@ def test_the_news_note_is_pinned():
     assert hashlib.sha256(D.news_note(["x"]).encode()).hexdigest() == "3e3515eb868f3a9018f1ab676f5d4ef7675e6a1f6a092f6ec87f7075a5b42c30"
 
 
-def test_the_news_arm_has_room_at_half_its_weekly_allowance_and_above_its_five_hour_floor(monkeypatch):
-    left = {"claude-weekly": 0.50, "claude-5h": 0.60}
+def test_the_news_re_reads_have_room_while_gemini_has_or_else_at_half_sonnets_weekly_allowance(monkeypatch):
+    left = {"gemini-weekly": 0.30, "gemini-5h": 0.90, "claude-weekly": 0.10, "claude-5h": 0.60}
     asked = []
     monkeypatch.setattr(G, "meter", lambda: asked.append(G.ARM) or {k: (left[k], None) for k in left})
     try:
+        G.set_arm("sonnet")
+        assert G.news_arm_has_room() and asked == ["gemini"] and G.ARM == "sonnet"      # Gemini first (operator 2026-11-30); the arm is left as it was
         G.set_arm("gemini")
-        assert G.news_arm_has_room() and asked == ["sonnet"] and G.ARM == "gemini" and G.LOCK.name == "worker.lock"      # asked of Sonnet; the arm is left as it was
+        left.update({"gemini-weekly": 0.01, "claude-weekly": 0.50})
+        asked.clear()
+        assert G.news_arm_has_room() and asked == ["gemini", "sonnet"] and G.ARM == "gemini" and G.LOCK.name == "worker.lock"
         left["claude-weekly"] = 0.49
         assert not G.news_arm_has_room()
         left.update({"claude-weekly": 0.80, "claude-5h": 0.05})
