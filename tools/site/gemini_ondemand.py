@@ -294,6 +294,11 @@ def gemini_call(body, url, timeout):
     if len(line.encode("utf-8")) > AGY_MAX_BYTES:        # for either arm: the request is the same whichever reader takes it
         log(f"{STATE['label']} not sent: {len(line.encode('utf-8'))} bytes is over the limit of {AGY_MAX_BYTES}; its tail would be cut")
         return "infra_fatal", None, f"request of {len(line.encode('utf-8'))} bytes is over the limit of {AGY_MAX_BYTES}"
+    if ARM in CLAUDE_ARMS:
+        # Operator 2026-11-30: "keep 10% of each 5-hour window." The floors were read only before a name starts, and one name takes
+        # about 20 to 28 points of the five-hour window, so a name started with 24% left ran it to nothing (twice on 2026-11-30).
+        # Read before every call, the worker stops within one call of the floor and waits for the window to reset.
+        wait_for_quota()
     detail = ""
     for attempt in (1, 2, 3):
         t0 = time.time()

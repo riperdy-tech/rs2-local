@@ -138,6 +138,27 @@ def test_a_request_over_the_command_lines_limit_is_not_sent(monkeypatch):
     assert G.PROMPT_BYTE_LIMIT < G.AGY_MAX_BYTES < 191_578
 
 
+def test_a_claude_arm_reads_its_floors_before_every_call_and_gemini_does_not(tmp_path, monkeypatch):
+    waited = []
+    monkeypatch.setattr(G, "wait_for_quota", lambda: waited.append(G.ARM))
+    monkeypatch.setattr(G, "log", lambda m: None)
+    for k in ("LOCK", "USAGE"):
+        monkeypatch.setattr(G, k, getattr(G, k))                       # set_arm below repoints them; put back after the test
+    monkeypatch.setattr(G, "SITE", tmp_path)                          # the usage lines go to the test's folder
+    reply = ({"status": "SUCCESS", "response": "ok", "usage": {}}, "")
+    monkeypatch.setattr(G, "_ask_claude", lambda *a: reply)
+    monkeypatch.setattr(G, "_ask_gemini", lambda *a: reply)
+    cur = G.ARM
+    try:
+        G.set_arm("sonnet")
+        assert G.gemini_call({"messages": [{"role": "user", "content": "x"}]}, None, 10)[0] == "reply" and waited == ["sonnet"]
+        G.set_arm("gemini")
+        assert G.gemini_call({"messages": [{"role": "user", "content": "x"}]}, None, 10)[0] == "reply" and waited == ["sonnet"]
+        assert G.ARMS["sonnet"]["floors"]["claude-5h"] == 0.10          # the ten per cent the operator keeps
+    finally:
+        G.set_arm(cur)
+
+
 def test_a_report_left_without_a_value_by_a_cause_fixed_since_is_due_once_also_off_the_list(tmp_path, monkeypatch):
     monkeypatch.setattr(G, "ONDEMAND", tmp_path)
     monkeypatch.setattr(G, "CLAIMS", tmp_path / "claims")
