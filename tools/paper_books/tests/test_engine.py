@@ -359,6 +359,16 @@ def test_missing_map_after_the_series_started_stops(tmp_path):
         W.World(tmp_path, forms).run()
 
 
+def test_formations_with_no_map_after_the_last_mapped_one_end_the_series(tmp_path):
+    forms = [{"T": T1, "book": ["A", "B"]}, {"T": T2, "book": ["A", "B"]}, {"T": T3, "book": ["A", "B"], "map": False}]
+    L, marks = W.World(tmp_path, forms).run()
+    assert [l["formation_T"] for l in L["formations"]] == [T1, T2]
+    assert per(marks, "F", 1)["exit"].startswith("OPEN")                    # the last mapped formation is held, marked open
+    assert marks["formations_not_run"]["formation_T"] == [T3]
+    full = W.World(tmp_path / "full", forms[:2]).run()[1]
+    assert per(full, "F", 1) == per(marks, "F", 1)                           # the same as if the later formation had never been written
+
+
 def test_no_map_yet_gives_nothing(tmp_path):
     forms = [{"T": T1, "book": ["A", "B"], "map": False}]
     L, marks = W.World(tmp_path, forms).run()

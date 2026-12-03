@@ -723,6 +723,13 @@ def run(forward_dir, inputs_dir, ledger_dir, factor_loader=None, prices_dir=None
     type_to_class = {v: k for k, v in json.loads(prereg_raw)["rules"]["Q1"]["event_types"].items()}
     compiled = baseline_b.rules()
     forms = load_formations(forward_dir)
+    # Operator 2026-11-27: no monthly formation is run any more, but the forward ledger still writes a formation line at each month-end.
+    # When every formation after the last contemporaneous one with a map has none, the series ended there: those formations are left
+    # out, the last one stays held and is marked open, and the marks name them. A formation with no map between two with maps still stops.
+    maps = [load_map(inputs_dir, rec)[0] for rec, _ in forms]
+    main_ix = [i for i, m in enumerate(maps) if m is not None and m.get("label") != "retrospective"]
+    not_run = [rec["formation_T"] for rec, _ in forms[main_ix[-1] + 1:]] if main_ix and all(m is None for m in maps[main_ix[-1] + 1:]) else []
+    forms = forms[:len(forms) - len(not_run)]
     px, receipt = load_prices(prices_dir or forward_dir / "prices")
     last_day = date.fromisoformat(max(d for s in px.values() for d in s))
     base_inputs = {"prereg_m3o": sha256_bytes(prereg_raw), "prices": receipt["sha256"]}
@@ -910,6 +917,9 @@ def run(forward_dir, inputs_dir, ledger_dir, factor_loader=None, prices_dir=None
     marks = {"schema": SCHEMA, "asof_price_date": last_day.isoformat(), "price_receipt": receipt, "groups": groups,
              "caveat": "paper only; Yahoo adjusted prices; FB, FQ and FQ_decisions_only are shadow measurement series, F is the paper book "
                        "of record; not_yet_validated: no skill is claimed"}
+    if not_run:
+        marks["formations_not_run"] = {"formation_T": not_run, "note": "no inputs map: the monthly formation is no longer run (operator "
+                                       "2026-11-27); the series ended at the last formation with a map, which is held and marked open"}
     if u_in:
         marks["universe_records"] = {T: u_in[T] for T in sorted(u_in)}
         marks["universe_receipts"] = {T: u_rec[T] for T in sorted(u_rec)}
