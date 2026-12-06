@@ -246,7 +246,7 @@ def test_full_build_order_kinds_and_sections(world):
     assert pk["screener"]["commit"] == world["commit"]
     assert pk["screener"]["verified_row"] == {"run_id": "r-ok", "verdict": "PASS", "pair": "PASS", "output_commit": world["commit"],
                                               "run_updated_at": RUN_UPDATED}          # ruling 5.1: the row as found
-    assert pk["builder_version"] == "m3m.packet.builder.v9" and pk["regime"] == "verified" and "cik_source" not in pk
+    assert pk["builder_version"] == "m3m.packet.builder.v10" and pk["regime"] == "verified" and "cik_source" not in pk
     assert pk["screener"]["stocks_blob_sha"] == git(world["repo"], "rev-parse", f"HEAD:{packet.STOCKS_PATH}")
     assert pk["screener"]["factor_blob_sha"] == git(world["repo"], "rev-parse", f"HEAD:{packet.FACTOR_PATH}")
     assert "Total assets | 84,464 | 76,926" in by["F1"]["text"]                       # the real R4 report, flattened
@@ -515,18 +515,67 @@ def test_section_rules_never_guess():
     assert packet.find_section(lines, r"1(?:\s*(?:and|&|,)\s*2)?", "1", "business") == (0, 2)
 
 
-def test_a_forty_f_cover_document_has_no_sections(world):
+def forty_f_world(world, name, exhibits):
+    """A store where the annual report A10K is a 40-F: a cover document, and its full submission with the given EX-99 exhibits."""
     docs = documents()
     docs[f"{base(A10K)}/tk-20251231.htm"] = b"<html><body><p>FORM 40-F</p><p>Annual Information Form: see Exhibit 99.1.</p></body></html>"
     subs = json.loads(submissions())
     r = subs["filings"]["recent"]
-    i = r["accessionNumber"].index(A10K)
-    r["form"][i] = "40-F"
+    r["form"][r["accessionNumber"].index(A10K)] = "40-F"
     docs[SUBS_URL] = json.dumps(subs).encode()
-    pk = build(world, store=make_store(world["tmp"] / "s40", docs))
+    docs[f"{base(A10K)}/{A10K}.txt"] = eightk_txt(A10K, [("40-F", "tk-20251231.htm", "<p>FORM 40-F</p>"), *exhibits])
+    return make_store(world["tmp"] / name, docs)
+
+
+def aif_html():
+    contents = ("<table><tr><td>GENERAL DEVELOPMENT OF THE BUSINESS</td><td>4</td></tr><tr><td>DESCRIPTION OF THE BUSINESS</td><td>9</td></tr>"
+                "<tr><td>RISK FACTORS</td><td>20</td></tr></table>")
+    return ("<p>Exhibit 99.1</p><p>TEST CO</p><p>ANNUAL INFORMATION FORM</p><p>See the Management's Discussion and Analysis.</p>" + contents
+            + "<p>GENERAL DEVELOPMENT OF THE BUSINESS</p>" + paras("hist", 3000) + "<p>DESCRIPTION OF THE BUSINESS</p><p>AIF_BUSINESS the company mines gold.</p>"
+            + paras("biz", 30000) + "<p>RISK FACTORS</p><p>AIF_RISK the price of gold may fall.</p>" + paras("risk", 40000)
+            + "<p>DIVIDENDS</p>" + paras("div", 2000))
+
+
+def mda_html():
+    return ("<p>Exhibit 99.3</p><p>MANAGEMENT'S DISCUSSION AND ANALYSIS</p><p>MDA_START read with the annual information form and the consolidated "
+            "financial statements.</p>" + paras("mda", 60000))
+
+
+def statements_html():
+    return "<p>Exhibit 99.2</p><p>CONSOLIDATED FINANCIAL STATEMENTS</p><p>See the Management's Discussion and Analysis.</p>" + paras("fs", 60000)
+
+
+def test_a_forty_f_reads_its_annual_sections_from_the_annual_information_form_and_md_and_a_exhibits(world):
+    store = forty_f_world(world, "f40", [("EX-99.1", "aif.htm", aif_html()), ("EX-99.2", "fs.htm", statements_html()),
+                                         ("EX-99.3", "mda.htm", mda_html()), ("EX-99.4", "consent.htm", "<p>Consent to the annual information form.</p>")])
+    pk = build(world, store=store)
+    got = {e["name"]: e for e in pk["evidence"] if e["kind"] == "annual_section"}
+    assert set(got) == {"business", "risk_factors", "mdna"} and not [a for a in pk["annotations"] if a.startswith("section_not_found") and A10K in a]
+    assert got["business"]["text"].startswith("DESCRIPTION OF THE BUSINESS\nAIF_BUSINESS") and "AIF_RISK" not in got["business"]["text"]
+    assert got["risk_factors"]["text"].startswith("RISK FACTORS\nAIF_RISK") and "MDA_START" in got["mdna"]["text"]
+    assert got["business"]["title"] == "40-F EX-99.1 Annual Information Form, Description of the Business"
+    assert got["mdna"]["title"] == "40-F EX-99.3 Management's Discussion and Analysis" and got["mdna"]["source"]["url"] == f"{base(A10K)}/mda.htm"
+    for name, cap in (("business", 20_000), ("risk_factors", 30_000), ("mdna", 30_000)):
+        assert len(got[name]["text"]) <= cap
+
+
+def test_a_forty_f_without_its_exhibits_has_no_sections_and_says_so(world):
+    pk = build(world, store=forty_f_world(world, "f40none", [("EX-99.2", "fs.htm", statements_html())]))
     for name in ("business", "risk_factors", "mdna"):
         assert f"section_not_found: {name} {A10K}" in pk["annotations"]
     assert not [e for e in pk["evidence"] if e["kind"] == "annual_section"]
+
+
+def test_an_exhibit_is_named_by_the_title_on_its_earliest_line():
+    assert packet.exhibit_kind(["MANAGEMENT'S DISCUSSION AND ANALYSIS", "Read with the Annual Information Form."]) == "mdna"
+    assert packet.exhibit_kind(["Contents", "ANNUAL INFORMATION FORM", "Management's Discussion and Analysis"]) == "aif"
+    assert packet.exhibit_kind(["Consolidated Financial Statements", "Management's discussion and analysis"]) == "statements"
+    assert packet.exhibit_kind(["Code of conduct"]) is None
+    long = filler("x", 1600)
+    lines = ["DESCRIPTION OF THE BUSINESS | 9", "RISK FACTORS", "Short.", "BUSINESS OF THE COMPANY", long, "RISK FACTORS", long]
+    assert packet.aif_section(lines, "business") == (3, 5)              # a contents row has a page number; the fallback heading is taken
+    assert packet.aif_section(lines, "risk_factors") == (5, 7)          # the first heading with too little after it is a contents entry
+    assert packet.aif_section(["RISK FACTORS", "Short."], "risk_factors") is None
 
 
 # ---- the bytes and the resolver ----------------------------------------------------------------------------------------------------
@@ -967,7 +1016,7 @@ def test_an_archival_packet_needs_no_verified_record_and_records_the_regime(worl
     pk = build_a(world)
     v = build(world)
     sh = pk["screener"]
-    assert pk["regime"] == ARCH and v["regime"] == "verified" and pk["builder_version"] == "m3m.packet.builder.v9"
+    assert pk["regime"] == ARCH and v["regime"] == "verified" and pk["builder_version"] == "m3m.packet.builder.v10"
     assert pk["cik_source"] == "cik_map" and pk["cik"] == CIK
     assert sh["regime"] == ARCH and sh["screener_commit_verified"] is False and sh["verified_row"] is None
     assert sh["commit_time_utc"] == "2026-10-01T00:00:00Z" and sh["commit"] == world["commit"]
@@ -1136,7 +1185,7 @@ def gc_store(w, name, tenk=None, tenq=None):
 
 
 def test_builder_v6_constants():
-    assert packet.BUILDER_VERSION == "m3m.packet.builder.v9" and packet.GC_CAP == 6_000 and packet.OTHER_8K_CAP == 4_000
+    assert packet.BUILDER_VERSION == "m3m.packet.builder.v10" and packet.GC_CAP == 6_000 and packet.OTHER_8K_CAP == 4_000
 
 
 def test_the_going_concern_note_follows_the_sections_of_its_filing_with_a_paragraph_each_side(world):
@@ -1354,7 +1403,7 @@ def test_builder_v9_sec_only_packet_has_the_same_sec_evidence_and_its_own_s0(wor
     """K2 v0.2 ruling 2: archival_sec_only_v1 reads no screener commit; its S0 is the caller's row, told as no screener record; every
     SEC slot is identical to the verified regime's build over the same store."""
     pk, v = build_s(world), build(world)
-    assert pk["regime"] == packet.REGIME_SEC_ONLY and pk["builder_version"] == "m3m.packet.builder.v9" and pk["cik_source"] == "argument"
+    assert pk["regime"] == packet.REGIME_SEC_ONLY and pk["builder_version"] == "m3m.packet.builder.v10" and pk["cik_source"] == "argument"
     sh = pk["screener"]
     assert sh["commit"] is None and sh["s0_source"] == "sec_and_price_at_T" and sh["verified_row"] is None and len(sh["s0_row_sha256"]) == 64
     s0 = pk["evidence"][0]

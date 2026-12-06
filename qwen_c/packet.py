@@ -105,7 +105,8 @@ from sec_primary import _is_text_exhibit, _items_list, _split_documents, _units,
 from qwen_c import sec_store
 
 CONTRACT = "m3m.packet.v1"
-BUILDER_VERSION = "m3m.packet.builder.v9"      # v9 2026-11-07 K2 v0.2 ruling 2: regime archival_sec_only_v1 (S0 from SEC and the price at T);
+BUILDER_VERSION = "m3m.packet.builder.v10"     # v10 2026-12-06: a 40-F's annual sections come from its exhibits (forty_f_sections);
+                                               # v9 2026-11-07 K2 v0.2 ruling 2: regime archival_sec_only_v1 (S0 from SEC and the price at T);
                                                # v8 2026-11-07 audit B: the six_k slot (a 20-F/40-F filer's 6-Ks after its annual report);
                                                # v7 2026-10-29: gc_notes outside TOTAL_CAP, so they never push out an 8-K (CROSS_CHECK_O 6a);
                                                # v6 2026-10-29: the going-concern note, the 8-K body shared across its listed items (WO_N6);
@@ -637,7 +638,9 @@ SECTIONS = {
     "10-Q": [("quarterly_mdna", r"2", "2", _MDNA, "Part I Item 2 Management's Discussion and Analysis", 15_000),
              ("quarterly_risk_factors", r"1[Aa]", "1A", r"risk\s+factors", "Part II Item 1A Risk Factors", 8_000)],
 }
-SECTIONS["40-F"] = SECTIONS["10-K"]           # a 40-F's annual information form and MD&A are exhibits: its primary document finds none
+SECTIONS["40-F"] = [(name, None, None, None, label, cap) for name, label, cap in (
+    ("business", "Annual Information Form, Description of the Business", 20_000), ("risk_factors", "Annual Information Form, Risk Factors", 30_000),
+    ("mdna", "Management's Discussion and Analysis", 30_000))]   # read from the exhibits (forty_f_sections), not from item headings
 _RISK_3D = re.compile(r"^\s*(?:(?i:item)\s*)?(?:3\s*\.?\s*)?D\s*[.:\-—–]?\s*\|?\s*(?i:risk\s+factors)\s*(?:\|\s*\d+\s*)?$")
 
 
@@ -690,7 +693,67 @@ def find_section(lines, num, own, title):
     return None
 
 
+# -- a 40-F's annual sections. Its primary document is a cover and a list of exhibits: the annual information form (business, risk
+# factors) and the MD&A are EX-99 exhibits, in no fixed order (found 2026-12-06: all five 40-F filers had no annual section in their
+# packets). Each long EX-99 document is named by the first of three titles it carries; the MD&A exhibit is read from its start.
+
+_DOC_TITLES = (("mdna", re.compile(_MDNA + r"\s+(?:and|&)\s+analysis", re.I)), ("aif", re.compile(r"annual\s+information\s+form", re.I)),
+               ("statements", re.compile(r"consolidated\s+financial\s+statements|statements?\s+of\s+financial\s+position", re.I)))
+EXHIBIT_MIN_CHARS = 50_000      # an annual information form, an MD&A or financial statements; a consent or a certification is far shorter
+_AIF_HEADINGS = {"business": [r"(?:general\s+)?description\s+of\s+(?:the\s+)?(?:\w+\s+)?business|narrative\s+description(?:\s+of\s+the\s+business)?",
+                              r"business\s+of\s+the\s+company|general\s+development\s+of\s+(?:the\s+)?business"],     # in order of preference
+                 "risk_factors": [r"risk\s+factors"]}
+
+
+def exhibit_kind(lines):
+    """'mdna', 'aif' or 'statements': the title found on the earliest line of a document (an MD&A cites the annual information form
+    further down, and the form cites the MD&A), or None."""
+    hits = [(next((i for i, l in enumerate(lines) if r.search(l)), None), k) for k, r in _DOC_TITLES]
+    hits = [(i, n, k) for n, (i, k) in enumerate(hits) if i is not None]
+    return min(hits)[2] if hits else None
+
+
+def aif_section(lines, name):
+    """(start, end) of a section of an annual information form, or None. A heading is a whole line (no page number: a contents row has
+    one); the section is the first such heading whose text before the next heading of any section is at least TOC_MIN_CHARS, preferring
+    the first pattern of the section's list; it ends at the next heading of another section, else at the document's end."""
+    heads = {n: [re.compile(r"^\W*(?:" + p + r")\W*$", re.I) for p in ps] for n, ps in _AIF_HEADINGS.items()}
+    every = [i for i, l in enumerate(lines) if any(r.match(l) for rs in heads.values() for r in rs)]
+    for r in heads[name]:
+        for i in (i for i, l in enumerate(lines) if r.match(l)):
+            nxt = next((j for j in every if j > i), len(lines))
+            if sum(len(l) + 1 for l in lines[i + 1:nxt]) >= TOC_MIN_CHARS:
+                other = next((j for j in every if j > i and not any(x.match(lines[j]) for x in heads[name])), len(lines))
+                return i, other
+    return None
+
+
+def forty_f_sections(cik, row, fetch, kind, notes):
+    """The annual sections of a 40-F from its full submission: business and risk factors from the annual information form exhibit
+    (aif_section), the MD&A from its exhibit. A section not found is annotated section_not_found, as for any annual report."""
+    url = f"{_base(cik, row['accession'])}/{row['accession']}.txt"
+    raw = _submission(fetch, url, row, notes, "annual")
+    docs = {}
+    for dtype, fname, text, _ in (_split_documents(_decode(raw), with_description=True) if raw is not None else []):
+        if dtype.upper().startswith("EX-99") and len(text) >= EXHIBIT_MIN_CHARS:
+            lines = doc_lines(text)
+            docs.setdefault(exhibit_kind(lines), (dtype, fname, text, lines))
+    out = []
+    for name, _, _, _, label, cap in SECTIONS["40-F"]:
+        doc = docs.get("mdna" if name == "mdna" else "aif")
+        hit = None if doc is None else (0, len(doc[3])) if name == "mdna" else aif_section(doc[3], name)
+        if hit is None:
+            notes.append(f"section_not_found: {name} {row['accession']}")
+            continue
+        dtype, fname, text, lines = doc
+        out.append(_evidence(kind, name, f"{row['form']} {dtype} {label}", row, f"{_base(cik, row['accession'])}/{fname}", text.encode("utf-8"),
+                             canonical(prefix_text(canonical("\n".join(lines[hit[0]:hit[1]])), cap))))
+    return out
+
+
 def _sections(cik, row, fetch, kind, notes):
+    if row["form"] == "40-F":
+        return forty_f_sections(cik, row, fetch, kind, notes)
     if not row.get("primary_document"):
         for name, *_ in SECTIONS[row["form"]]:
             notes.append(f"section_not_found: {name} {row['accession']}")
