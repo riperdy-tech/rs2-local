@@ -32,7 +32,8 @@ report says which inputs cite a press report (`news_read.in_value`). The older m
 HELD NAMES (operator 2026-11-27; stocks-workspace/docs/PLAN_held_names_monitor_2026-11-27.md). A stock is held when the published overlay
 rates it BUY (held(): the AI book holds every such stock). For held names only, and by code alone (held_signals, between check and act):
 an 8-K with a critical item filed since the stock's report is a SERIOUS warning, and a large price move is a warning that is not serious
-(told and shown; it queues no re-read). In act() a held stock whose warning is worse or unclear is queued ahead of every other stock,
+(told and shown; it queues no re-read). A fall of PRICE_FALL against SPY since the stock was last read is a SERIOUS warning (operator
+2026-12-06): it queues a re-read, a re-check of the value; it never sells. In act() a held stock whose warning is worse or unclear is queued ahead of every other stock,
 inside the same daily cap, and the message leads with held stocks. Every warning records whether the stock was held. The screener's AI
 book does not enter a stock that is under review; a held stock stays.
 
@@ -96,6 +97,13 @@ CRITICAL_ITEMS = {"1.02": "a material agreement was terminated", "1.03": "bankru
 assert set(CRITICAL_ITEMS) == set(M.P0_ITEMS)
 PRICE_MOVE_QUIET_DAYS = 7         # one warning a move: the 5-session rule fires again on each day of the same move. Replay 2026-11-27 on the 66 held
                                   # stocks, 12 months: 471 trigger days, 257 moves (about one a session day over the whole book); 13 critical 8-Ks
+PRICE_FALL = 0.20                 # operator 2026-12-06 ("test the threshold and implement a safety net"). Backtest on the 273 analysed stocks, 3 years
+                                  # (scratch/news_replay/drop_backtest*.py): after a 20% fall against SPY since the last read the chance of a further
+                                  # 25% loss against SPY in 63 sessions is 14.6% against 7.4% for any stock-day (40%: 5.6% against 1.7%); the mean is not
+                                  # lower (the fall marks risk, not a trend). About 0.18 a day across 61 held stocks, 1.3 on the busiest day, inside the
+                                  # cap. A one-session shock carries little (8.4%) and fires on 19 of 61 held stocks on a market-wide day: it stays a
+                                  # warning that is not serious. Measured against SPY so that a market-wide fall does not re-read the whole book.
+MARKET = "SPY"
 GATHER_BATCH, GATHER_PAUSE_S = 26, 300      # the B2 gather's pacing: SearXNG suspended an engine asked too fast (2026-10-02)
 ARTICLE_MIN = 600                 # a fetched page shorter than this is not an article
 EVIDENCE_ROWS, EVIDENCE_CHARS = 6, 6000     # press reports handed to a re-read, and the characters of an article kept (qwen_c.news_packet caps the total)
@@ -591,15 +599,34 @@ def critical_filings(ticker, since, now, get=None, ciks=None):
     return [x[1:] for x in sorted(out)]
 
 
+def fall_since_read(closes, market, day):
+    """The stock's change against the market since the close of `day` (the last session on or before it) to its newest close, and its own
+    change, as (relative, own); None when either has no close on or before `day`, the market has no close on the stock's dates, or a close
+    is not positive. `closes` and `market`: [{"date", "close"}], oldest first."""
+    mk = {c["date"]: c["close"] for c in market}
+    before = [c for c in closes if c["date"] <= day and c["date"] in mk]
+    last = closes[-1] if closes else None
+    if not before or last is None or last["date"] not in mk:
+        return None
+    ref = before[-1]
+    if min(ref["close"], last["close"], mk[ref["date"]], mk[last["date"]]) <= 0:
+        return None
+    own = last["close"] / ref["close"] - 1
+    return (1 + own) / (mk[last["date"]] / mk[ref["date"]]) - 1, own
+
+
 def held_signals(now=None, filings=None, prices=None):
-    """The two signals of the plan's C and D, for held names only; each new one is appended to the warnings log. Returns {held, filing_events,
-    price_moves, errors}.
+    """The three signals of the plan's C and D and of the price-fall re-read, for held names only; each new one is appended to the warnings
+    log. Returns {held, filing_events, price_moves, price_falls, errors}.
     C, a critical 8-K since the stock's report: a SERIOUS warning (direction unclear: code names the item, it does not judge it), so act()
     tells it and queues the re-read, which reads that filing (filed_since finds it).
     D, a large price move on the newest completed session (M.price_signal: 3 standard deviations of the 60 sessions before, or 20% over 5
     sessions): a warning that is NOT serious (H4: told and shown, no re-read by itself; with no filing and no news there is nothing new
-    to read), and none within PRICE_MOVE_QUIET_DAYS days of the stock's last one. A stock whose list or prices cannot be read is logged
-    and left for the next morning."""
+    to read), and none within PRICE_MOVE_QUIET_DAYS days of the stock's last one.
+    E, a fall of PRICE_FALL or more against MARKET since the close of the day the stock was last read (fall_since_read): a SERIOUS warning,
+    direction worse, one a report (a re-read makes a new report, so a further fall can raise another). act() queues the re-read like any
+    held stock's: the value is checked again on the filings and the press reports of the last days; nothing is sold.
+    A stock whose list or prices cannot be read is logged and left for the next morning; so are the falls when the market's cannot."""
     now = now or datetime.now(timezone.utc)
     filings, prices = filings or critical_filings, prices or M.yf_prices
     reps = reports()
@@ -610,8 +637,15 @@ def held_signals(now=None, filings=None, prices=None):
     moved = {w["ticker"] for w in log_rows if w.get("kind") == "price_move" and w["day"] > quiet}
     stocks = stock_rows()
     day = today_utc(now)
-    out = {"held": len(names), "filing_events": [], "price_moves": [], "errors": []}
+    out = {"held": len(names), "filing_events": [], "price_moves": [], "price_falls": [], "errors": []}
     new = []
+    market = None
+    if names:
+        try:
+            market = prices(MARKET, now)["closes"]
+        except Exception as e:  # noqa: BLE001
+            out["errors"].append(MARKET)
+            log(f"held: {MARKET} prices not read, no fall checked ({type(e).__name__}: {str(e)[:120]})")
     for t in names:
         rep = reps[t]
         try:
@@ -639,6 +673,17 @@ def held_signals(now=None, filings=None, prices=None):
                 if w["id"] not in have:
                     new.append(w)
                     out["price_moves"].append(t)
+            fall = fall_since_read(pr["closes"], market, rep["date"][:10]) if market else None
+            if market and fall is None:
+                log(f"held {t}: no fall checked (no close of the stock and {MARKET} on or before {rep['date'][:10]} and at its newest close)")
+            if fall and fall[0] <= -PRICE_FALL:
+                w = code_warning(t, day, "price_fall", rep["date"], True, "worse",
+                                 f"The price fell {-fall[0]:.0%} against {MARKET} ({fall[1]:+.0%} on its own) from the close of the day the stock was last "
+                                 f"read ({rep['date'][:10]}) to {pr['closes'][-1]['date']}. Code found it; the re-read checks the value again.",
+                                 f"Price fell {-fall[0]:.0%} against the market since the last read", rep, stocks)
+                if w["id"] not in have:
+                    new.append(w)
+                    out["price_falls"].append(t)
         except Exception as e:  # noqa: BLE001
             out["errors"].append(t)
             log(f"held {t}: prices not read ({type(e).__name__}: {str(e)[:120]})")
@@ -647,7 +692,8 @@ def held_signals(now=None, filings=None, prices=None):
         with WARNINGS.open("a", encoding="utf-8") as f:
             for w in new:
                 f.write(json.dumps(w, ensure_ascii=False) + "\n")
-    log(f"held: {out['held']} held names, critical filings {out['filing_events']}, price moves {out['price_moves']}, not read {sorted(set(out['errors']))}")
+    log(f"held: {out['held']} held names, critical filings {out['filing_events']}, price moves {out['price_moves']}, falls since the last read "
+        f"{out['price_falls']}, not read {sorted(set(out['errors']))}")
     return out
 
 

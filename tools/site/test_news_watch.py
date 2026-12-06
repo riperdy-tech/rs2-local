@@ -564,7 +564,7 @@ def test_held_signals_raise_a_serious_warning_for_a_critical_filing_and_a_plain_
         c = closes(75.0)
         return {"closes": c, "expected_session": c[-1]["date"]}
     out = N.held_signals(now=NOW, filings=filings, prices=prices)
-    assert asked == ["AAA"] and out == {"held": 1, "filing_events": ["AAA"], "price_moves": ["AAA"], "errors": []}       # the stock not held is not looked at
+    assert asked == ["AAA"] and out == {"held": 1, "filing_events": ["AAA"], "price_moves": ["AAA"], "price_falls": [], "errors": []}       # the stock not held is not looked at
     f, m = N.warnings_log()
     assert (f["kind"], f["serious"], f["direction"], f["reader"], f["held"], f["quote"], f["touches"]) == ("filing_event", True, "unclear", "code", True, None, [])
     assert "item 2.06, a material impairment; item 4.02, earlier financial statements are not to be relied on" in f["why"] and "CIK=0000000001" in f["url"]
@@ -588,7 +588,7 @@ def test_a_quiet_price_a_lagging_quote_and_an_unreadable_source_raise_nothing(ho
     def broken(*a):
         raise OSError("unreachable")
     out = N.held_signals(now=NOW, filings=broken, prices=broken)
-    assert out["errors"] == ["AAA", "AAA"] and N.warnings_log() == []
+    assert out["errors"] == ["SPY", "AAA", "AAA"] and N.warnings_log() == []
 
 
 def test_a_readers_warning_says_whether_the_stock_was_held_and_the_record_keeps_it(home, monkeypatch):
@@ -641,3 +641,56 @@ def test_the_cap_is_ten_while_the_reader_for_news_has_room_and_three_when_it_has
     assert out["queued"] == names[:10] and out["over_cap"] == names[10:] and "Over today's cap of 10, taken on a later day: S10, S11" in told[0]
     later = datetime(2026, 11, 26, 21, 0, tzinfo=timezone.utc)
     assert N.act(now=later, notify=never, enqueue=lambda w, hit: True, filed=lambda t, since, now: None)["queued"] == names[10:]      # the fixture's cap of 3 covers the two left
+
+
+def series(*pts):
+    return [{"date": d, "close": c} for d, c in pts]
+
+
+def test_the_fall_since_the_last_read_is_measured_against_the_market_from_the_close_of_the_read_day():
+    stock = series(("2026-11-06", 50.0), ("2026-11-09", 40.0), ("2026-11-10", 30.0), ("2026-11-24", 21.0))
+    market = series(("2026-11-06", 100.0), ("2026-11-09", 100.0), ("2026-11-10", 100.0), ("2026-11-24", 70.0))
+    rel, own = N.fall_since_read(stock, market, "2026-11-10")
+    assert round(own, 6) == -0.3 and round(rel, 6) == 0.0                     # the market fell as much: no fall against it
+    rel, own = N.fall_since_read(stock, market, "2026-11-08")                  # read on a weekend: the Friday close is the reference
+    assert round(own, 6) == -0.58 and round(rel, 6) == -0.4
+    assert N.fall_since_read(stock, market, "2026-11-01") is None              # no close on or before the read day
+    assert N.fall_since_read(stock, market[:-1], "2026-11-10") is None         # the market has no close on the stock's newest date
+    assert N.fall_since_read(series(("2026-11-06", 0.0), ("2026-11-24", 1.0)), market, "2026-11-06") is None   # 0.0 is a close, not a base
+
+
+def test_a_held_stocks_fall_against_the_market_since_its_last_read_is_serious_once_a_report_and_queues_a_re_read(home, monkeypatch):
+    acting(home, monkeypatch, ["AAA", "BBB"])
+    holding(monkeypatch, "AAA", "BBB")
+    none = lambda t, since, now: []                                                  # noqa: E731
+    flat = [("2026-11-%02d" % d, 100.0) for d in range(3, 26)]
+    paths = {"SPY": flat, "AAA": flat[:-1] + [("2026-11-25", 79.0)], "BBB": flat[:-1] + [("2026-11-25", 81.0)]}
+
+    def prices(t, now):
+        return {"closes": series(*paths[t]), "expected_session": "2026-11-25"}
+    out = N.held_signals(now=NOW, filings=none, prices=prices)
+    assert out["price_falls"] == ["AAA"] and out["errors"] == []                     # 21% down; 19% is not 20%
+    w = [x for x in N.warnings_log() if x["kind"] == "price_fall"]
+    assert len(w) == 1 and (w[0]["ticker"], w[0]["serious"], w[0]["direction"], w[0]["reader"]) == ("AAA", True, "worse", "code")
+    assert "fell 21% against SPY (-21% on its own) from the close of the day the stock was last read (2026-11-10)" in w[0]["why"]
+    assert N.held_signals(now=NOW, filings=none, prices=prices)["price_falls"] == []    # one a report
+    queued = []
+    N.act(now=NOW, notify=lambda text: True, enqueue=lambda w, hit: queued.append((w["ticker"], w["kind"])) or True, filed=lambda t, since, now: None)
+    assert queued == [("AAA", "price_fall")]
+    assert N.evidence_rows("AAA", "2026-11-25T21:00:00Z", fetch=never, log_rows=N.warnings_log()) == ([], [])   # no press report to hand on
+    # the re-read makes a new report: the reference is that day's close, and only a further fall raises another
+    monkeypatch.setattr(N, "reports", lambda: {"AAA": report("AAA", date="2026-11-25T22:00:00Z"), "BBB": report("BBB")})
+    assert N.held_signals(now=NOW, filings=none, prices=prices)["price_falls"] == []
+
+
+def test_the_market_price_unread_checks_no_fall_and_says_so(home, monkeypatch):
+    holding(monkeypatch, "AAA")
+    none = lambda t, since, now: []                                                  # noqa: E731
+
+    def prices(t, now):
+        if t == "SPY":
+            raise OSError("unreachable")
+        return {"closes": series(("2026-11-09", 100.0), ("2026-11-25", 50.0)), "expected_session": "2026-11-25"}
+    out = N.held_signals(now=NOW, filings=none, prices=prices)
+    assert out["errors"] == ["SPY"] and out["price_falls"] == []
+    assert "SPY prices not read, no fall checked" in N.LOG.read_text(encoding="utf-8")
