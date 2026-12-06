@@ -1097,6 +1097,39 @@ def test_a_request_too_long_even_with_no_note_is_a_no_call_and_is_not_sent(tmp_p
     assert res["status"] == "no_call" and res["reason"] == "request_too_long" and sent == [] and qwen_site.NO_VALUE["request_too_long"]
 
 
+def _build_retry(p, rt):
+    return _build(p) + ([{"role": "assistant", "content": rt[0]}, {"role": "user", "content": "fix: " + "; ".join(rt[1])}] if rt else [])
+
+
+def test_a_repair_turn_over_the_limit_loses_the_start_of_the_previous_reply_and_keeps_its_end(monkeypatch):
+    prior = "- [t1] one\n- [t2] two"
+    prev = "thinking " * 200 + "```json\n{\"inputs\": 1}\n```"
+    whole = sum(len(m["content"].encode("utf-8")) for m in _build_retry(prior, (prev, ["bad"])))
+    monkeypatch.setattr(runner, "PROMPT_BYTE_LIMIT", None, raising=False)
+    assert D.fitted_retry(_build_retry, prior, (prev, ["bad"]))[0] == _build_retry(prior, (prev, ["bad"]))
+    monkeypatch.setattr(runner, "PROMPT_BYTE_LIMIT", whole - 500, raising=False)
+    msgs, cut, fits = D.fitted_retry(_build_retry, prior, (prev, ["bad"]))
+    kept = msgs[2]["content"]
+    assert fits and sum(len(m["content"].encode("utf-8")) for m in msgs) <= whole - 500
+    assert kept.startswith(D.PREV_CUT) and kept.endswith("```json\n{\"inputs\": 1}\n```") and len(kept) < len(prev)
+    assert msgs[3]["content"] == "fix: bad" and msgs[1]["content"].endswith("\nTASK")
+    first = sum(len(m["content"].encode("utf-8")) for m in _build(prior))
+    monkeypatch.setattr(runner, "PROMPT_BYTE_LIMIT", first - 50, raising=False)      # too long with no note and no previous reply
+    assert D.fitted_retry(_build_retry, prior, (prev, ["bad"]))[2] is False
+
+
+def test_a_second_seed_whose_repair_turn_is_long_still_gets_its_value(tmp_path, monkeypatch):
+    packet, b, bar, sent, _ = arrange(tmp_path, monkeypatch, ["no json here " * 2000, reply()])
+    monkeypatch.setattr(runner, "PROMPT_BYTE_LIMIT", None, raising=False)
+    res = run(tmp_path, packet)
+    assert res["status"] == "ok" and len(sent) == 2
+    size1 = sum(len(m["content"].encode("utf-8")) for m in sent[0])
+    packet, b, bar, sent, _ = arrange(tmp_path, monkeypatch, ["no json here " * 2000, reply()])
+    monkeypatch.setattr(runner, "PROMPT_BYTE_LIMIT", size1 + 1000, raising=False)    # the first request fits; the whole first reply would not
+    res = run(tmp_path, packet, seed=3000)
+    assert res["status"] == "ok" and sent[1][2]["content"].startswith(D.PREV_CUT)
+
+
 def test_the_notes_left_out_are_recorded_on_the_attempt(tmp_path, monkeypatch):
     packet, b, bar, sent, _ = arrange(tmp_path, monkeypatch, [reply(), reply()])
     monkeypatch.setattr(runner, "PROMPT_BYTE_LIMIT", None, raising=False)

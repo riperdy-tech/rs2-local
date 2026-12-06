@@ -282,7 +282,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     texts["REC"] = rec_text
     attempts, retry, out = [], None, None
     for n in (1, 2):
-        msgs, left_out, fits = D.fitted(lambda p: messages(shown, rec_text, p, retry, note), prior)
+        msgs, left_out, fits = D.fitted_retry(lambda p, rt: messages(shown, rec_text, p, rt, note), prior, retry)
         if not fits:
             return D.too_long(result, run_dir, attempts)
         t0 = time.monotonic()

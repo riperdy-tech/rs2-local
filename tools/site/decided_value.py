@@ -190,6 +190,25 @@ def fitted(build, prior):
     return msgs, cut, size(msgs) <= limit
 
 
+PREV_CUT = "(the start of this reply is left out for length)\n"
+
+
+def fitted_retry(build, prior, retry):
+    """fitted() for a request that may carry the repair turn; `build(prior text, retry)` gives the messages. The repair turn carries the whole
+    previous reply, and a long reply to a long request can push the repair over the limit when the first request fit (2026-12-04: a valuation's
+    second seed lost a value that its first seed gave, as `request_too_long`). Then, once every note of the prior read is out, the previous reply
+    loses its start until the request fits: the JSON the repair asks to keep is at its end. Too long even with nothing of it left: fits is False."""
+    msgs, cut, fits = fitted(lambda p: build(p, retry), prior)
+    if fits or not retry:
+        return msgs, cut, fits
+    prev, problems = retry
+    over = sum(len(m["content"].encode("utf-8")) for m in msgs) - runner.PROMPT_BYTE_LIMIT
+    raw = prev.encode("utf-8")
+    keep = len(raw) - over - len(PREV_CUT.encode("utf-8"))
+    short = PREV_CUT + (raw[-keep:].decode("utf-8", errors="ignore") if keep > 0 else "")
+    return fitted(lambda p: build(p, (short, problems)), prior)
+
+
 def too_long(result, run_dir, attempts):
     """The no-call of a request that does not fit the reader's channel even with no note of the prior read."""
     result.update(status="no_call", reason="request_too_long", attempts=attempts,
@@ -794,7 +813,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     texts["REC"] = rec_text
     attempts, retry, out, extra = [], None, None, None
     for n in (1, 2):
-        msgs, left_out, fits = fitted(lambda p: messages(shown, rec_text, p, retry, V.TASK if V else None, note), prior)
+        msgs, left_out, fits = fitted_retry(lambda p, rt: messages(shown, rec_text, p, rt, V.TASK if V else None, note), prior, retry)
         if not fits:
             return too_long(result, run_dir, attempts)
         t0 = time.monotonic()
