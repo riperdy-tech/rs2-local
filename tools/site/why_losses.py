@@ -10,9 +10,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from qwen_c import contract, runner, tasks  # noqa: E402
+from datetime import date  # noqa: E402
 
-WHY_LOSSES_VERSION = "why_losses.v1 2026-11-18 WO_NC5"
+from qwen_c import contract, packet as P, runner, sec_store, tasks  # noqa: E402
+
+WHY_LOSSES_VERSION = "why_losses.v2 2026-12-06 loss years"   # v2: the MD&A of each loss year the packet's annual report does not cover; v1 2026-11-18 WO_NC5
 UNEXPLAINED = "loss_record_unexplained"
 # cause id: (label shown with a valued name, reason of the no call or None when the name is valued)
 MENU = {"divested_business": ("the losses came from a business since sold, closed or reported as discontinued", None),
@@ -33,6 +35,64 @@ QUESTION = """QUESTION. Using only the evidence above, say why the profit record
 Answer only from the evidence given. Quote verbatim: every quote must be copied exactly, character for character, from the item it cites. If the evidence does not say which cause applies, choose cannot_tell; do not guess.
 
 Reply with one JSON object and nothing else: {"cause": "<one id above>", "explanation": "<one or two plain sentences>", "quotes": [{"id": "<evidence item id, for example F2>", "quote": "<exact text copied from that item>"}]}. Give at least one quote."""
+
+
+# v2 (operator 2026-12-06, "we shouldn't have any technical failure"): the packet holds one annual report, whose MD&A compares its own
+# year with the one before. A loss two or more years older was never in front of the reader, so it could only answer cannot_tell (a name
+# whose loss came from a 2023 impairment, read from its 2025 report). Each such loss year's own annual report is now read for its MD&A.
+LOSS_YEARS_MAX = 2              # the newest uncovered loss years read
+LOSS_YEAR_CAP = 20_000          # characters of each one's MD&A
+COVERS_DAYS = 400               # an annual report's MD&A covers fiscal years ending this many days before its own period end, or fewer
+
+
+def get(url):
+    return sec_store.get(url, online=True)
+
+
+def _day(s):
+    try:
+        return date.fromisoformat(str(s)[:10])
+    except ValueError:
+        return None
+
+
+def loss_year_items(packet, f, fetch=None):
+    """(items, notes): evidence items L1, L2, ... (newest first), the MD&A of the annual report of each fiscal year with a pretax loss that the
+    packet's own annual report does not cover, LOSS_YEARS_MAX at most; `notes` say what was looked for and not found. An item is in the
+    packet's shape, so it renders and its quotes are checked like any other."""
+    fetch = fetch or get
+    own = [_day(e.get("period")) for e in packet.get("evidence") or [] if e.get("kind") == "annual_section"]
+    own = max((d for d in own if d), default=None)
+    losses = sorted({e for e, x in ((v["end"], v["value"]) for v in (f.get("pretax_income") or {}).get("values", [])) if x < 0}, reverse=True)
+    years = [e for e in losses if _day(e) and not (own and 0 <= (own - _day(e)).days < COVERS_DAYS)][:LOSS_YEARS_MAX]
+    if not years:
+        return [], []
+    try:
+        rows = P._filing_rows(json.loads(fetch(f"https://data.sec.gov/submissions/CIK{int(packet['cik']):010d}.json")))
+    except Exception as e:  # noqa: BLE001  the list could not be read: the question is asked as before, and says so
+        return [], [f"loss_year_reports_not_read: {type(e).__name__}: {str(e)[:120]}"]
+    items, notes = [], []
+    for end in years:
+        row = next((r for r in rows if r["form"] in P.ANNUAL_FORMS and r["report_date"] == end), None)
+        if row is None:
+            notes.append(f"loss_year_report_not_found: fiscal year ended {end}")
+            continue
+        sub = []                                                            # the builder's notes on the sections not asked for are not kept
+        try:
+            got = [e for e in P._sections(packet["cik"], row, fetch, "loss_year_section", sub) if e["name"] == "mdna"]
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"loss_year_report_not_read: {row['accession']} {type(e).__name__}: {str(e)[:120]}")
+            continue
+        if not got:
+            notes += [n for n in sub if n.startswith("filing_too_large")] or [f"loss_year_mdna_not_found: {row['accession']}"]
+        for e in got:
+            items.append({**e, "fact_id": f"L{len(items) + 1}", "title": f"{e['title']}, fiscal year ended {end}",
+                          "text": P.canonical(P.prefix_text(e["text"], LOSS_YEAR_CAP))})
+    return items, notes
+
+
+def with_items(packet, items):
+    return {**packet, "evidence": list(packet.get("evidence") or []) + items}
 
 
 def pretax_lines(f):
@@ -69,9 +129,18 @@ def check(obj, texts):
     return {"cause": cause, "explanation": why.strip(), "quotes": kept}, None
 
 
-def ask(packet, f, raw_dir):
+def ask(packet, f, raw_dir, fetch=None):
     """(loss_record, no-call reason or None). One call, one retry when the reply is not a valid answer; still not valid is `unexplained`
-    with the failure recorded. A call that gets no reply raises: that is not an answer (the worker's failure path takes it)."""
+    with the failure recorded. A call that gets no reply raises: that is not an answer (the worker's failure path takes it). v2: the packet
+    is given the MD&A of each loss year it does not cover (loss_year_items); the record says which were read (`loss_years_read`) and what
+    was not found (`loss_year_notes`)."""
+    items, notes = loss_year_items(packet, f, fetch)
+    size = lambda pk: sum(len(m["content"].encode("utf-8")) for m in messages(pk, f, "x" * 400))     # noqa: E731  room for a retry's line
+    limit = getattr(runner, "PROMPT_BYTE_LIMIT", None)                                            # set by the cloud worker for its reader's channel
+    while items and limit and size(with_items(packet, items)) > limit:                              # the oldest year goes first
+        notes.append(f"loss_year_left_out_for_length: {items.pop()['title']}")
+    packet = with_items(packet, items)
+    read = [{"id": e["fact_id"], "form": e["form"], "accession": e["source"]["accession"], "period": e["period"]} for e in items]
     texts, problem, failure = contract.evidence_texts(packet), None, None
     raw_dir.mkdir(parents=True, exist_ok=True)
     for n in (1, 2):
@@ -85,6 +154,7 @@ def ask(packet, f, raw_dir):
         (raw_dir / f"attempt_{n}.json").write_text(json.dumps({"messages": msgs, "response": content, "problem": problem}, indent=1), encoding="utf-8")
         if ans:
             label, reason = MENU[ans["cause"]]
-            return {**ans, "label": label, "version": WHY_LOSSES_VERSION}, reason
+            return {**ans, "label": label, "version": WHY_LOSSES_VERSION, "loss_years_read": read, "loss_year_notes": notes}, reason
         failure = problem
-    return {"cause": None, "label": None, "explanation": None, "quotes": [], "version": WHY_LOSSES_VERSION, "failure": failure}, UNEXPLAINED
+    return {"cause": None, "label": None, "explanation": None, "quotes": [], "version": WHY_LOSSES_VERSION, "failure": failure,
+            "loss_years_read": read, "loss_year_notes": notes}, UNEXPLAINED

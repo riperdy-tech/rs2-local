@@ -40,6 +40,7 @@ def stub(monkeypatch, replies):
             return r[0], None, r[1]
         return "reply", {"message": {"role": "assistant", "content": r}, "done": True}, None
     monkeypatch.setattr(runner, "call", call)
+    monkeypatch.setattr(W, "get", lambda url: json.dumps({"filings": {"recent": {}}}).encode())     # SEC lists no annual report: none is read
     return sent
 
 
@@ -128,7 +129,7 @@ def test_the_question_is_asked_once_for_the_two_seeds_and_a_valued_name_carries_
     G.analyze("TEST", "list")
     rep = written(tmp_path)
     assert len(sent) == 1 and seeds == [1000, 3000] and list(reports[0]) == ["1000", "3000"]
-    assert set(rep["loss_record"]) == {"cause", "label", "explanation", "quotes", "version"} and rep["loss_record"]["cause"] == "one_off_charges"
+    assert set(rep["loss_record"]) == {"cause", "label", "explanation", "quotes", "version", "loss_years_read", "loss_year_notes"} and rep["loss_record"]["cause"] == "one_off_charges"
 
 
 @pytest.mark.parametrize("replies,reason", [([answer("operating_losses")], "loss_record_operating"), ([answer("cannot_tell")], "loss_record_unexplained"),
@@ -154,3 +155,70 @@ def test_a_refusal_of_prepare_asks_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(G.vrun, "prepare", refuse)
     G.analyze("TEST", "list")
     assert sent == [] and seeds == [1000, 3000]
+
+
+# ---- v2: the annual report of each loss year the packet does not cover
+
+def subs(*rows):
+    keys = ("accessionNumber", "form", "filingDate", "acceptanceDateTime", "reportDate", "items", "primaryDocument")
+    return json.dumps({"filings": {"recent": {k: [r[i] for r in rows] for i, k in enumerate(keys)}}}).encode()
+
+
+def tenk(tag):
+    body = " ".join(f"{tag} sentence {i} explains the year." for i in range(200))
+    return (f"<html><body><p>Item 7. Management's Discussion and Analysis</p><p>{tag}_MDNA an impairment of goodwill made the loss.</p>"
+            f"<p>{body}</p><p>Item 8. Financial Statements</p></body></html>").encode()
+
+
+SEC = {"https://data.sec.gov/submissions/CIK0000000001.json": subs(
+           ("0000000001-26-000001", "10-K", "2026-02-20", "2026-02-20T21:00:00.000Z", "2025-12-31", "", "k25.htm"),
+           ("0000000001-24-000001", "10-K", "2024-02-20", "2024-02-20T21:00:00.000Z", "2023-12-31", "", "k23.htm"),
+           ("0000000001-23-000001", "10-K", "2023-02-20", "2023-02-20T21:00:00.000Z", "2022-12-31", "", "k22.htm")),
+       "https://www.sec.gov/Archives/edgar/data/1/000000000124000001/k23.htm": tenk("Y2023"),
+       "https://www.sec.gov/Archives/edgar/data/1/000000000123000001/k22.htm": tenk("Y2022")}
+OWN = {**PK, "evidence": PK["evidence"] + [{"fact_id": "P1", "kind": "annual_section", "name": "mdna", "title": "10-K Item 7", "form": "10-K",
+                                            "period": "2025-12-31", "effective_at": "2026-02-21T00:00:00Z", "source": None, "text": "The year was fine."}]}
+OLD = {"pretax_income": {"values": [{"end": "2021-12-31", "value": -1.0e6}, {"end": "2022-12-31", "value": -4.0e6}, {"end": "2023-12-31", "value": -9.0e6},
+                                    {"end": "2024-12-31", "value": -3.0e6}, {"end": "2025-12-31", "value": 2.0e6}]}}
+
+
+def test_a_loss_year_the_packets_annual_report_does_not_cover_is_read_from_its_own_annual_report(tmp_path, monkeypatch):
+    sent = stub(monkeypatch, [answer("one_off_charges", "Y2023_MDNA an impairment of goodwill made the loss.", "L1")])
+    asked = []
+    rec, why = W.ask(OWN, OLD, tmp_path, fetch=lambda url: asked.append(url) or SEC[url])
+    user = sent[0][1]["content"]
+    assert why is None and rec["cause"] == "one_off_charges" and rec["quotes"][0]["id"] == "L1"           # a quote from the added item is checked like any
+    assert "[L1] kind: loss_year_section | title: 10-K Item 7 Management's Discussion and Analysis, fiscal year ended 2023-12-31" in user
+    assert "[L2]" in user and "Y2022_MDNA" in user and "EVIDENCE ITEMS: 4" in user                    # 2024 is covered by the 2025 report; 2021 is past the two
+    assert [r["period"] for r in rec["loss_years_read"]] == ["2023-12-31", "2022-12-31"] and rec["version"].startswith("why_losses.v2")
+    assert len(asked) == 3 and rec["loss_year_notes"] == []
+
+
+def test_covered_loss_years_read_nothing_more(tmp_path, monkeypatch):
+    stub(monkeypatch, [answer()])
+    f = {"pretax_income": {"values": [{"end": "2024-12-31", "value": -3.0e6}, {"end": "2025-12-31", "value": -2.0e6}]}}
+    rec, _ = W.ask(OWN, f, tmp_path, fetch=lambda url: pytest.fail("nothing to fetch"))
+    assert rec["loss_years_read"] == [] and rec["loss_year_notes"] == []
+
+
+def test_a_loss_year_with_no_annual_report_or_an_unreadable_list_is_noted_and_the_question_is_still_asked(tmp_path, monkeypatch):
+    sent = stub(monkeypatch, [answer(), answer()])
+    only23 = {**SEC, "https://data.sec.gov/submissions/CIK0000000001.json": subs(
+        ("0000000001-24-000001", "10-K", "2024-02-20", "2024-02-20T21:00:00.000Z", "2023-12-31", "", "k23.htm"))}
+    rec, _ = W.ask(OWN, OLD, tmp_path, fetch=lambda url: only23[url])
+    assert [r["period"] for r in rec["loss_years_read"]] == ["2023-12-31"] and rec["loss_year_notes"] == ["loss_year_report_not_found: fiscal year ended 2022-12-31"]
+
+    def down(url):
+        raise OSError("SEC unreachable")
+    rec, _ = W.ask(OWN, OLD, tmp_path, fetch=down)
+    assert rec["loss_years_read"] == [] and rec["loss_year_notes"][0].startswith("loss_year_reports_not_read: OSError") and len(sent) == 2
+
+
+def test_the_oldest_loss_year_is_left_out_first_when_the_request_is_too_long(tmp_path, monkeypatch):
+    sent = stub(monkeypatch, [answer()])
+    base = sum(len(m["content"].encode("utf-8")) for m in W.messages(OWN, OLD, "x" * 400))
+    one = len(W.tasks.render_item({**W.loss_year_items(OWN, OLD, lambda url: SEC[url])[0][0]}).encode("utf-8"))
+    monkeypatch.setattr(runner, "PROMPT_BYTE_LIMIT", base + one + 100, raising=False)
+    rec, _ = W.ask(OWN, OLD, tmp_path, fetch=lambda url: SEC[url])
+    assert [r["period"] for r in rec["loss_years_read"]] == ["2023-12-31"] and rec["loss_year_notes"][0].startswith("loss_year_left_out_for_length: ")
+    assert "Y2022_MDNA" not in sent[0][1]["content"]
