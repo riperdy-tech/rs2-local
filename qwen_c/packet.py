@@ -106,6 +106,8 @@ from qwen_c import sec_store
 
 CONTRACT = "m3m.packet.v1"
 BUILDER_VERSION = "m3m.packet.builder.v10"     # v10 2026-12-06: a 40-F's annual sections come from its exhibits (forty_f_sections);
+                                               #   "Items 1. and 2." and "Description of Business" headings; a section titled
+                                               #   without its item number (find_bare, annotated section_heading_without_item);
                                                # v9 2026-11-07 K2 v0.2 ruling 2: regime archival_sec_only_v1 (S0 from SEC and the price at T);
                                                # v8 2026-11-07 audit B: the six_k slot (a 20-F/40-F filer's 6-Ks after its annual report);
                                                # v7 2026-10-29: gc_notes outside TOTAL_CAP, so they never push out an 8-K (CROSS_CHECK_O 6a);
@@ -629,7 +631,7 @@ _MDNA = r"management\W{0,3}s?\s+discussion"
 
 # form -> [(name, item number pattern (None: 20-F Item 3.D), the item's own number, title pattern, label, cap)]
 SECTIONS = {
-    "10-K": [("business", r"1(?:\s*(?:and|&|,)\s*2)?", "1", r"business", "Item 1 Business", 20_000),
+    "10-K": [("business", r"1\.?(?:\s*(?:(?i:and)|&|,)\s*2)?", "1", r"(?:description\s+of\s+(?:the\s+)?)?business", "Item 1 Business", 20_000),
              ("risk_factors", r"1[Aa]", "1A", r"risk\s+factors", "Item 1A Risk Factors", 30_000),
              ("mdna", r"7", "7", _MDNA, "Item 7 Management's Discussion and Analysis", 30_000)],
     "20-F": [("business", r"4", "4", r"information\s+on\s+the\s+company", "Item 4 Information on the Company", 20_000),
@@ -642,6 +644,39 @@ SECTIONS["40-F"] = [(name, None, None, None, label, cap) for name, label, cap in
     ("business", "Annual Information Form, Description of the Business", 20_000), ("risk_factors", "Annual Information Form, Risk Factors", 30_000),
     ("mdna", "Management's Discussion and Analysis", 30_000))]   # read from the exhibits (forty_f_sections), not from item headings
 _RISK_3D = re.compile(r"^\s*(?:(?i:item)\s*)?(?:3\s*\.?\s*)?D\s*[.:\-—–]?\s*\|?\s*(?i:risk\s+factors)\s*(?:\|\s*\d+\s*)?$")
+
+
+# A section whose heading has no item number (the item numbers only in the contents or in a cross-reference index at the end): its title
+# as a whole line. Found 2026-12-06 in 20-F and 10-K filings whose sections were all annotated not found. Only tried when the item heading
+# is not found, and annotated section_heading_without_item.
+BARE = {"10-K": {"business": r"(?:description\s+of\s+(?:the\s+)?)?business(?:\s+and\s+properties)?", "risk_factors": r"risk\s+factors",
+                 "mdna": _MDNA + r"\s+and\s+analysis(?:\s+of\s+financial\s+condition\s+and\s+results\s+of\s+operations)?"},
+        "20-F": {"business": r"information\s+on\s+the\s+company|business\s+overview", "risk_factors": r"risk\s+factors",
+                 "mdna": r"operating\s+and\s+financial\s+review(?:\s+and\s+prospects)?"}}
+BARE_LINE_MAX = 150
+
+
+def _bare_re(title):
+    return re.compile(r"^\W*(?:" + title + r")\W*$", re.I)
+
+
+def find_bare(lines, own, form, name):
+    """(start, end) of a section from a whole-line title with no item number, or None. The first such title whose text before the next
+    heading (an item heading of another item, or the bare title of another section of the form) is at least TOC_MIN_CHARS; with no next
+    heading the section runs to the document's end (the item's cap cuts it). A contents row carries a page number and does not match."""
+    titles = BARE.get(form) or {}
+    if name not in titles:
+        return None
+    mine = _bare_re(titles[name])
+    others = [_bare_re(t) for n, t in titles.items() if n != name]
+    for i, l in enumerate(lines):
+        if len(l) > BARE_LINE_MAX or not mine.match(l):
+            continue
+        end = next((j for j in range(i + 1, len(lines)) if _is_boundary(lines[j], own) or (len(lines[j]) <= BARE_LINE_MAX and any(r.match(lines[j]) for r in others))),
+                   len(lines))
+        if sum(len(x) + 1 for x in lines[i + 1:end]) >= TOC_MIN_CHARS:
+            return i, end
+    return None
 
 
 def doc_lines(raw_text):
@@ -764,6 +799,10 @@ def _sections(cik, row, fetch, kind, notes):
     out = []
     for name, num, own, title, label, cap in SECTIONS[row["form"]]:
         hit = find_section(lines, num, own, title)
+        if hit is None:
+            hit = find_bare(lines, own, row["form"], name)
+            if hit is not None:
+                notes.append(f"section_heading_without_item: {name} {row['accession']}")
         if hit is None:
             notes.append(f"section_not_found: {name} {row['accession']}")
             continue

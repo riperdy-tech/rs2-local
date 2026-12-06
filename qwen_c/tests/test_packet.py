@@ -1428,3 +1428,30 @@ def test_builder_v9_sec_only_refusals(world):
         packet.build("TEST", T, world["commit"], online=False, verified_record=world["record"], screener_repo_path=world["repo"],
                      store_root=world["store"], s0_row={"symbol": "TEST"})
     assert e.value.code == "argument_not_for_regime"
+
+
+def test_builder_v10_item_headings_and_bare_titles():
+    long = filler("x", 1600)
+    num, own, title = packet.SECTIONS["10-K"][0][1:4]
+    for head in ("ITEMS 1 AND 2. BUSINESS AND PROPERTIES", "ITEMS 1. AND 2. BUSINESS AND PROPERTIES", "Items 1. & 2. Business and Properties",
+                 "ITEM 1. DESCRIPTION OF BUSINESS"):
+        assert packet.find_section([head, long, "ITEM 1A. RISK FACTORS"], num, own, title) == (0, 2), head
+    # a title without its item number, tried only when the item heading is not found; a contents row has a page number
+    lines = ["Item 1A. | Risk Factors | 28", "Item 1B. | Unresolved Staff Comments | 40", "RISK FACTORS", long, "Item 1B. Unresolved Staff Comments", "None."]
+    assert packet.find_section(lines, r"1[Aa]", "1A", r"risk\s+factors") is None
+    assert packet.find_bare(lines, "1A", "10-K", "risk_factors") == (2, 4)
+    lines = ["BUSINESS", long, "RISK FACTORS", long, "MANAGEMENT'S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS.", long]
+    assert [packet.find_bare(lines, o, "10-K", n) for n, o in (("business", "1"), ("risk_factors", "1A"), ("mdna", "7"))] == [(0, 2), (2, 4), (4, 6)]
+    assert packet.find_bare(["Risk Factors", "Short."], "3", "20-F", "risk_factors") is None
+    assert packet.find_bare(["Item 3. Key Information", "Risk Factors", long, "Item 4. Information on the Company"], "3", "20-F", "risk_factors") == (1, 3)
+    assert packet.find_bare(lines, "2", "10-Q", "quarterly_mdna") is None                       # a quarterly report keeps its item headings only
+
+
+def test_a_section_found_by_its_bare_title_is_annotated(world):
+    docs = documents()
+    html = tenk_html().decode("cp1252").replace("<p>Item 1A. Risk Factors", "<p>RISK FACTORS")
+    docs[f"{base(A10K)}/tk-20251231.htm"] = html.encode("cp1252")
+    pk = build(world, store=make_store(world["tmp"] / "bare", docs))
+    assert f"section_heading_without_item: risk_factors {A10K}" in pk["annotations"]
+    [risk] = [e for e in pk["evidence"] if e["kind"] == "annual_section" and e["name"] == "risk_factors"]
+    assert risk["text"].startswith("RISK FACTORS")
