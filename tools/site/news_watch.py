@@ -14,10 +14,14 @@ the headline or snippet). A headline or address seen on an earlier day is not ne
 what the search engine itself dates within FIRST_GATHER_HOURS is new, the rest is its baseline.
 (2) CHECK, a model: the new headlines of one stock, with that stock's own points (the claims of its report's risks,
 competitive_position and growth_thesis tasks, ids R1.., C1.., G1..), the events its report already knows and the warnings already raised.
-It answers with the distinct events that touch a point or are a new serious matter. Code checks every answer: the items exist, the point
-ids exist, and the quote is in the headline or snippet of the item it names; an answer that fails a check is kept in the day's check file
-with its failure and raises nothing. What is critical is never a fixed list of event types (operator 2026-11-14: "it could be anything,
-so it should be a variable thing"): it is what the stock's own analysis named, or what the reader calls a new serious matter.
+It answers with the distinct events that touch a point or are a new matter, each with its estimate of the event's effect on the value
+(value_effect, sized against the company's SIZE line). Code checks every answer: the items exist, the point ids exist, and the quote is
+in the headline or snippet of the item it names; an answer that fails a check is kept in the day's check file with its failure and
+raises nothing. What is critical is never a fixed list of event types (operator 2026-11-14: "it could be anything, so it should be a
+variable thing"). SERIOUS is decided by code, the same rule for every stock held or not (grade, CHECK_VERSION, operator 2026-12-06):
+the event's value effect could change the stock's verdict (verdict_moves) and is not under the re-read's own spread (RUN_SPREAD), or it
+announces an offer for the whole company (the verdict rule gives no verdict while one is pending); for a stock with no verdict, the
+event could remove the reason it has none. An event that continues an earlier warning carries repeat_of and is sized on what it adds.
 (3) ACT, code: every checked event is a warning (warnings.jsonl, with the last close). The day's serious warnings go out in one Telegram
 message. A serious warning queues its stock for a re-read in the worker's filing queue, at most REREADS_A_DAY stocks a day (ten, read by
 Claude Sonnet while half of its weekly allowance is left; three when it is not: rereads_cap, operator 2026-11-28), a stock whose
@@ -84,7 +88,8 @@ BATCH = 5                         # stocks in one Gemini call
 MAX_ROWS = 15                     # headlines handed to one check; the rest are counted in the check file (`rows_dropped`)
 SEEN_KEEP_DAYS = 45
 FIRST_GATHER_HOURS = 36           # a stock's first gather: only headlines the engine dates this recent are new; the rest are its baseline
-KNOWN_WARNING_DAYS = 10           # a stock's own warnings of this many days are told to the reader as already known
+KNOWN_WARNING_DAYS = 10           # a stock's own warnings of this many days, or since its report if longer, are told to the reader (told_before)
+PRIOR_MAX = 30                    # at most this many of them, the newest
 SHOW_DAYS = 14                    # the site shows a stock's warnings of this many days
 REVIEW_DAYS = 30                  # a serious warning older than this no longer marks the stock under review
 REREADS_A_DAY = 10                # operator 2026-11-28 ("Yes, 10 a day"): re-reads queued by news a day while Claude Sonnet has room for them
@@ -104,6 +109,18 @@ PRICE_FALL = 0.20                 # operator 2026-12-06 ("test the threshold and
                                   # cap. A one-session shock carries little (8.4%) and fires on 19 of 61 held stocks on a market-wide day: it stays a
                                   # warning that is not serious. Measured against SPY so that a market-wide fall does not re-read the whole book.
 MARKET = "SPY"
+# What makes a news warning serious (operator 2026-12-06: "we should be looking into fixing serious grade criteria"; the same rule for held
+# and not held stocks). The reader estimates the event's effect on the value (value_effect); code calls it serious when that effect could
+# change the stock's verdict (verdict_moves: the value change that crosses the verdict rule's boundary, per stock) and is not smaller than
+# RUN_SPREAD, the median spread of the base value between a report's two runs (scratch/news_replay/verdict_distance.py, 184 reports on
+# 2026-12-06: 4.9%): a re-read cannot tell a smaller change from its own noise. An offer for the whole company is serious whatever its
+# size. A stock with no verdict: serious when the event could remove the reason it has none. Until 12-06 the reader judged "serious"
+# itself ("could reach a different conclusion on a point it touches"): 8 to 23 stocks a day. Replay of 271 stock-days 11-27 to 12-05
+# (scratch/news_replay/grade_replay.py, grade_compare.py): 98 serious stock-days before, 2 to 4 after (an offer, a guidance cut); the
+# same events read twice differ by a median 0 points (90% within 1); events sized 5% or more moved a median 5.8% against SPY over two
+# sessions, those under 5% 2.1%.
+CHECK_VERSION = "news_check.v2 2026-12-06 value effect against the verdict's distance"
+RUN_SPREAD = 0.05
 GATHER_BATCH, GATHER_PAUSE_S = 26, 300      # the B2 gather's pacing: SearXNG suspended an engine asked too fast (2026-10-02)
 ARTICLE_MIN = 600                 # a fetched page shorter than this is not an article
 EVIDENCE_ROWS, EVIDENCE_CHARS = 6, 6000     # press reports handed to a re-read, and the characters of an article kept (qwen_c.news_packet caps the total)
@@ -120,19 +137,31 @@ You are checking today's news about {subject} against the points {whose} own ana
 {blocks}
 For each company, find the distinct events its news items report that happened to THAT company and bear on its value:
 - an event that touches one or more of the company's points (for better or worse), or
-- a new serious matter the analysis did not name (anything: a lawsuit, a lost customer, a deal, a regulator, an accident).
+- a new matter the analysis did not name (anything: a lawsuit, a lost customer, a deal, a regulator, an accident).
 Leave out: price moves, analyst ratings and targets, holdings changes by funds, generic market or sector commentary, lists and
-rankings, an item about a different company, and an item that only retells an event the analysis already knows or a warning already raised.
+rankings, an item about a different company, and an item that only retells an event the analysis already knows or a warning already
+raised (in any language, in any words).
 Several items that report the same event are ONE event: list them all in "items".
+An event that is a later step or new detail of a warning already raised (an offering priced after it was launched, a deal cleared after
+it was signed) is listed with "repeat_of" set to that warning's id, and its "value_effect" counts only what the new step adds.
 
 Reply with JSON only, no other text:
-{{"events": [{{"items": ["{ex}N3", "{ex}N5"], "touches": ["{ex}R2"], "new_matter": false, "direction": "worse", "serious": true,
-  "why": "one plain sentence", "quote_item": "{ex}N3", "quote": "exact words copied from that item's headline or snippet"}}]}}
+{{"events": [{{"items": ["{ex}N3", "{ex}N5"], "touches": ["{ex}R2"], "new_matter": false, "repeat_of": null, "direction": "worse",
+  "value_effect": -6, "effect_basis": "one plain sentence", "offer_for_company": null, "bears_on_no_verdict": false, "why": "one plain sentence", "quote_item": "{ex}N3",
+  "quote": "exact words copied from that item's headline or snippet"}}]}}
 - "touches": point ids, or [] when "new_matter" is true.
+- "repeat_of": the id of the earlier warning ({ex}W1, ...) this event continues, or null.
 - "direction": "worse", "better" or "unclear" for the company's value.
-- "serious": true when the event is large enough that the analysis could reach a different conclusion on a point it touches, or is a
-  new matter a careful owner of the stock would want analysed now. false for routine business news (a small contract, a product
-  update, a conference, a routine quarterly comment).
+- "value_effect": a number, your estimate in percent of how much this event by itself changes the company's intrinsic value per share
+  (-6 means 6% lower, 0 means no real change). Size the event against the company (its SIZE line): what it is worth in revenue, profit,
+  cash, debt or risk next to the whole company. Count only what is new: results or a plan the analysis already expects change little.
+  When "direction" is "unclear", give the size of the larger plausible change as a positive number.
+- "effect_basis": one plain sentence with the arithmetic or the reason behind "value_effect".
+- "offer_for_company": "announced" when the event announces an offer to acquire the whole of THIS company, or its board agreeing to
+  one; "ended" when such an offer is withdrawn, rejected or lost; null otherwise (this company buying another is null).
+- "bears_on_no_verdict": true only for a company whose block says the analysis gives no verdict, when the event could make that reason
+  no longer true (an offer withdrawn or lost, a missing figure now filed, losses turned to profit); false for a step that leaves the
+  reason standing (another approval of a pending offer, a vote scheduled) and for every company that has a verdict.
 - "quote": copied exactly, at least four words, from the headline or snippet of "quote_item".
 An empty list is the right answer when nothing qualifies."""
 
@@ -320,20 +349,41 @@ def gather(limit=None, search=None, now=None, sleep=time.sleep, marker=None):
 
 
 # ---------------------------------------------------------------- 2. check
-def block(ticker, company, report, day, rows, prior, prefix=""):
+def _bn(x):
+    return f"${x / 1e9:,.2f} bn" if isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0 else None
+
+
+def standing_lines(standing):
+    """What the reader is told of the stock's published standing: its size (market value, the analysis's base equity value) so an event can
+    be sized against the company, and, for a stock with no verdict, the reason. The verdict itself and its distance are not told: the
+    reader sizes the event blind, code compares (verdict_moves)."""
+    s = standing or {}
+    mv, eq = _bn(s.get("market_cap_at_publish")), _bn(s.get("equity_value"))
+    size = "; ".join(x for x in (mv and f"market value about {mv}", eq and f"the analysis values the equity at about {eq}") if x)
+    out = f"SIZE: {size}.\n" if size else ""
+    if s.get("verdict") == "NO_CALL":
+        out += f"THE ANALYSIS GIVES NO VERDICT ON THIS STOCK BECAUSE: {s.get('verdict_reason') or 'it was not valued'}.\n"
+    return out
+
+
+def block(ticker, company, report, day, rows, prior, standing=None, prefix=""):
     pts = points(report)
-    known = known_events(report) + [f"(warning already raised {w['day']}) {w['why']}" for w in prior]
+    known = known_events(report)
     return (f"=== COMPANY {ticker}: {company}. The analysis is dated {str(report.get('date'))[:10]}. Today is {day}.\n"
-            "POINTS THE ANALYSIS NAMED (R = a risk, C = competitive position, G = a condition of the growth case):\n"
+            + standing_lines(standing)
+            + "POINTS THE ANALYSIS NAMED (R = a risk, C = competitive position, G = a condition of the growth case):\n"
             + ("\n".join(f"{prefix}{i}: {c}" for i, c in pts) or "(none)")
-            + "\nEVENTS THE ANALYSIS ALREADY KNOWS, AND WARNINGS ALREADY RAISED:\n" + ("\n".join(f"- {e}" for e in known) or "(none)")
+            + "\nEVENTS THE ANALYSIS ALREADY KNOWS:\n" + ("\n".join(f"- {e}" for e in known) or "(none)")
+            + "\nWARNINGS ALREADY RAISED ON THIS COMPANY:\n"
+            + ("\n".join(f"{prefix}W{i}: ({w['day']}) {w['headline']} | {w['why']}" for i, w in enumerate(prior, 1)) or "(none)")
             + "\nNEWS ITEMS FIRST SEEN TODAY (headline, source, snippet; you have nothing else):\n"
             + "\n".join(f"{prefix}N{i}: {r['title']} | {r.get('source') or ''} | {r.get('snippet') or ''}"
                         for i, r in enumerate(rows, 1)) + "\n")
 
 
 def prompt(jobs):
-    """The message for one stock (ids N1, R2) or several (ids TICKER.N1, TICKER.R2). jobs: [(ticker, company, report, day, rows, prior)]."""
+    """The message for one stock (ids N1, R2) or several (ids TICKER.N1, TICKER.R2). jobs: [(ticker, company, report, day, rows, prior[,
+    standing])], standing the stock's published overlay row (standing_lines)."""
     many = len(jobs) > 1
     return PROMPT.format(subject="several companies, each on its own," if many else "one company", whose="each company's" if many else "its",
                          blocks="\n".join(block(*j, prefix=f"{j[0]}." if many else "") for j in jobs), ex=f"{jobs[0][0]}." if many else "")
@@ -355,10 +405,71 @@ def _row(ref, rows):
     return rows[int(m.group(1)) - 1] if m and 1 <= int(m.group(1)) <= len(rows) else None
 
 
-def checked_event(ev, rows, point_ids):
+def _effect(x):
+    """The reader's value_effect as a float in percent, or None when it gave no number (a number written as text is read)."""
+    if isinstance(x, bool):
+        return None
+    try:
+        v = float(str(x).strip().rstrip("%")) if isinstance(x, str) else float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and abs(v) != float("inf") else None
+
+
+def verdict_moves(standing):
+    """{verdict, up, down} for a valued stock: the change of its value, as a fraction, that would move its verdict to the next one above
+    (up) or below (down), or None where there is none (a BUY has no up, an AVOID no down). From gemini_ondemand's verdict rule: alpha(v) =
+    ((1+v)^(1/H) (1 + ke + a/100) - 1 - ke) x 100 for the value scaled by (1+v), so the change that takes alpha a to a boundary b is
+    ((1 + ke + b/100) / (1 + ke + a/100))^H - 1. BUY needs both runs at BUY_ALPHA_PTS, so for BUY the lower of the expected alpha and the
+    two runs' alphas binds (as G.verdict tests it). None for a stock with no verdict or without its figures."""
+    s = standing or {}
+    v, a, ke = s.get("verdict"), s.get("alpha_pts"), s.get("ke")
+    if v not in ("BUY", "WATCH", "AVOID") or not isinstance(a, (int, float)) or not isinstance(ke, (int, float)):
+        return None
+    need = lambda x, b: ((1 + ke + b / 100) / (1 + ke + x / 100)) ** G.H_YEARS - 1  # noqa: E731
+    filed, price, base = (s.get("value_per_filed_share") or {}).get("base"), s.get("price_at_publish"), s.get("value_base")
+    k = base / filed if filed and base else None
+    runs = [G.alpha_pts(x * k, price, ke) for x in (s.get("seed_base") or {}).values() if x is not None] if k and price else []
+    low = min([a] + runs)
+    up = need(low, G.BUY_ALPHA_PTS) if v == "WATCH" else need(a, 0.0) if v == "AVOID" else None
+    down = need(low, G.BUY_ALPHA_PTS) if v == "BUY" else need(a, 0.0) if v == "WATCH" else None
+    return {"verdict": v, "up": up, "down": down}
+
+
+def grade(event, standing):
+    """(serious, why) of one checked event against the stock's published standing (CHECK_VERSION). A stock with a verdict: serious when the
+    reader's value_effect, in the event's direction (both for "unclear"), reaches the change that moves the verdict and is not under
+    RUN_SPREAD; or, whatever the effect, when an offer for the whole company is announced (the verdict rule's own branch: gemini_ondemand.build gives
+    no verdict while one is pending, so a BUY leaves the book). A stock with no verdict: serious when the event could remove the reason it
+    has none (an offer ended is one). A stock with no published row: serious
+    when the effect is RUN_SPREAD or more. No number from the reader: serious, so the event is read rather than lost."""
+    e = event.get("value_effect")
+    if (standing or {}).get("verdict") == "NO_CALL":
+        return (True, "could remove the reason the stock has no verdict") if event.get("bears_on_no_verdict") else (False, "the stock has no verdict and the event leaves the reason standing")
+    if event.get("offer_for_company") == "announced" and (standing or {}).get("verdict") in ("BUY", "WATCH", "AVOID"):
+        return True, f"an offer for the whole company is announced: the verdict rule gives no verdict while one is pending (now {standing['verdict']})"
+    if e is None:
+        return True, "the reader gave no value effect"
+    size = abs(e) / 100
+    if size < RUN_SPREAD:
+        return False, f"value effect {e:+g}% is under the re-read's own spread of {RUN_SPREAD:.0%}"
+    moves = verdict_moves(standing)
+    if moves is None:
+        return True, f"value effect {e:+g}%; the stock has no published verdict to compare with"
+    d = event.get("direction")
+    sides = [("up", moves["up"])] if d == "better" else [("down", moves["down"])] if d == "worse" else [("up", moves["up"]), ("down", moves["down"])]
+    for side, need in sides:
+        if need is not None and size >= abs(need):
+            return True, f"value effect {e:+g}% could move the verdict {moves['verdict']} {side} (needs {need:+.0%})"
+    told = ", ".join(f"{s} {n:+.0%}" for s, n in sides if n is not None) or "no verdict on that side"
+    return False, f"value effect {e:+g}% does not reach a verdict change ({moves['verdict']}: {told})"
+
+
+def checked_event(ev, rows, point_ids, prior=()):
     """One reply event with code's checks on it. `ok` is True when every item exists, every point id exists, the event names a point or is
     a new matter, and the quote (four words or more) is in the headline or snippet of its quote_item. Nothing is corrected: a failed
-    event is kept with `failed` saying why and raises no warning."""
+    event is kept with `failed` saying why and raises no warning. `repeat_of` (W1.. of the earlier warnings told, `prior`) becomes that
+    warning's id; an id that names no warning told is not a failure: it is dropped and noted in `notes`."""
     items = ev.get("items") if isinstance(ev.get("items"), list) else []
     touches = ev.get("touches") if isinstance(ev.get("touches"), list) else []
     found = [_row(i, rows) for i in items]
@@ -375,9 +486,18 @@ def checked_event(ev, rows, point_ids):
         failed.append("quote_item_unknown")
     elif len(q.split()) < 4 or q not in norm(qrow["title"] + " " + (qrow.get("snippet") or "")):
         failed.append("quote_not_in_item")
+    notes, repeat_of = [], None
+    m = re.fullmatch(r"W(\d+)", str(ev.get("repeat_of") or ""))
+    if m and 1 <= int(m.group(1)) <= len(prior):
+        repeat_of = prior[int(m.group(1)) - 1]["id"]
+    elif ev.get("repeat_of") not in (None, "", "null"):
+        notes.append(f"repeat_of_unknown: {str(ev.get('repeat_of'))[:20]}")
     return {"items": [str(i) for i in items], "touches": [str(t) for t in touches], "new_matter": ev.get("new_matter") is True,
+            "repeat_of": repeat_of, "notes": notes,
             "direction": ev.get("direction") if ev.get("direction") in ("worse", "better", "unclear") else "unclear",
-            "serious": ev.get("serious") is True, "why": str(ev.get("why") or "")[:400], "quote_item": ev.get("quote_item"),
+            "value_effect": _effect(ev.get("value_effect")), "effect_basis": str(ev.get("effect_basis") or "")[:400],
+            "offer_for_company": ev.get("offer_for_company") if ev.get("offer_for_company") in ("announced", "ended") else None,
+            "bears_on_no_verdict": ev.get("bears_on_no_verdict") is True, "why": str(ev.get("why") or "")[:400], "quote_item": ev.get("quote_item"),
             "quote": str(ev.get("quote") or "")[:400], "ok": not failed, "failed": failed,
             "headlines": [{"title": r["title"], "url": r["url"] if re.match(r"https?://", str(r["url"])) else "", "source": r.get("source")}
                           for r in found if r]}                       # the site links the address: only a web address is passed on
@@ -389,7 +509,8 @@ def split_batch(events, tickers):
     out = {t: [] for t in tickers}
     out["_mixed"] = []
     for ev in events:
-        ids = [str(x) for x in (ev.get("items") or []) + (ev.get("touches") or []) + [ev.get("quote_item")] if x is not None]
+        rep = ev.get("repeat_of") if ev.get("repeat_of") not in (None, "", "null") else None
+        ids = [str(x) for x in (ev.get("items") or []) + (ev.get("touches") or []) + [ev.get("quote_item"), rep] if x is not None]
         owners = {i.rsplit(".", 1)[0] for i in ids if "." in i}
         if len(owners) != 1 or any("." not in i for i in ids) or next(iter(owners)) not in tickers:
             out["_mixed"].append(ev)
@@ -397,7 +518,7 @@ def split_batch(events, tickers):
         t = next(iter(owners))
         cut = lambda x: str(x)[len(t) + 1:]  # noqa: E731
         out[t].append({**ev, "items": [cut(i) for i in ev.get("items") or []], "touches": [cut(i) for i in ev.get("touches") or []],
-                       "quote_item": cut(ev.get("quote_item"))})
+                       "quote_item": cut(ev.get("quote_item")), **({"repeat_of": cut(rep)} if rep else {})})
     return out
 
 
@@ -503,6 +624,15 @@ def company_line(ticker, name, stocks):
     return f"{name or ticker} ({kind})" if kind else str(name or ticker)
 
 
+def told_before(log_rows, ticker, report, day, cut):
+    """The stock's earlier warnings the reader is told (W1.., oldest first): every one since its report was made or since `cut`
+    (KNOWN_WARNING_DAYS before the day), whichever is earlier, so an event warned on before the stock's last read and retold later is
+    known; the newest PRIOR_MAX of them. Before 2026-12-06 only the last KNOWN_WARNING_DAYS were told (a deal retold on the 11th day in
+    another language was warned again)."""
+    since = min(cut, str(report.get("date") or cut)[:10])
+    return [w for w in log_rows if w["ticker"] == ticker and since <= w["day"] < day][-PRIOR_MAX:]
+
+
 def check(limit=None, now=None, **readers):
     """Checks every gathered stock-day that has new headlines and no check file yet, the oldest day first, so a later day is told the
     warnings an earlier day raised. Writes the check file and appends one warning per event that passed code's checks. Returns {checked,
@@ -512,6 +642,7 @@ def check(limit=None, now=None, **readers):
     mine = held(reps)
     log_rows = warnings_log()
     stocks = stock_rows()
+    ov = (_read(G.OVERLAY, {}) or {}).get("tickers") or {}       # each stock's published standing: its size, verdict and verdict figures
     oldest = ((now or datetime.now(timezone.utc)) - timedelta(days=CHECK_KEEP_DAYS)).strftime("%Y-%m-%d")
     by_day = {}
     for d in sorted(RAW.glob("*/*.json")) if RAW.exists() else []:
@@ -530,23 +661,27 @@ def check(limit=None, now=None, **readers):
         left = None if left is None else left - len(raws)
         for i in range(0, len(raws), 20):                  # in slices, so a broken run keeps what it has read
             part = [(raw["ticker"], company_line(raw["ticker"], raw.get("company"), stocks), reps[raw["ticker"]], day, raw["rows"][:MAX_ROWS],
-                     [w for w in log_rows if w["ticker"] == raw["ticker"] and cut <= w["day"] < day], len(raw["rows"]) - len(raw["rows"][:MAX_ROWS]))
+                     told_before(log_rows, raw["ticker"], reps[raw["ticker"]], day, cut), ov.get(raw["ticker"]),
+                     len(raw["rows"]) - len(raw["rows"][:MAX_ROWS]))
                     for raw in raws[i:i + 20]]
-            answers = read_jobs([j[:6] for j in part], **readers)
-            for t, company, rep, day_, rows, prior, dropped in part:
+            answers = read_jobs([j[:7] for j in part], **readers)
+            for t, company, rep, day_, rows, prior, standing, dropped in part:
                 if answers.get(t) is None:
                     out["unread"] += 1
                     continue
                 reader, raw_events = answers[t]
                 ids = {i for i, _ in points(rep)}
-                events = [checked_event(e, rows, ids) for e in raw_events if isinstance(e, dict)]
+                events = [checked_event(e, rows, ids, prior) for e in raw_events if isinstance(e, dict)]
                 _write(CHECKS / day / f"{t}.json", {"ticker": t, "day": day, "reader": reader, "report_date": rep.get("date"), "rows": len(rows),
                                                      "rows_dropped": dropped, "events": events})
                 out["checked"] += 1
                 claims = dict(points(rep))
                 for e in (e for e in events if e["ok"]):
-                    w = {"id": warning_id(t, day, e), "ticker": t, "day": day, "at": Q.now_z(), "reader": reader, "serious": e["serious"],
-                         "direction": e["direction"], "new_matter": e["new_matter"], "why": e["why"], "quote": e["quote"],
+                    serious, serious_why = grade(e, standing)
+                    w = {"id": warning_id(t, day, e), "ticker": t, "day": day, "at": Q.now_z(), "reader": reader, "serious": serious,
+                         "serious_why": serious_why, "value_effect": e["value_effect"], "effect_basis": e["effect_basis"],
+                         "verdict_at_check": (standing or {}).get("verdict"), "check_version": CHECK_VERSION,
+                         "direction": e["direction"], "new_matter": e["new_matter"], "repeat_of": e["repeat_of"], "why": e["why"], "quote": e["quote"],
                          "touches": [{"id": p, "claim": claims[p]} for p in e["touches"]],
                          "headline": e["headlines"][0]["title"], "url": e["headlines"][0]["url"], "source": e["headlines"][0].get("source"),
                          "outlets": len(e["headlines"]), "report_date": rep.get("date"), "close_at_warning": last_close(t, stocks),
@@ -555,7 +690,7 @@ def check(limit=None, now=None, **readers):
                         f.write(json.dumps(w, ensure_ascii=False) + "\n")
                     log_rows.append(w)
                     out["warnings"] += 1
-                    out["serious"] += e["serious"]
+                    out["serious"] += serious
         if left is not None and left <= 0:
             break
     used = [u for u in (json.loads(ln) for ln in USAGE.read_text(encoding="utf-8").splitlines() if ln.strip()) if u["at"] >= started] if USAGE.exists() else []

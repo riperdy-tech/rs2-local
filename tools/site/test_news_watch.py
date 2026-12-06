@@ -103,9 +103,9 @@ def test_gather_pauses_between_batches_and_keeps_the_docker_marker(home, monkeyp
 
 # ------------------------------------------------------------ the prompt and the checks on a reply
 def test_the_prompt_carries_the_stocks_own_points_its_known_events_and_earlier_warnings():
-    p = N.prompt([("AAA", "Alpha Corp", report(), DAY, ROWS, [{"day": "2026-11-20", "why": "A plant fire stopped output."}])])
+    p = N.prompt([("AAA", "Alpha Corp", report(), DAY, ROWS, [{"day": "2026-11-20", "headline": "Fire at Alpha plant", "why": "A plant fire stopped output."}])])
     for s in ("R1: Loss of the largest customer", "R2: A patent suit", "C1: Two rivals", "G1: The new plant", "- The company agreed to buy",
-              "(warning already raised 2026-11-20) A plant fire stopped output.", "N1: Alpha Corp loses its largest customer", '"N3"',
+              "W1: (2026-11-20) Fire at Alpha plant | A plant fire stopped output.", "N1: Alpha Corp loses its largest customer", '"N3"',
               "one company"):
         assert s in p
     assert "AAA.R1" not in p
@@ -405,7 +405,8 @@ def test_the_reader_is_told_the_industry_and_a_later_day_is_told_the_earlier_day
         return json.dumps({"events": [event(items=["N1"])]}) if label.endswith("2026-11-24") else '{"events": []}'
     assert N.check(now=NOW, reader="ollama:m", ollama=ollama)["warnings"] == 1
     assert "COMPANY AAA: Alpha Corp (Steel, Basic Materials)." in seen[0] and "Today is 2026-11-24" in seen[0]
-    assert "(warning already raised 2026-11-24) The largest customer will not renew." in seen[1] and "(warning already raised" not in seen[0]
+    assert "W1: (2026-11-24) Alpha Corp loses its largest customer to a rival | The largest customer will not renew." in seen[1]
+    assert "WARNINGS ALREADY RAISED ON THIS COMPANY:\n(none)" in seen[0]
 
 
 def test_a_company_with_no_industry_on_file_is_named_alone():
@@ -694,3 +695,107 @@ def test_the_market_price_unread_checks_no_fall_and_says_so(home, monkeypatch):
     out = N.held_signals(now=NOW, filings=none, prices=prices)
     assert out["errors"] == ["SPY"] and out["price_falls"] == []
     assert "SPY prices not read, no fall checked" in N.LOG.read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------ the serious grade (news_check.v2, operator 2026-12-06)
+def standing(verdict="WATCH", alpha=2.0, ke=0.08, seeds=(10.0, 10.0), price=10.0, reason=None):
+    return {"verdict": verdict, "alpha_pts": alpha, "ke": ke, "value_base": 10.0, "value_per_filed_share": {"base": 10.0},
+            "seed_base": {"1000": seeds[0], "3000": seeds[1]}, "price_at_publish": price, "market_cap_at_publish": 2.5e9,
+            "equity_value": 3.0e9, "verdict_reason": reason}
+
+
+def test_verdict_moves_is_the_value_change_that_crosses_each_boundary():
+    s = standing("WATCH", alpha=2.0, seeds=(10.0, 10.0), price=10.0)
+    m = N.verdict_moves(s)
+    run = N.G.alpha_pts(10.0, 10.0, 0.08)                               # a run valued at the price: about -0 points
+    assert m["up"] == pytest.approx(((1.08 + 0.04) / (1.08 + min(2.0, run) / 100)) ** 3 - 1)     # the lower run binds for BUY
+    assert m["down"] == pytest.approx((1.08 / 1.10) ** 3 - 1)
+    for v in (m["up"], m["down"]):                                       # scaling the value by it lands on the boundary
+        assert ((1 + v) ** (1 / 3) * (1.08 + (min(2.0, run) if v > 0 else 2.0) / 100) - 1.08) * 100 == pytest.approx(4.0 if v > 0 else 0.0)
+    assert N.verdict_moves(standing("AVOID", alpha=-5.0))["down"] is None and N.verdict_moves(standing("BUY", alpha=9.0))["up"] is None
+    assert N.verdict_moves(standing("NO_CALL")) is None and N.verdict_moves(None) is None
+
+
+def test_grade_is_serious_only_when_the_effect_reaches_a_verdict_change():
+    buy = standing("BUY", alpha=9.0, seeds=(13.0, 13.0))
+    down = N.verdict_moves(buy)["down"]
+    assert N.grade({"value_effect": 40, "direction": "better"}, buy)[0] is False          # a BUY has no verdict above
+    assert N.grade({"value_effect": round(down * 100) - 1, "direction": "worse"}, buy)[0] is True
+    assert N.grade({"value_effect": round(down * 100) + 2, "direction": "worse"}, buy)[0] is False
+    assert N.grade({"value_effect": -40, "direction": "unclear"}, buy)[0] is True          # unclear: both sides are tried
+    near = standing("WATCH", alpha=3.9, seeds=(10.5, 10.5), price=9.0)
+    assert 0 < N.verdict_moves(near)["up"] < N.RUN_SPREAD
+    assert N.grade({"value_effect": 3, "direction": "better"}, near)[0] is False            # under the re-read's own spread
+    assert "spread" in N.grade({"value_effect": 3, "direction": "better"}, near)[1]
+    assert N.grade({"value_effect": None, "direction": "worse"}, buy) == (True, "the reader gave no value effect")
+    assert N.grade({"value_effect": 0.0, "direction": "worse"}, buy)[0] is False            # 0.0 is a value, not an absence
+
+
+def test_a_stock_with_no_verdict_is_serious_only_when_the_event_bears_on_the_reason():
+    nc = standing("NO_CALL", reason="an offer to acquire the company is announced and pending")
+    assert N.grade({"value_effect": 50, "direction": "better", "bears_on_no_verdict": False}, nc)[0] is False
+    assert N.grade({"value_effect": 0, "direction": "unclear", "bears_on_no_verdict": True}, nc)[0] is True
+    assert N.grade({"value_effect": 6, "direction": "worse"}, None)[0] is True             # no published row: the spread alone
+
+
+def test_the_reader_is_told_the_size_and_a_no_verdict_reason_but_not_the_verdict():
+    text = N.block("AAA", "Alpha Corp", report(), DAY, ROWS, [], standing("NO_CALL", reason="diluted share count not filed"))
+    assert "SIZE: market value about $2.50 bn; the analysis values the equity at about $3.00 bn." in text
+    assert "NO VERDICT ON THIS STOCK BECAUSE: diluted share count not filed." in text
+    text = N.block("AAA", "Alpha Corp", report(), DAY, ROWS, [], standing("BUY", alpha=9.0))
+    assert "BUY" not in text and "alpha" not in text and "NO VERDICT" not in text
+    assert "SIZE:" not in N.block("AAA", "Alpha Corp", report(), DAY, ROWS, [])
+
+
+def test_value_effect_is_read_as_a_number_or_none():
+    assert [N._effect(x) for x in (-6, "-6%", " 12.5 ", 0, "n/a", None, True, float("nan"))] == [-6.0, -6.0, 12.5, 0.0, None, None, None, None]
+
+
+def test_check_grades_each_warning_against_the_published_standing(home, monkeypatch):
+    monkeypatch.setattr(N.G, "OVERLAY", home / "overlay.json")
+    N._write(home / "overlay.json", {"tickers": {"AAA": standing("BUY", alpha=9.0, seeds=(13.0, 13.0))}})
+    gathered(home)
+    small = event(value_effect=-4, effect_basis="a small customer")
+    big = event(items=["N3"], quote_item="N3", quote=ROWS[2]["title"][:40], value_effect=-60, effect_basis="half the revenue")
+    out = N.check(now=NOW, reader="ollama:m", ollama=lambda m, text, label: json.dumps({"events": [small, big]}))
+    ws = N.warnings_log()
+    assert out["serious"] == 1 and [w["serious"] for w in ws] == [False, True]
+    assert ws[1]["value_effect"] == -60 and ws[1]["verdict_at_check"] == "BUY" and ws[1]["check_version"] == N.CHECK_VERSION
+    assert "could move the verdict BUY down" in ws[1]["serious_why"] and "spread" in ws[0]["serious_why"]
+
+
+# ------------------------------------------------------------ repeats of one event (2026-12-06)
+def test_repeat_of_names_the_earlier_warning_by_its_id_and_a_bad_id_is_noted_not_failed():
+    prior = [{"id": "aaa111", "day": "2026-11-20"}, {"id": "bbb222", "day": "2026-11-22"}]
+    e = N.checked_event(event(repeat_of="W2"), ROWS, POINT_IDS, prior)
+    assert e["ok"] and e["repeat_of"] == "bbb222" and e["notes"] == []
+    e = N.checked_event(event(repeat_of="W9"), ROWS, POINT_IDS, prior)
+    assert e["ok"] and e["repeat_of"] is None and e["notes"] == ["repeat_of_unknown: W9"]
+    assert N.checked_event(event(repeat_of=None), ROWS, POINT_IDS, prior)["repeat_of"] is None
+
+
+def test_a_batch_reply_frees_repeat_of_of_its_ticker():
+    ev = {"items": ["AAA.N1"], "touches": ["AAA.R1"], "quote_item": "AAA.N1", "repeat_of": "AAA.W1"}
+    assert N.split_batch([ev], ["AAA", "BBB"])["AAA"][0]["repeat_of"] == "W1"
+    assert N.split_batch([{**ev, "repeat_of": "BBB.W1"}], ["AAA", "BBB"])["_mixed"]           # a warning of another stock
+
+
+def test_the_reader_is_told_every_warning_since_the_report_when_that_is_older_than_the_window():
+    rows = [{"ticker": "AAA", "day": d, "id": d} for d in ("2026-11-01", "2026-11-12", "2026-11-20", "2026-11-24")] + [{"ticker": "BBB", "day": "2026-11-20", "id": "x"}]
+    old = report(date="2026-11-10T00:00:00Z")
+    assert [w["id"] for w in N.told_before(rows, "AAA", old, DAY, "2026-11-15")] == ["2026-11-12", "2026-11-20", "2026-11-24"]
+    new = report(date="2026-11-22T00:00:00Z")
+    assert [w["id"] for w in N.told_before(rows, "AAA", new, DAY, "2026-11-15")] == ["2026-11-20", "2026-11-24"]
+    text = N.block("AAA", "Alpha Corp", old, DAY, ROWS, [{"day": "2026-11-20", "headline": "Alpha signs a deal", "why": "A deal."}], prefix="AAA.")
+    assert "WARNINGS ALREADY RAISED ON THIS COMPANY:\nAAA.W1: (2026-11-20) Alpha signs a deal | A deal." in text
+
+
+def test_an_offer_for_the_whole_company_is_serious_for_a_stock_with_a_verdict_whatever_its_size():
+    buy = standing("BUY", alpha=9.0, seeds=(13.0, 13.0))
+    s, why = N.grade({"value_effect": 3, "direction": "better", "offer_for_company": "announced"}, buy)
+    assert s is True and "offer for the whole company" in why
+    assert N.grade({"value_effect": 3, "direction": "better", "offer_for_company": None}, buy)[0] is False
+    nc = standing("NO_CALL", reason="an offer to acquire the company is announced and pending")
+    assert N.grade({"value_effect": 0, "direction": "unclear", "offer_for_company": "announced", "bears_on_no_verdict": False}, nc)[0] is False
+    assert N.checked_event(event(offer_for_company="maybe"), ROWS, POINT_IDS)["offer_for_company"] is None
+    assert N.checked_event(event(offer_for_company="ended"), ROWS, POINT_IDS)["offer_for_company"] == "ended"
