@@ -19,11 +19,13 @@ $py   = "C:\Program Files\Python312\python.exe"
 $log  = "$root\cache\telegram_bot_task.log"
 $name = "RS2-Telegram-Bot"
 
-# Wrap in cmd so stdout/stderr append to a log (Task Scheduler doesn't capture them itself).
-$cmd = "/c `"`"$py`" -u `"$root\telegram_status_bot.py`" >> `"$log`" 2>&1`""
-$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument $cmd -WorkingDirectory $root
+# telegram_bot_hidden.vbs runs the bot with no window and appends its output to the log (Task Scheduler doesn't capture it).
+# Starting cmd.exe directly opened a terminal window, and closing it stopped the bot (2026-12-06).
+$action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$root\telegram_bot_hidden.vbs`"" -WorkingDirectory $root
 
-$t = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+# At logon, and every 30 minutes as a safety net (IgnoreNew makes it a no-op while the bot runs).
+$t = @((New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"),
+       (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 30) -RepetitionDuration (New-TimeSpan -Days 3650)))
 
 # No execution time limit (the bot long-polls forever); restart if it crashes.
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopOnIdleEnd `
