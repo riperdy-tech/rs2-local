@@ -141,6 +141,7 @@ def test_re_reads_count_the_day_by_why_the_queues_and_the_verdict_changes():
 def test_quota_reads_n_a_for_an_account_not_read_and_the_html_escapes_text_and_keeps_the_table_fixed_width(tmp_path):
     assert R.quota_lines({"gemini-weekly": (0.62, None), "gemini-5h": (0.9, None)}) == [
         "\U0001F50B Quota left", "   Gemini  week 62% · 5 h 90%", "   Claude  week n/a · 5 h n/a"]
+    assert R.quota_lines({}, {"Claude": "signed out"})[2] == "   ⚠ Claude: not read (signed out)"
     parts, _ = R.compose(NOW, [task("RS2-A")], ledgers(BOOK), news=["News: A<B & C"], quota=["Q"], **logs(tmp_path))
     text = R.render(parts, True)
     assert "News: A&lt;B &amp; C" in text and "<pre>             Day  Since 11-26\nAI book" in text and text.count("<pre>") == 1

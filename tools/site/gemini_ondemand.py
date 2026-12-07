@@ -215,6 +215,11 @@ def meter_claude():
     text = json.loads(out[out.index("{"):])["result"]
     five = re.search(r"Current session:\s*(\d+)% used", text)
     week = re.search(r"Current week \(all models\):\s*(\d+)% used", text)
+    if not (five and week):          # a signed-out command line answers /usage with a cost summary (seen 2026-12-05, sign-in expired)
+        status = _claude(["auth", "status"], timeout=60).stdout
+        signed_in = json.loads(status[status.index("{"):]).get("loggedIn") if "{" in status else None
+        raise RuntimeError("the Claude command line is signed out: run `claude auth login`" if signed_in is False
+                           else "the Claude usage report has no '% used' lines")
     return {"claude-5h": (1 - int(five.group(1)) / 100, None), "claude-weekly": (1 - int(week.group(1)) / 100, None)}
 
 

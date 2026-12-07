@@ -194,23 +194,23 @@ def waiting_rows():
 # ---------------------------------------------------------------- quota
 
 def read_quota():
-    """{bucket id: (fraction left, reset)} of both accounts; an account whose report cannot be read is left out. The arm is restored."""
-    out, cur = {}, G.ARM
-    for arm in ("gemini", "sonnet"):
+    """({bucket id: (fraction left, reset)}, {account: why it was not read}) of both accounts. The arm is restored."""
+    out, why, cur = {}, {}, G.ARM
+    for name, arm in (("Gemini", "gemini"), ("Claude", "sonnet")):
         try:
             G.set_arm(arm)
             out.update(G.meter())
-        except Exception:  # noqa: BLE001  shown as n/a
-            pass
+        except Exception as e:  # noqa: BLE001  said in the message
+            why[name] = str(e)[:100] or type(e).__name__
     G.set_arm(cur)
-    return out
+    return out, why
 
 
-def quota_lines(m):
+def quota_lines(m, why=None):
     f = lambda k: f"{m[k][0] * 100:.0f}%" if k in m else "n/a"  # noqa: E731
-    return ["\U0001F50B Quota left",
-            f"   Gemini  week {f('gemini-weekly')} · 5 h {f('gemini-5h')}",
-            f"   Claude  week {f('claude-weekly')} · 5 h {f('claude-5h')}"]
+    line = lambda name, key: (f"   ⚠ {name}: not read ({why[name]})" if name in (why or {})  # noqa: E731
+                              else f"   {name}  week {f(key + '-weekly')} · 5 h {f(key + '-5h')}")
+    return ["\U0001F50B Quota left", line("Gemini", "gemini"), line("Claude", "claude")]
 
 
 # ---------------------------------------------------------------- the book
@@ -339,7 +339,7 @@ def main(send):
     parts, session = compose(now, tasks, ledgers, state.get("session"), news=news,
                              rereads=reread_lines(now, (ov_now or {}).get("tickers") if ov_now else None,
                                                   (ov_before or {}).get("tickers") if ov_before else None, waiting),
-                             quota=quota_lines(read_quota()))
+                             quota=quota_lines(*read_quota()))
     print(render(parts, False), flush=True)
     if send:
         ok = news_watch.notify_telegram(render(parts, True), html=True) or news_watch.notify_telegram(render(parts, False))
