@@ -58,6 +58,8 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools" / "paper_books"))
 sys.path.insert(0, str(HERE))
+import alerts  # noqa: E402
+import watch  # noqa: E402
 import paths  # noqa: E402
 import decided_financial  # noqa: E402
 import decided_value  # noqa: E402
@@ -94,9 +96,7 @@ AGY_CWD = SITE / "agy_cwd"
 AGY_MAX_BYTES = 191_000                          # agy keeps the first 191,578 bytes of a message and cuts the rest without an error (measured 2026-11-26 on 12 cut requests)
 PROMPT_BYTE_LIMIT = 190_000                      # what the valuation request's messages may sum to (decided_value.fitted); the rest is this module's wrapping
 CLAIM_STALE_HOURS = 3
-METER_ALERTS = SITE / "meter_alerts.json"
 METER_ALERT_AFTER = timedelta(minutes=30)        # a meter failing this long is told on Telegram (one agy timeout is not)
-METER_ALERT_EVERY = timedelta(hours=24)          # and told again this often while it still fails
 SCHEMA = "gemini_c_site_v1"
 REFRESH_DAYS = 30
 EARLY_MIN_DAYS = 15               # a list name this old may be refreshed early, to spread the refreshes out (operator 2026-12-07)
@@ -105,6 +105,9 @@ FILING_QUEUE = "filing_queue.jsonl"
 FILING_CHECK_STATE = SITE / "filing_check.json"
 FILING_CHECK_MIN_HOURS = 2                       # the check before a name runs at most this often (each online read of a submissions list is a new store receipt)
 RETRY_REFUSED_HOURS = 24
+# A packet or pipeline error of this kind is the network or SEC, not the company: the stock keeps its earlier report (refusal). The sweep of
+# 2026-12-07 found 3 valued reports in 14 days (SEC timeouts and a 502) overwritten by a refusal and published as no call.
+TRANSIENT = re.compile(r"TimeoutError|timed out|status=None|status=5\d\d|IncompleteRead|ConnectionError|URLError|getaddrinfo|RemoteDisconnected")
 FLOORS = ARMS[ARM]["floors"]
 SITE_FILES = ("public/data/gemini_c_overlay.json", "public/data/gemini_c_reports")
 STATE = {"label": ""}
@@ -244,40 +247,12 @@ def meter():
 
 
 def meter_failed(arm, error, now=None, notify=None):
-    """Keeps when the arm's meter began failing (METER_ALERTS) and tells Telegram once it has failed for METER_ALERT_AFTER, again every
-    METER_ALERT_EVERY while it still fails, and once when it reads again after a failure that was told. `error` None: the meter read.
-    Operator 2026-12-07 ("in future, you must flag in telegram"): the Claude sign-in expired on 12-05 and the worker only logged it for
-    two days, while an unreadable meter keeps that reader out of use. Returns the text sent, or None."""
-    now = now or datetime.now(timezone.utc)
-    st = json.loads(METER_ALERTS.read_text(encoding="utf-8")) if METER_ALERTS.exists() else {}
-    row, text = st.get(arm), None
-    if error is None:
-        if row is None:
-            return None
-        if row.get("told"):
-            text = f"✅ Site worker: the {arm} quota meter reads again."
-        st.pop(arm)
-    else:
-        row = row or {"since": now.isoformat(timespec="seconds"), "told": None}
-        since = datetime.fromisoformat(row["since"])
-        if now - since >= METER_ALERT_AFTER and (row["told"] is None or now - datetime.fromisoformat(row["told"]) >= METER_ALERT_EVERY):
-            text = (f"⚠ Site worker: the {arm} quota meter has not been read since {since.astimezone():%m-%d %H:%M} "
-                    f"({str(error)[:160] or type(error).__name__}). The worker does not use {arm} until it reads.")
-        st[arm] = row
-    if text and (notify or notify_telegram)(text) and error is not None:
-        row["told"] = now.isoformat(timespec="seconds")
-    METER_ALERTS.parent.mkdir(parents=True, exist_ok=True)
-    METER_ALERTS.write_text(json.dumps(st), encoding="utf-8")
-    return text
-
-
-def notify_telegram(text):
-    """The operations bot of the repository's main working tree (ops.notify_telegram: best effort, False when it is not set up)."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("rs2_ops", _main_checkout() / "ops.py")
-    ops = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ops)
-    return ops.notify_telegram(text)
+    """Tells Telegram when the arm's meter has failed for METER_ALERT_AFTER (alerts.flag): an unreadable meter keeps that reader out of use.
+    Operator 2026-12-07 ("in future, you must flag in telegram"): the Claude sign-in expired on 12-05 and the worker only logged it for two
+    days. `error` None: the meter read. Returns the text sent, or None."""
+    problem = None if error is None else (f"Site worker: the {arm} quota meter cannot be read ({str(error)[:160] or type(error).__name__}); "
+                                          f"the worker does not use {arm} until it reads.")
+    return alerts.flag(f"meter:{arm}", problem, after=METER_ALERT_AFTER, now=now, notify=notify)
 
 
 def wait_for_quota(home=None):
@@ -517,6 +492,16 @@ def analyze(t, source):
 
 
 def refusal(t, source, T, why):
+    """Writes the stock's refusal, except that an error of the network or SEC (TRANSIENT) leaves a report that was read in place: it gets
+    `retry` {at, why} and is tried again in RETRY_REFUSED_HOURS (last_analysed), and an hour of such errors is told (alerts)."""
+    prev = ONDEMAND / f"{t}.json"
+    old = json.loads(prev.read_text(encoding="utf-8")) if prev.exists() else None
+    if TRANSIENT.search(why) and old and old.get("analysis") != "not run":
+        _write_report({**old, "retry": {"at": T, "why": why}})
+        log(f"{t} not read now ({why}); its report of {old['date']} is kept and tried again in {RETRY_REFUSED_HOURS} hours")
+        alerts.flag("sec_fetch", f"Site worker: SEC filings cannot be fetched ({why[:120]}); stocks keep their earlier reports meanwhile.",
+                    after=timedelta(hours=1))
+        return "kept"
     _write_report({"ticker": t, "date": T, "source": "screener list refresh" if source == "list" else f"new filing ({source})" if source.startswith("new_filing:") else f"news warning ({source})" if source.startswith("news:") else f"on request ({source})",
                    "based_on": None, "release_truncated": [],
                    "model": GEM_MODEL, "analysis": "not run", "claims": None, "claims_supported": None, "in_code_book": False,
@@ -783,6 +768,8 @@ def last_analysed():
         date = d["date"]
         if d.get("analysis") == "not run":
             date = (datetime.fromisoformat(date.replace("Z", "+00:00")) - shift).isoformat()
+        elif (d.get("retry") or {}).get("at", "") > date:          # a report kept through a network error (refusal): retried as a refusal is
+            date = (datetime.fromisoformat(d["retry"]["at"].replace("Z", "+00:00")) - shift).isoformat()
         out[d["ticker"]] = date
     return out
 
@@ -978,9 +965,14 @@ def maybe_check_filings():
             at = _dt(json.loads(FILING_CHECK_STATE.read_text(encoding="utf-8"))["at"])
             if datetime.now(timezone.utc) - at < timedelta(hours=FILING_CHECK_MIN_HOURS):
                 return
-        check_filings()
+        r = check_filings()
+        bad = len(r["errors"]) >= max(3, r["checked"] // 10)
+        alerts.flag("filing_check", f"Site worker: the SEC filing check could not read {len(r['errors'])} of {r['checked'] + len(r['errors'])} "
+                    f"stocks; new filings are not queued for a re-read meanwhile." if bad else None, after=timedelta(hours=5))
     except Exception as e:  # noqa: BLE001
         log(f"check-filings failed: {type(e).__name__}: {str(e)[:160]}")
+        alerts.flag("filing_check", f"Site worker: the SEC filing check fails ({type(e).__name__}: {str(e)[:120]}); new filings are not queued "
+                    f"for a re-read meanwhile.", after=timedelta(hours=5))
 
 
 def take_lock():
@@ -1014,6 +1006,7 @@ def work(max_names, do_publish):
     home, lock = ARM, LOCK                      # the scheduled arm and its lock (a name may go to the FALLBACK arm; the lock stays this one)
     try:
         swap()
+        watch.hourly()                          # the other jobs' failures that their exit codes do not show (operator 2026-12-07)
         done = 0
         while max_names is None or done < max_names:
             if formation_hold():
@@ -1040,11 +1033,20 @@ def work(max_names, do_publish):
             (CLAIMS / f"{t}.json").unlink(missing_ok=True)
             done += 1
             log(f"{t} {st}")
+            if st == "ok":
+                alerts.flag("sec_fetch", None)
+                status = json.loads((ONDEMAND / f"{t}.json").read_text(encoding="utf-8")).get("analysis")
+                alerts.flag("reader_calls", None if status == "complete" else
+                            f"Site worker: the {ARM} reader's calls fail ({t}: analysis {status}); reports are published without the reading.",
+                            after=timedelta(hours=2))
             if do_publish:
                 try:
                     publish()
+                    alerts.flag("publish", None)
                 except (SystemExit, subprocess.TimeoutExpired) as e:      # a git step that timed out is a failed publish, not a dead worker
                     log(f"publish failed: {e}")
+                    alerts.flag("publish", f"Website publishing fails ({str(e)[:120]}); the site shows older reports until it works.",
+                                after=timedelta(hours=1))
         return 0
     finally:
         if lock.exists() and lock.read_text().strip() == str(os.getpid()):

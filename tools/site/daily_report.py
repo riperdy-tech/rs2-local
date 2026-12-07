@@ -38,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import alerts  # noqa: E402
 import gemini_ondemand as G  # noqa: E402
 import news_watch  # noqa: E402
 import paths  # noqa: E402
@@ -342,7 +343,8 @@ def main(send):
     parts, session = compose(now, tasks, ledgers, state.get("session"), news=news,
                              rereads=reread_lines(now, (ov_now or {}).get("tickers") if ov_now else None,
                                                   (ov_before or {}).get("tickers") if ov_before else None, waiting),
-                             quota=quota_lines(meters, why), more_problems=[f"{n} quota meter not read, {n} is out of use: {w}" for n, w in why.items()])
+                             quota=quota_lines(meters, why), more_problems=[f"{n} quota meter not read, {n} is out of use: {w}" for n, w in why.items()]
+                             + [f"{p} (since {s[5:16].replace('T', ' ')} UTC)" for s, p in alerts.open_problems(skip=("meter:",))])
     print(render(parts, False), flush=True)
     if send:
         ok = news_watch.notify_telegram(render(parts, True), html=True) or news_watch.notify_telegram(render(parts, False))

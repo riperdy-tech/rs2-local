@@ -197,7 +197,6 @@ def test_a_report_left_without_a_value_by_a_cause_fixed_since_is_due_once_also_o
 
 
 def test_a_meter_failing_half_an_hour_is_told_once_a_day_and_its_recovery_once(tmp_path, monkeypatch):
-    monkeypatch.setattr(G, "METER_ALERTS", tmp_path / "meter_alerts.json")
     sent = []
     notify = lambda text: sent.append(text) or True  # noqa: E731
     t0 = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
@@ -205,16 +204,30 @@ def test_a_meter_failing_half_an_hour_is_told_once_a_day_and_its_recovery_once(t
     assert G.meter_failed("sonnet", err, now=t0, notify=notify) is None                          # one failure is not told
     assert G.meter_failed("sonnet", err, now=t0 + timedelta(minutes=20), notify=notify) is None
     text = G.meter_failed("sonnet", err, now=t0 + timedelta(minutes=30), notify=notify)
-    assert text.startswith("⚠ Site worker: the sonnet quota meter has not been read since ") and "signed out" in text and len(sent) == 1
+    assert text.startswith("\u26a0 Site worker: the sonnet quota meter cannot be read (the Claude command line is signed out") and len(sent) == 1
+    assert text.endswith(f"(since {t0.astimezone():%m-%d %H:%M})")
     assert G.meter_failed("sonnet", err, now=t0 + timedelta(hours=10), notify=notify) is None                    # told once a day
     assert G.meter_failed("sonnet", err, now=t0 + timedelta(hours=24, minutes=30), notify=notify) is not None and len(sent) == 2
     assert G.meter_failed("gemini", None, now=t0, notify=notify) is None                          # an arm that never failed says nothing
-    assert G.meter_failed("sonnet", None, now=t0 + timedelta(hours=25), notify=notify) == "✅ Site worker: the sonnet quota meter reads again."
+    assert G.meter_failed("sonnet", None, now=t0 + timedelta(hours=25), notify=notify).startswith("\u2705 Works again: Site worker: the sonnet")
     assert G.meter_failed("sonnet", None, now=t0 + timedelta(hours=26), notify=notify) is None and len(sent) == 3
-    # a short failure that was never told ends without a message
-    G.meter_failed("gemini", err, now=t0, notify=notify)
+    G.meter_failed("gemini", err, now=t0, notify=notify)                                          # a short failure never told ends quietly
     assert G.meter_failed("gemini", None, now=t0 + timedelta(minutes=5), notify=notify) is None and len(sent) == 3
-    # an alert that could not be sent is tried again on the next failure
-    G.meter_failed("opus", err, now=t0, notify=notify)
+    G.meter_failed("opus", err, now=t0, notify=notify)                                            # an alert not sent is tried again
     assert G.meter_failed("opus", err, now=t0 + timedelta(hours=1), notify=lambda text: False) is not None
     assert G.meter_failed("opus", err, now=t0 + timedelta(hours=1, minutes=10), notify=notify) is not None and len(sent) == 4
+
+
+def test_a_network_error_keeps_a_read_report_and_retries_it_like_a_refusal_but_a_company_refusal_is_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, "ONDEMAND", tmp_path / "ondemand")
+    monkeypatch.setattr(G, "LOG", tmp_path / "worker.log")
+    G._write_report({"ticker": "AAA", "date": "2026-11-20T00:00:00Z", "analysis": "complete", "valued": True})
+    why = "packet refused: qwen_c.sec_store.FetchFailed: fetch failed: status=502 https://www.sec.gov/x.txt"
+    assert G.refusal("AAA", "list", "2026-12-06T12:00:00Z", why) == "kept"
+    kept = json.loads((tmp_path / "ondemand" / "AAA.json").read_text(encoding="utf-8"))
+    assert kept["valued"] is True and kept["retry"] == {"at": "2026-12-06T12:00:00Z", "why": why}
+    shift = timedelta(days=G.REFRESH_DAYS) - timedelta(hours=G.RETRY_REFUSED_HOURS)
+    assert G.last_analysed()["AAA"] == (datetime(2026, 12, 6, 12, tzinfo=timezone.utc) - shift).isoformat()
+    assert G.refusal("AAA", "list", "2026-12-07T12:00:00Z", "packet refused: PacketRefused: ticker_not_in_factor_profiles") == "refused"
+    assert json.loads((tmp_path / "ondemand" / "AAA.json").read_text(encoding="utf-8"))["valued"] is False
+    assert G.refusal("BBB", "list", "2026-12-07T12:00:00Z", why) == "refused"                    # no earlier report to keep

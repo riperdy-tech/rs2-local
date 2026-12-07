@@ -1,0 +1,140 @@
+"""watch.py - an hourly look at the jobs whose failures their own exit codes do not show (operator 2026-12-07: "in future, you must flag in
+telegram"; the sweep of that day). Each look is told through alerts.flag, so a problem is told once, again daily (MRI warnings weekly),
+and its end once; the daily status lists every open problem. Run by the site worker at the start of each pass (gemini_ondemand.work),
+at most once an hour. It reads only; it stops, restarts or changes nothing.
+
+  workflow:<file>   the newest finished run of a stock-screener GitHub workflow (WORKFLOWS) failed: the local task that dispatches it
+                    ended well, so nothing else sees it (6 failures in the 100 runs before 2026-12-07)
+  control_agent     the control agent (a 5-minute task whose .vbs wrapper always exits 0, so a crash is invisible to the scheduler) has
+                    not stamped its hourly state sync (cache/state_sync_last.json, written even when the sync raises) for AGENT_QUIET
+  telegram_bot      the request bot has not polled Telegram for BOT_QUIET (it retries forever and only prints its errors)
+  closure           the monthly reference closure carries a flag, or is older than CLOSURE_DAYS
+  mri_health        MRI's own health watch (outputs/health_watch.json) has not run for MRI_QUIET; mri:<code>:<subject> each of its
+                    findings (it reports them to GitHub only)
+"""
+import json
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import alerts  # noqa: E402
+import paths  # noqa: E402
+
+EVERY = timedelta(hours=1)
+STATE = alerts.STATE.with_name("watch.json")
+WORKFLOWS = {"price-refresh.yml": "the site's live prices", "schedule-data-fetch.yml": "the screener's daily data and scoring",
+             "kis-sync.yml": "the KIS sync"}
+FAILED = {"failure", "timed_out", "startup_failure"}
+BOT_QUIET = timedelta(minutes=20)
+AGENT_QUIET = timedelta(hours=3)
+CLOSURE_DAYS = 40
+MRI_QUIET = timedelta(hours=26)
+
+
+def _age(iso, now):
+    t = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    return now - (t if t.tzinfo else t.astimezone())
+
+
+def workflows(run=None):
+    """{workflow file: problem or None}. `run(args)` returns gh's stdout; gh is run in the publish clone, so it names the repository."""
+    repo = paths.resolve("screener_publish_repo")
+    run = run or (lambda a: subprocess.run(["gh", *a], cwd=str(repo), capture_output=True, text=True, timeout=120, check=True).stdout)
+    out = {}
+    for wf, what in WORKFLOWS.items():
+        runs = [r for r in json.loads(run(["run", "list", "--workflow", wf, "--limit", "10", "--json", "status,conclusion,createdAt,url"]))
+                if r["status"] == "completed" and r["conclusion"] != "cancelled"]
+        last = runs[0] if runs else None
+        out[wf] = (f"GitHub workflow {wf} failed (run of {last['createdAt'][:16]}Z, {last['url']}); {what} may be stale."
+                   if last and last["conclusion"] in FAILED else None)
+    return out
+
+
+def control_agent(now, main):
+    f = main / "cache" / "state_sync_last.json"
+    at = json.loads(f.read_text(encoding="utf-8"))["ts"] if f.exists() else None
+    return None if at and _age(at, now) < AGENT_QUIET else         f"RS2-Control-Agent has not run since {(at or 'never')[:16]}: no heartbeat, remote commands or rs2-state backup."
+
+
+def telegram_bot(now, main):
+    f = main / "cache" / "telegram_bot_ok.json"
+    if not f.exists():
+        return None                                # not written yet (the bot before 2026-12-07): nothing to judge
+    at = json.loads(f.read_text(encoding="utf-8"))["at"]
+    return None if _age(at, now) < BOT_QUIET else f"The Telegram request bot has not reached Telegram since {at[:16]}: requests go unanswered."
+
+
+def closure(now, main):
+    f = main / "cache" / "reference_closure.json"
+    if not f.exists():
+        return "The reference closure file is missing."
+    d = json.loads(f.read_text(encoding="utf-8"))
+    if d.get("flag") is not None:
+        return f"The reference closure of {d.get('asof')} carries a flag: {d['flag']}."
+    old = (now.date() - datetime.strptime(d["asof"], "%Y-%m-%d").date()).days
+    return None if old <= CLOSURE_DAYS else f"The reference closure is {old} days old (asof {d['asof']}); its monthly rebuild has not run."
+
+
+def mri(now, outputs):
+    """(problem of the run itself or None, {mri:<code>:<subject>: (severity, problem)})."""
+    f = outputs / "health_watch.json"
+    if not f.exists():
+        return "MRI's health watch has never written outputs/health_watch.json.", {}
+    d = json.loads(f.read_text(encoding="utf-8"))
+    late = None if _age(d["generated_at"], now) < MRI_QUIET else f"MRI's health watch has not run since {d['generated_at'][:16]}."
+    found = {f"mri:{x['code']}:{x.get('subject')}": (x["severity"], f"MRI {x['severity']}: {x['code']} {x.get('subject') or ''}: {x.get('detail') or ''}".strip())
+             for x in d.get("findings") or []}
+    return late, found
+
+
+def look(now=None, main=None, outputs=None, gh=None, notify=None):
+    """One look at everything; each part that cannot be looked at is itself a problem."""
+    now = now or datetime.now(timezone.utc)
+    main = main or alerts._main_checkout()
+    flag = lambda key, problem, **kw: alerts.flag(key, problem, now=now, notify=notify, **kw)  # noqa: E731
+    try:
+        for wf, problem in workflows(gh).items():
+            flag(f"workflow:{wf}", problem, after=timedelta(hours=1))
+    except Exception as e:  # noqa: BLE001
+        flag("workflow:gh", f"The GitHub workflow runs cannot be read ({type(e).__name__}: {str(e)[:120]}).", after=timedelta(hours=6))
+    else:
+        flag("workflow:gh", None)
+    for key, part, kw in (("control_agent", lambda: control_agent(now, main), {}),
+                          ("telegram_bot", lambda: telegram_bot(now, main), {}),
+                          ("closure", lambda: closure(now, main), {"every": timedelta(days=7)})):
+        try:
+            flag(key, part(), **kw)
+        except Exception as e:  # noqa: BLE001
+            flag(key, f"{key} cannot be checked ({type(e).__name__}: {str(e)[:120]}).", after=timedelta(hours=6))
+    try:
+        late, found = mri(now, outputs or paths.resolve("mri_outputs_dir"))
+    except Exception as e:  # noqa: BLE001
+        late, found = f"MRI's health watch cannot be read ({type(e).__name__}: {str(e)[:120]}).", None
+    flag("mri_health", late)
+    if found is not None:
+        for key in alerts.open_keys("mri:"):
+            if key not in found:
+                flag(key, None)
+        for key, (severity, problem) in found.items():
+            flag(key, problem, every=timedelta(days=1 if severity == "critical" else 7))
+
+
+def hourly(now=None):
+    """look(), at most once an hour; never raises (the worker goes on)."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        if STATE.exists() and _age(json.loads(STATE.read_text(encoding="utf-8"))["at"], now) < EVERY:
+            return
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        STATE.write_text(json.dumps({"at": now.isoformat(timespec="seconds")}), encoding="utf-8")
+        look(now)
+    except Exception as e:  # noqa: BLE001  the look is an addition: its own failure is printed and the worker goes on
+        print(f"watch failed: {type(e).__name__}: {str(e)[:160]}", flush=True)
+
+
+if __name__ == "__main__":
+    look()
+    print(json.dumps(alerts.open_problems(), indent=1))

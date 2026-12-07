@@ -76,6 +76,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "tools" / "holdings_monitor"))
+import alerts  # noqa: E402
 import gemini_ondemand as G  # noqa: E402
 import monitor as M  # noqa: E402
 import paths  # noqa: E402
@@ -1138,21 +1139,34 @@ def morning(limit=None):
             g = gather(limit, marker=marker)
         finally:
             marker.unlink(missing_ok=True)
-        check(limit)
+        c = check(limit)
+        # Failures that stop no step but leave a part out of use are told (alerts.flag; operator 2026-12-07 "you must flag in telegram")
+        unread = c["unread"] >= max(1, (c["checked"] + c["unread"]) // 10)
+        alerts.flag("news_unread", f"News watch: {c['unread']} of {c['checked'] + c['unread']} stock-days were left unread (no reader "
+                    f"answered); they are tried again tomorrow." if unread else None)
         try:
-            held_signals()
+            h = held_signals()
+            alerts.flag("news_held", f"News watch: the held stocks' filings or prices could not be read for {', '.join(sorted(set(h['errors'])))}; "
+                        f"their critical-filing and price warnings were not checked today." if h["errors"] else None)
         except Exception as e:  # noqa: BLE001  the code signals are an addition: their failure stops neither the telling nor the re-reads
             log(f"held signals failed: {type(e).__name__}: {str(e)[:160]}")
+            alerts.flag("news_held", f"News watch: the held stocks' signals failed ({type(e).__name__}: {str(e)[:120]}); their critical-filing "
+                        f"and price warnings were not checked today.")
         act()
         try:
             track()
             backup()
+            alerts.flag("news_backup", None)
         except Exception as e:  # noqa: BLE001  the track record is a log and the backup a copy; their failure stops nothing
             log(f"track or backup failed: {type(e).__name__}: {str(e)[:160]}")
+            alerts.flag("news_backup", f"News watch: the warnings' track record or backup failed ({type(e).__name__}: {str(e)[:120]}).")
         try:
             G.publish()
+            alerts.flag("publish", None)
         except (SystemExit, Exception) as e:  # noqa: BLE001  the worker's next publish carries the warnings
             log(f"publish failed: {e}")
+            alerts.flag("publish", f"Website publishing fails ({str(e)[:120]}); the site shows older reports until it works.",
+                        after=timedelta(hours=1))
         return 2 if g["stocks"] and len(g["errors"]) > g["stocks"] / 5 else 0      # a starved gather fails loudly
     finally:
         if LOCK.exists() and LOCK.read_text().strip() == str(os.getpid()):

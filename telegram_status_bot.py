@@ -207,6 +207,9 @@ def main():
     while True:
         try:
             upd = _api(tok, "getUpdates", {"timeout": 50, "offset": off + 1}, timeout=70)
+            # heartbeat: tools/site/watch.py tells Telegram when this stops (operator 2026-12-07: failures must reach Telegram)
+            (CACHE / "telegram_bot_ok.json").write_text(json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds")}),
+                                                        encoding="utf-8")
             for u in upd.get("result", []):
                 off = max(off, u.get("update_id", 0))
                 OFFSET.write_text(json.dumps({"offset": off}), encoding="utf-8")
