@@ -194,3 +194,27 @@ def test_a_report_left_without_a_value_by_a_cause_fixed_since_is_due_once_also_o
     assert fixed > "2026-11-21" and G.method_stale() == {"BEFORE", "OFFLIST", "SHUT"}
     assert [G.next_name(), G.next_name(), G.next_name()] == [("BEFORE", "method_changed", False), ("OFFLIST", "method_changed", False), None]
     assert "no valuation route yet for a real estate company or trust" in G.FIXED_REFUSALS
+
+
+def test_a_meter_failing_half_an_hour_is_told_once_a_day_and_its_recovery_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, "METER_ALERTS", tmp_path / "meter_alerts.json")
+    sent = []
+    notify = lambda text: sent.append(text) or True  # noqa: E731
+    t0 = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
+    err = RuntimeError("the Claude command line is signed out: run `claude auth login`")
+    assert G.meter_failed("sonnet", err, now=t0, notify=notify) is None                          # one failure is not told
+    assert G.meter_failed("sonnet", err, now=t0 + timedelta(minutes=20), notify=notify) is None
+    text = G.meter_failed("sonnet", err, now=t0 + timedelta(minutes=30), notify=notify)
+    assert text.startswith("⚠ Site worker: the sonnet quota meter has not been read since ") and "signed out" in text and len(sent) == 1
+    assert G.meter_failed("sonnet", err, now=t0 + timedelta(hours=10), notify=notify) is None                    # told once a day
+    assert G.meter_failed("sonnet", err, now=t0 + timedelta(hours=24, minutes=30), notify=notify) is not None and len(sent) == 2
+    assert G.meter_failed("gemini", None, now=t0, notify=notify) is None                          # an arm that never failed says nothing
+    assert G.meter_failed("sonnet", None, now=t0 + timedelta(hours=25), notify=notify) == "✅ Site worker: the sonnet quota meter reads again."
+    assert G.meter_failed("sonnet", None, now=t0 + timedelta(hours=26), notify=notify) is None and len(sent) == 3
+    # a short failure that was never told ends without a message
+    G.meter_failed("gemini", err, now=t0, notify=notify)
+    assert G.meter_failed("gemini", None, now=t0 + timedelta(minutes=5), notify=notify) is None and len(sent) == 3
+    # an alert that could not be sent is tried again on the next failure
+    G.meter_failed("opus", err, now=t0, notify=notify)
+    assert G.meter_failed("opus", err, now=t0 + timedelta(hours=1), notify=lambda text: False) is not None
+    assert G.meter_failed("opus", err, now=t0 + timedelta(hours=1, minutes=10), notify=notify) is not None and len(sent) == 4

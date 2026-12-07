@@ -94,6 +94,9 @@ AGY_CWD = SITE / "agy_cwd"
 AGY_MAX_BYTES = 191_000                          # agy keeps the first 191,578 bytes of a message and cuts the rest without an error (measured 2026-11-26 on 12 cut requests)
 PROMPT_BYTE_LIMIT = 190_000                      # what the valuation request's messages may sum to (decided_value.fitted); the rest is this module's wrapping
 CLAIM_STALE_HOURS = 3
+METER_ALERTS = SITE / "meter_alerts.json"
+METER_ALERT_AFTER = timedelta(minutes=30)        # a meter failing this long is told on Telegram (one agy timeout is not)
+METER_ALERT_EVERY = timedelta(hours=24)          # and told again this often while it still fails
 SCHEMA = "gemini_c_site_v1"
 REFRESH_DAYS = 30
 EARLY_MIN_DAYS = 15               # a list name this old may be refreshed early, to spread the refreshes out (operator 2026-12-07)
@@ -224,13 +227,57 @@ def meter_claude():
 
 
 def meter():
-    """{bucket id: (fraction of the allowance left, reset time ISO or None)} from the account's own usage report (no tokens)."""
-    if ARM in CLAUDE_ARMS:
-        return meter_claude()
-    out = _agy(["-p", "/usage", "--output-format", "json"], timeout=180).stdout
-    d = json.loads(out[out.index("{"):])
-    return {b["id"]: (float(b["remaining_fraction"]), b.get("reset_time"))
-            for g in d["command"]["data"]["groups"] for b in g["buckets"]}
+    """{bucket id: (fraction of the allowance left, reset time ISO or None)} from the account's own usage report (no tokens). A failure is
+    kept and told (meter_failed) and raised."""
+    try:
+        if ARM in CLAUDE_ARMS:
+            m = meter_claude()
+        else:
+            out = _agy(["-p", "/usage", "--output-format", "json"], timeout=180).stdout
+            d = json.loads(out[out.index("{"):])
+            m = {b["id"]: (float(b["remaining_fraction"]), b.get("reset_time")) for g in d["command"]["data"]["groups"] for b in g["buckets"]}
+    except Exception as e:
+        meter_failed(ARM, e)
+        raise
+    meter_failed(ARM, None)
+    return m
+
+
+def meter_failed(arm, error, now=None, notify=None):
+    """Keeps when the arm's meter began failing (METER_ALERTS) and tells Telegram once it has failed for METER_ALERT_AFTER, again every
+    METER_ALERT_EVERY while it still fails, and once when it reads again after a failure that was told. `error` None: the meter read.
+    Operator 2026-12-07 ("in future, you must flag in telegram"): the Claude sign-in expired on 12-05 and the worker only logged it for
+    two days, while an unreadable meter keeps that reader out of use. Returns the text sent, or None."""
+    now = now or datetime.now(timezone.utc)
+    st = json.loads(METER_ALERTS.read_text(encoding="utf-8")) if METER_ALERTS.exists() else {}
+    row, text = st.get(arm), None
+    if error is None:
+        if row is None:
+            return None
+        if row.get("told"):
+            text = f"✅ Site worker: the {arm} quota meter reads again."
+        st.pop(arm)
+    else:
+        row = row or {"since": now.isoformat(timespec="seconds"), "told": None}
+        since = datetime.fromisoformat(row["since"])
+        if now - since >= METER_ALERT_AFTER and (row["told"] is None or now - datetime.fromisoformat(row["told"]) >= METER_ALERT_EVERY):
+            text = (f"⚠ Site worker: the {arm} quota meter has not been read since {since.astimezone():%m-%d %H:%M} "
+                    f"({str(error)[:160] or type(error).__name__}). The worker does not use {arm} until it reads.")
+        st[arm] = row
+    if text and (notify or notify_telegram)(text) and error is not None:
+        row["told"] = now.isoformat(timespec="seconds")
+    METER_ALERTS.parent.mkdir(parents=True, exist_ok=True)
+    METER_ALERTS.write_text(json.dumps(st), encoding="utf-8")
+    return text
+
+
+def notify_telegram(text):
+    """The operations bot of the repository's main working tree (ops.notify_telegram: best effort, False when it is not set up)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rs2_ops", _main_checkout() / "ops.py")
+    ops = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ops)
+    return ops.notify_telegram(text)
 
 
 def wait_for_quota(home=None):

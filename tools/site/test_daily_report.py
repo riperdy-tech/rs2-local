@@ -146,3 +146,9 @@ def test_quota_reads_n_a_for_an_account_not_read_and_the_html_escapes_text_and_k
     text = R.render(parts, True)
     assert "News: A&lt;B &amp; C" in text and "<pre>             Day  Since 11-26\nAI book" in text and text.count("<pre>") == 1
     assert "\n\nNews: A<B & C\n\nQ\n\n\U0001F4BC AI book" in R.render(parts, False)
+
+
+def test_a_problem_the_caller_found_leads_the_message(tmp_path):
+    parts, _ = R.compose(NOW, [task("RS2-A")], ledgers(BOOK), more_problems=["Claude quota meter not read, Claude is out of use: signed out"],
+                         **logs(tmp_path))
+    assert parts[1:3] == ["⚠️ Systems: 1 problem", "   • Claude quota meter not read, Claude is out of use: signed out"]

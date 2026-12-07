@@ -296,11 +296,13 @@ def book_lines(book, last_reported=None):
 
 # ---------------------------------------------------------------- the message
 
-def compose(now, tasks, ledgers, last_reported=None, news_log=None, worker_log=None, news=(), rereads=(), quota=()):
+def compose(now, tasks, ledgers, last_reported=None, news_log=None, worker_log=None, news=(), rereads=(), quota=(), more_problems=()):
     """(parts, session): the message as lines and Pre blocks, the sections in order, a blank line between. `tasks` None: the scheduler could
-    not be read, which is itself a problem. `news`, `rereads`, `quota`: their sections' lines, built by the caller."""
+    not be read, which is itself a problem. `news`, `rereads`, `quota`: their sections' lines, built by the caller. `more_problems`: lines the
+    caller found (a quota meter that cannot be read: that reader is out of use, operator 2026-12-07 "you must flag in telegram")."""
     problems = ["the Windows scheduler could not be read"] if tasks is None else task_problems(tasks, now)
     problems += result_problems(now, news_log or news_watch.NEWS / "log", worker_log or G.LOG, (ledgers or {}).get("last_updated"))
+    problems += list(more_problems)
     head = [f"\U0001F4CA Daily status · {now.strftime('%a %m-%d %H:%M')}"]
     if problems:
         head += [f"⚠️ Systems: {len(problems)} problem{'s' if len(problems) > 1 else ''}"] + [f"   • {p}" for p in problems]
@@ -336,10 +338,11 @@ def main(send):
     except Exception:  # noqa: BLE001
         waiting = []
     news = news_lines(now, news_watch.NEWS / "log", news_watch.warnings_log(), news_watch.CHECKS, news_watch.held())
+    meters, why = read_quota()
     parts, session = compose(now, tasks, ledgers, state.get("session"), news=news,
                              rereads=reread_lines(now, (ov_now or {}).get("tickers") if ov_now else None,
                                                   (ov_before or {}).get("tickers") if ov_before else None, waiting),
-                             quota=quota_lines(*read_quota()))
+                             quota=quota_lines(meters, why), more_problems=[f"{n} quota meter not read, {n} is out of use: {w}" for n, w in why.items()])
     print(render(parts, False), flush=True)
     if send:
         ok = news_watch.notify_telegram(render(parts, True), html=True) or news_watch.notify_telegram(render(parts, False))
