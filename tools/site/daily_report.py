@@ -322,6 +322,7 @@ def render(parts, as_html):
 
 
 def main(send):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")      # the task's output file and a Windows console are not UTF-8 by default
     now = datetime.now().astimezone()
     try:
         tasks = scheduled_tasks()
