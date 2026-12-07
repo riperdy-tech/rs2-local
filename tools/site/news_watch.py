@@ -22,9 +22,10 @@ variable thing"). SERIOUS is decided by code, the same rule for every stock held
 the event's value effect could change the stock's verdict (verdict_moves) and is not under the re-read's own spread (RUN_SPREAD), or it
 announces an offer for the whole company (the verdict rule gives no verdict while one is pending); for a stock with no verdict, the
 event could remove the reason it has none. An event that continues an earlier warning carries repeat_of and is sized on what it adds.
-(3) ACT, code: every checked event is a warning (warnings.jsonl, with the last close). The day's serious warnings go out in one Telegram
-message. A serious warning queues its stock for a re-read in the worker's filing queue, at most REREADS_A_DAY stocks a day (ten, read by
-Claude Sonnet while half of its weekly allowance is left; three when it is not: rereads_cap, operator 2026-11-28), a stock whose
+(3) ACT, code: every checked event is a warning (warnings.jsonl, with the last close). A serious warning on a held stock goes out at once in
+one short Telegram message; every other warning is counted in the daily status message (daily_report.py, operator 2026-12-07: "The
+traditional news watch update is VERY long"). A serious warning queues its stock for a re-read in the worker's filing queue, at most
+REREADS_A_DAY stocks a day (ten, read by Claude Sonnet while half of its weekly allowance is left; three when it is not: rereads_cap, operator 2026-11-28), a stock whose
 company has filed since its report first. THE RE-READ (gemini_ondemand.analyze, a queue reason news:...): the reading is run on the SEC
 packet plus the press reports of the stock's warnings as items of kind news (packet_with_news; qwen_c tells the reader they are press
 reports and checks their quotes like any other). Since 2026-11-28 (operator: a large event decides a stock's direction, the re-read is to
@@ -131,7 +132,7 @@ RUN_SPREAD = 0.05
 GATHER_BATCH, GATHER_PAUSE_S = 26, 300      # the B2 gather's pacing: SearXNG suspended an engine asked too fast (2026-10-02)
 ARTICLE_MIN = 600                 # a fetched page shorter than this is not an article
 EVIDENCE_ROWS, EVIDENCE_CHARS = 6, 6000     # press reports handed to a re-read, and the characters of an article kept (qwen_c.news_packet caps the total)
-TELL_STOCKS = 20                  # stocks named in the day's Telegram message; the rest are counted
+TELL_STOCKS = 20                  # held stocks named in the morning's alert; the rest are counted
 DOWN_AFTER = 5                   # the first this-many searches all failing ends the gather: the search engine is down
 CHECK_KEEP_DAYS = 3               # a gathered stock-day no reader took within this many days is no longer checked (it is old news)
 MARKER_TOUCH_S = 600
@@ -859,26 +860,34 @@ def filed_since(ticker, since, now, get=None, ciks=None):
     return None if best is None else (best["form"], best["accession"])
 
 
+def graded_serious(w):
+    """True when the warning is serious under the rule of news check v2 or later, or code raised it. A reader's warning graded before v2
+    (no check_version: the reader judged "serious" itself, 8 to 23 stocks a day) is kept and shown but is not serious: it queues no re-read
+    and marks no stock under review (operator 2026-12-07; on that morning 22 such warnings filled the day's cap of 10 while v2 graded none)."""
+    return bool(w["serious"]) and (w.get("reader") == "code" or bool(w.get("check_version")))
+
+
 def rereads_cap(room=None):
     """The day's cap of news re-reads: REREADS_A_DAY while the reader set aside for them has room, else REREADS_A_DAY_LEAN."""
     return REREADS_A_DAY if (room or G.news_arm_has_room)() else REREADS_A_DAY_LEAN
 
 
 def act(now=None, notify=None, enqueue=None, filed=None, cap=None):
-    """What follows a serious warning (operator ruling R2, 2026-11-25). (a) Each is told once, the day's lot in one Telegram message.
+    """What follows a serious warning (operator ruling R2, 2026-11-25). (a) A serious warning on a held stock is told once, the morning's lot in
+    one short Telegram message; the rest are counted in the daily status message (operator 2026-12-07) and only marked told here.
     (b) Its stock is queued for a re-read, at most `cap` stocks a day (rereads_cap): stocks whose company has filed since the report was made
     first (filed_since: that re-read has a filing to read as well), then the worst direction. The re-read's reading is given the press
     reports as evidence (packet_with_news); its valuation reads filings only. A stock over the day's cap is taken on a later day, for
     REVIEW_DAYS days; one whose report was made after the warning, or that is already in a queue, is settled. Returns {told, queued,
     over_cap}.
     Held names (operator 2026-11-27, H2): a held stock whose warning is worse or unclear is queued ahead of every other stock, inside the
-    same cap. The message leads with held stocks, marked HELD, and also tells a held stock's large price move (not serious: no re-read)."""
+    same cap. A held stock's large price move (not serious: no re-read) is counted in the daily status message."""
     now = now or datetime.now(timezone.utc)
     st = _read(STATE, {}) or {}
     told, settled = set(st.get("told") or []), set(st.get("settled") or [])
     day = today_utc(now)
     since = (now - timedelta(days=REVIEW_DAYS)).strftime("%Y-%m-%d")
-    serious = [w for w in warnings_log() if w["serious"] and w["day"] >= since]
+    serious = [w for w in warnings_log() if graded_serious(w) and w["day"] >= since]
     reps = reports()
     mine = held(reps)
     order = {"worse": 0, "unclear": 1, "better": 2}
@@ -911,24 +920,24 @@ def act(now=None, notify=None, enqueue=None, filed=None, cap=None):
     moves = [w for w in warnings_log() if w.get("kind") == "price_move" and w["day"] >= since and w["ticker"] in mine]
     fresh = sorted((w for w in serious + moves if w["id"] not in told),
                    key=lambda w: (w["ticker"] not in mine, not w["serious"], order[w["direction"]], w["day"], w["ticker"]))
-    if fresh:
+    alert = [w for w in fresh if w["serious"] and w["ticker"] in mine]
+    sent = False
+    if alert:
         first = {}                                          # one line a stock: its first (worst) warning, and how many more it has
-        for w in fresh:
-            first.setdefault(w["ticker"], (w, sum(x["ticker"] == w["ticker"] for x in fresh) - 1))
-        n_serious, n_held = sum(w["serious"] for w in fresh), sum(t in mine for t in first)
-        lines = [f"News watch {day}: {n_serious} serious warnings on {len({w['ticker'] for w in fresh if w['serious']})} stocks"
-                 + (f"; {n_held} held stocks in this message" if n_held else "")] + [
-            ("HELD " if t in mine else "") + f"{t} ({w['direction']}): {w['headline']} | {w['why']}" + (f" (+{more} more)" if more else "")
+        for w in alert:
+            first.setdefault(w["ticker"], (w, sum(x["ticker"] == w["ticker"] for x in alert) - 1))
+        lines = [f"⚠ News watch {day}: serious warning on {len(first)} held stock{'s' if len(first) > 1 else ''}"] + [
+            f"HELD {t} ({w['direction']}): {w['headline']} | {w['why']}" + (f" (+{more} more)" if more else "")
             for t, (w, more) in list(first.items())[:TELL_STOCKS]]
         if len(first) > TELL_STOCKS:
-            lines.append(f"and {len(first) - TELL_STOCKS} more stocks (all are on the site)")
-        if out["queued"]:
-            lines.append("Re-read queued, with the press reports as evidence: " + ", ".join(out["queued"]))
-        if out["over_cap"]:
-            lines.append(f"Over today's cap of {cap}, taken on a later day: " + ", ".join(out["over_cap"]))
-        if (notify or notify_telegram)("\n".join(lines)):
-            told.update(w["id"] for w in fresh)
-            out["told"] = len(fresh)
+            lines.append(f"and {len(first) - TELL_STOCKS} more held stocks (all are on the site)")
+        again = [t for t in out["queued"] if t in first]
+        if again:
+            lines.append("Re-read queued: " + ", ".join(again))
+        sent = (notify or notify_telegram)("\n".join(lines))
+        out["told"] = len(alert) if sent else 0
+    if sent or not alert:
+        told.update(w["id"] for w in fresh)
     week = (now - timedelta(days=7)).strftime("%Y-%m-%d")
     _write(STATE, {**st, "told": sorted(told)[-5000:], "settled": sorted(settled)[-5000:],
                    "queued_days": [d for d in (st.get("queued_days") or []) if d >= week] + [day] * len(out["queued"])})
@@ -949,13 +958,13 @@ def enqueue_reread(w, hit):
     return True
 
 
-def notify_telegram(text):
+def notify_telegram(text, html=False):
     """The operations bot of the repository's main working tree (ops.notify_telegram: best effort, False when it is not set up)."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("rs2_ops", G._main_checkout() / "ops.py")
     ops = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ops)
-    return ops.notify_telegram(text)
+    return ops.notify_telegram(text, html=True) if html else ops.notify_telegram(text)
 
 
 # ---------------------------------------------------------------- the track record
@@ -1010,7 +1019,7 @@ def evidence_rows(ticker, T, fetch=None, log_rows=None):
     mine = [w for w in (warnings_log() if log_rows is None else log_rows)
             if w["ticker"] == ticker and cut <= w["day"] <= day_T and w.get("url") and w.get("kind", "news") == "news"]
     mine.sort(key=lambda w: w["day"], reverse=True)
-    mine.sort(key=lambda w: not w["serious"])
+    mine.sort(key=lambda w: not graded_serious(w))
     rows, ids, seen = [], [], set()
     for w in mine:
         if w["url"] in seen or len(rows) == EVIDENCE_ROWS:
@@ -1096,10 +1105,10 @@ def for_site(report, log_rows, now=None):
     now = now or datetime.now(timezone.utc)
     day = lambda n: (now - timedelta(days=n)).strftime("%Y-%m-%d")  # noqa: E731
     mine = sorted((w for w in log_rows if w["ticker"] == report.get("ticker")), key=lambda w: (w["day"], w["at"]), reverse=True)
-    show = [{k: w[k] for k in ("id", "day", "serious", "direction", "new_matter", "why", "quote", "touches", "headline", "url", "source", "outlets")}
-            for w in mine if w["day"] >= day(SHOW_DAYS)]
+    show = [{**{k: w[k] for k in ("id", "day", "direction", "new_matter", "why", "quote", "touches", "headline", "url", "source", "outlets")},
+             "serious": graded_serious(w)} for w in mine if w["day"] >= day(SHOW_DAYS)]
     made = G.decision_time(report) if report.get("date") else ""
-    review = next((w for w in mine if w["serious"] and w["day"] >= day(REVIEW_DAYS) and w["at"] > made), None)
+    review = next((w for w in mine if graded_serious(w) and w["day"] >= day(REVIEW_DAYS) and w["at"] > made), None)
     return show, (None if review is None else {"since": review["day"], "headline": review["headline"], "why": review["why"], "id": review["id"]})
 
 

@@ -1,20 +1,36 @@
-"""daily_report.py - one Telegram message a day (operator, 2026-11-28): did every job run, how the AI book stands, what it bought and sold.
+"""daily_report.py - one Telegram status message a day (operator, 2026-11-28; layout 2026-12-07): did every job run, what the morning's news
+check found, what was re-read, how much of the cloud readers' allowances is left, how the AI book stands, what it bought and sold.
 
   python tools/site/daily_report.py send      the day's message (task RS2-Daily-Report, 14:00 local, after the site's post-close run)
   python tools/site/daily_report.py show      the same text printed, nothing sent, nothing recorded
 
-JOBS. Every scheduled task of this workspace that is not disabled (names RS2-... and MRI-...) is read from the Windows scheduler: a last
+SYSTEMS. Every scheduled task of this workspace that is not disabled (names RS2-... and MRI-...) is read from the Windows scheduler: a last
 run that ended in an error and a next run that is overdue are problems. A task that ends well may still have done nothing, so three results
 are checked as well: the news watch's log has today's gather and act lines, the site worker's log has a line in the last hour, and on the
-days after a US session (Tuesday to Saturday here) the site's paper ledgers were written today after noon. This message cannot be sent when
-the computer is off: its absence is then the alert.
+days after a US session (Tuesday to Saturday here) the site's paper ledgers were written today after noon. Problems lead the message. This
+message cannot be sent when the computer is off: its absence is then the alert.
 
-AI BOOK. Read from the live site's paper_ledgers.json (the publish clone's origin/main, fetched and read, never checked out): the ledger
-`ai_book` of stock-screener's track_paper_portfolios.py, which is the only owner of the book. Its value is an index (100 at the start), so
-profit and loss are per cent. Beside it stand the lines the operator reads it against (2026-11-27): 60/40, QQQ, SPY, IWM, DRAM, SOXL, over
-the same sessions. 60/40 is 60% SPY and 40% AGG set back at every close, the same arithmetic as the site's lib/desk/nav.ts. The trades of
-the newest session are named. A session already reported is not reported twice. Nothing here trades, and nothing here is advice."""
+NEWS. From the news watch's own record of the morning (operator 2026-12-07: the old morning message was "VERY long and unnecessarily
+long"; it now alerts only on a serious warning on a held stock): the counts of today's check line, which reader read the stock-days (the
+day's check files), and the serious warnings of the last 24 hours, at most NEWS_SHOWN, held stocks first. Every warning is on the site.
+
+RE-READS. From the live site's analyst overlay (the publish clone's origin/main, fetched and read, never checked out): the reports made in
+the last 24 hours by why they were made, the stocks waiting in the worker's queues, and the stocks whose verdict differs from the overlay
+published 24 hours earlier.
+
+QUOTA. The fraction left of the Gemini and Claude allowances, from each account's own usage report (gemini_ondemand.meter, no tokens).
+
+AI BOOK. Read from the live site's paper_ledgers.json (same clone): the ledger `ai_book` of stock-screener's
+track_paper_portfolios.py, which is the only owner of the book. Its value is an index (100 at the start), so profit and loss are per cent.
+Beside it stand the lines the operator reads it against (2026-11-27): 60/40, QQQ, SPY, IWM, DRAM, SOXL, over the same sessions, in a
+fixed-width table. 60/40 is 60% SPY and 40% AGG set back at every close, the same arithmetic as the site's lib/desk/nav.ts. The trades of
+the newest session are named. A session already reported is not reported twice. Nothing here trades, and nothing here is advice.
+
+The message is sent with Telegram's HTML mode (the table in <pre>); if that send fails, the same text goes again as plain text."""
+import collections
+import html
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -32,13 +48,20 @@ OK_RESULTS = {0, 267009, 267011}          # ended well; still running; never run
 OVERDUE = timedelta(minutes=15)
 WORKER_QUIET = timedelta(minutes=60)      # the worker's task starts every 15 minutes and logs each pass
 LEDGER = "public/data/paper_ledgers.json"
+OVERLAY = "public/data/gemini_c_overlay.json"
 BOOK = "ai_book"
 LINES = ("60/40", "QQQ", "SPY", "IWM", "DRAM", "SOXL")
 NAMES_SHOWN = 40
+NEWS_SHOWN = 3                            # serious warnings named in the message; the rest are counted
+CHANGES_SHOWN = 8                         # verdict changes named; the rest are counted
+DAY = timedelta(hours=24)
 STATE = G.SITE / "daily_report.json"
+CHECK_LINE = re.compile(r" check: (\d+) stock-days checked, (\d+) warnings \((\d+) serious\)")
+GATHER_LINE = re.compile(r" gather (\d{4}-\d\d-\d\d):")
+KINDS = (("new filing", "filing"), ("news warning", "news"), ("screener list refresh", "refresh"))
 
 
-# ---------------------------------------------------------------- jobs
+# ---------------------------------------------------------------- systems
 
 def scheduled_tasks():
     """[{name, state, last, result, next}] of the workspace's tasks that are not disabled; times are local ISO strings or None."""
@@ -89,15 +112,123 @@ def result_problems(now, news_log, worker_log, ledger_written):
     return out
 
 
+# ---------------------------------------------------------------- news
+
+def _utc(now):
+    return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _reader_name(reader):
+    return reader.split(":", 1)[1].split(":")[0] if reader.startswith("ollama:") else reader
+
+
+def news_lines(now, news_log, warnings, checks, mine):
+    """The news part: today's check counts, who read, the serious warnings of the last 24 hours (held first) and held stocks' large moves.
+    `warnings` the news watch's log rows, `checks` its check directory, `mine` the held stocks."""
+    today = _stamps(news_log, now.strftime("%Y-%m-%d"))
+    counts = [m for m in (CHECK_LINE.search(x) for x in today) if m]
+    if not counts:
+        return ["\U0001F4F0 News: no check ran today"]
+    n, w, s = counts[-1].groups()
+    out = [f"\U0001F4F0 News: {n} stocks checked · {w} warnings · {s} serious"]
+    gathered = [m.group(1) for m in (GATHER_LINE.search(x) for x in today) if m]
+    files = [json.loads(p.read_text(encoding="utf-8")) for p in (checks / gathered[-1]).glob("*.json")] if gathered else []
+    if files:
+        local = collections.Counter(_reader_name(f["first_read"]["reader"]) if f.get("first_read") else _reader_name(f["reader"])
+                                    for f in files if f.get("first_read") or f["reader"].startswith("ollama:"))
+        cloud = collections.Counter(f["reader"] for f in files if not f.get("first_read") and not f["reader"].startswith("ollama:"))
+        sized = sum(1 for f in files if f.get("first_read"))
+        parts = [f"{k} {v}" for k, v in local.most_common()] + [f"{k} {v}" for k, v in cloud.most_common()]
+        out.append("   Reader: " + " · ".join(parts) + (f" (cloud re-sized {sized})" if sized else ""))
+    since = _utc(now - DAY)
+    order = {"worse": 0, "unclear": 1, "better": 2}
+    serious = sorted((x for x in warnings if x["at"] >= since and news_watch.graded_serious(x)),
+                     key=lambda x: (x["ticker"] not in mine, order.get(x["direction"], 3), x["ticker"]))
+    first = {}
+    for x in serious:
+        first.setdefault(x["ticker"], x)
+    for t, x in list(first.items())[:NEWS_SHOWN]:
+        out.append(f"   ⚠ {'HELD ' if t in mine else ''}{t}: {x['headline'][:80]}")
+    if len(first) > NEWS_SHOWN:
+        out.append(f"   and {len(first) - NEWS_SHOWN} more stocks (on the site)")
+    moves = sorted({x["ticker"] for x in warnings if x["at"] >= since and x.get("kind") == "price_move" and x["ticker"] in mine})
+    if moves:
+        out.append("   Held large moves: " + ", ".join(moves))
+    return out
+
+
+# ---------------------------------------------------------------- re-reads
+
+def _kind(source):
+    return next((k for prefix, k in KINDS if str(source or "").startswith(prefix)), "request")
+
+
+def reread_lines(now, ov_now, ov_before, waiting):
+    """The re-reads part. `ov_now`/`ov_before`: the overlay's tickers now and 24 hours ago (None: not read); `waiting`: the queues' rows."""
+    if ov_now is None:
+        return ["\U0001F501 Re-reads: the site's overlay could not be read"]
+    since = _utc(now - DAY)
+    done = collections.Counter(_kind(v.get("source")) for v in ov_now.values() if isinstance(v, dict) and str(v.get("date") or "") >= since)
+    n = sum(done.values())
+    out = [f"\U0001F501 Re-reads (24 h): {n} done" + (": " + " · ".join(f"{done[k]} {k}" for _, k in KINDS + (("", "request"),) if done[k])
+                                                    if n else "")]
+    wait = collections.Counter({"news": "news", "new_filing": "filing"}.get(q.get("source"), "request") for q in waiting)
+    out.append(f"   Waiting: {len(waiting)}" + (" (" + " · ".join(f"{wait[k]} {k}" for k in ("filing", "news", "request") if wait[k]) + ")"
+                                                 if waiting else ""))
+    if ov_before is None:
+        out.append("   Verdict changes: the overlay of 24 hours ago could not be read")
+        return out
+    verdict = lambda ov, t: (ov.get(t) or {}).get("verdict") if isinstance(ov.get(t), dict) else None  # noqa: E731
+    changes = [f"{t} {verdict(ov_before, t)} → {verdict(ov_now, t)}" for t in sorted(ov_now)
+               if t in ov_before and verdict(ov_before, t) != verdict(ov_now, t)]
+    out.append("   Verdict changes: " + (", ".join(changes[:CHANGES_SHOWN]) + (f" and {len(changes) - CHANGES_SHOWN} more"
+                                                                                    if len(changes) > CHANGES_SHOWN else "") if changes else "none"))
+    return out
+
+
+def waiting_rows():
+    """The rows of the worker's two queues: the operators' requests and the filings' queue (news re-reads and new filings)."""
+    return news_watch.Q._jsonl(G.queue_file()) + news_watch.Q._jsonl(G.filing_queue_file())
+
+
+# ---------------------------------------------------------------- quota
+
+def read_quota():
+    """{bucket id: (fraction left, reset)} of both accounts; an account whose report cannot be read is left out. The arm is restored."""
+    out, cur = {}, G.ARM
+    for arm in ("gemini", "sonnet"):
+        try:
+            G.set_arm(arm)
+            out.update(G.meter())
+        except Exception:  # noqa: BLE001  shown as n/a
+            pass
+    G.set_arm(cur)
+    return out
+
+
+def quota_lines(m):
+    f = lambda k: f"{m[k][0] * 100:.0f}%" if k in m else "n/a"  # noqa: E731
+    return ["\U0001F50B Quota left",
+            f"   Gemini  week {f('gemini-weekly')} · 5 h {f('gemini-5h')}",
+            f"   Claude  week {f('claude-weekly')} · 5 h {f('claude-5h')}"]
+
+
 # ---------------------------------------------------------------- the book
 
-def read_ledgers():
-    """The live site's paper ledgers, or None. The clone is fetched and read; its working files are not touched."""
+def read_publish(path, before=None):
+    """A file of the live site (the publish clone's origin/main, fetched; its working files are not touched), as of `before` (a UTC time)
+    when given, or None."""
     repo = paths.resolve("screener_publish_repo")
     g = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, timeout=120)  # noqa: E731
     try:
-        g("fetch", "origin", "main")
-        return json.loads(g("show", f"origin/main:{LEDGER}").stdout.decode("utf-8"))
+        rev = "origin/main"
+        if before is None:
+            g("fetch", "origin", "main")
+        else:
+            rev = g("rev-list", "-1", f"--before={before}", "origin/main", "--", path).stdout.decode().strip()
+            if not rev:
+                return None
+        return json.loads(g("show", f"{rev}:{path}").stdout.decode("utf-8"))
     except Exception:  # noqa: BLE001  the report says it could not be read
         return None
 
@@ -121,55 +252,73 @@ def _pct(a, b):
     return None if a is None or b is None or b == 0 else (a / b - 1) * 100
 
 
-def _f(x):
-    return "n/a" if x is None else f"{x:+.2f}%"
+def _f(x, places=2):
+    return "n/a" if x is None else f"{x:+.{places}f}%"
+
+
+class Pre(str):
+    """A block of the message sent fixed-width (<pre>)."""
 
 
 def book_lines(book, last_reported=None):
-    """(lines, session): the AI book's part of the message. session is the newest session's date, None when the book has no row yet."""
+    """(parts, session): the AI book's part of the message; a Pre part is the table. session is the newest session's date, None when the
+    book has no row yet."""
     nav = [r for r in (book or {}).get("nav_series") or [] if r.get("nav") is not None]
     if not nav:
-        return ["AI BOOK: no row yet (it starts at the first close run after it was added)."], None
+        return ["\U0001F4BC AI book: no row yet (it starts at the first close run after it was added)"], None
     first, last, prev = nav[0], nav[-1], (nav[-2] if len(nav) > 1 else None)
     session = last["date"]
-    head = f"Value {last['nav']:.2f}: since start ({first['date']}) {_f(_pct(last['nav'], 100.0))}"
     if session == last_reported:
-        return [f"AI BOOK: no new session since {session}. {head}."], session
+        return [f"\U0001F4BC AI book: no new session since {session[5:]} · value {last['nav']:.2f} "
+                f"({_f(_pct(last['nav'], 100.0))} since {first['date'][5:]})"], session
     hold = (book.get("state") or {}).get("holdings") or {}
     cash = (book.get("state") or {}).get("cash")
-    out = [f"AI BOOK, session {session} (day {len(nav)})",
-           f"{head}; day {_f(_pct(last['nav'], prev['nav']) if prev else None)}",
-           f"Holds {len(hold)} stocks" + ("" if cash is None else f", cash {cash / last['nav'] * 100:.1f}% of value")]
     mix = sixty_forty(nav)
+    rows = [f"{'':<8}{'Day':>8}{'Since ' + first['date'][5:]:>13}",
+            f"{'AI book':<8}{_f(_pct(last['nav'], prev['nav']) if prev else None):>8}{_f(_pct(last['nav'], 100.0)):>13}"]
     for name in LINES:
         v = (lambda r: mix.get(r["date"])) if name == "60/40" else (lambda r: (r.get("benches") or {}).get(name))
-        out.append(f"  {name}: since start {_f(_pct(v(last), v(first)))}; day {_f(_pct(v(last), v(prev)) if prev else None)}")
+        rows.append(f"{name:<8}{_f(_pct(v(last), v(prev)) if prev else None):>8}{_f(_pct(v(last), v(first))):>13}")
+    out = [f"\U0001F4BC AI book · session {session[5:]} (day {len(nav)})", Pre("\n".join(rows)),
+           f"{len(hold)} stocks" + ("" if cash is None else f" · cash {cash / last['nav'] * 100:.1f}%")]
     trades = [t for t in book.get("trades") or [] if t.get("date") == session]
-    for side, word in (("buy", "Bought"), ("sell", "Sold")):
+    for side, word in (("buy", "\U0001F7E2 Bought"), ("sell", "\U0001F534 Sold")):
         names = sorted(t["ticker"] for t in trades if t.get("side") == side)
         more = f" and {len(names) - NAMES_SHOWN} more" if len(names) > NAMES_SHOWN else ""
-        out.append(f"{word} ({len(names)}): " + (", ".join(names[:NAMES_SHOWN]) + more if names else "none"))
+        out.append(f"{word}: " + (", ".join(names[:NAMES_SHOWN]) + more if names else "none"))
     marks = book.get("last_marks") or {}
     moves = sorted(((_pct(marks.get(t), h.get("entry_price")), t) for t, h in hold.items() if _pct(marks.get(t), h.get("entry_price")) is not None))
     if len(moves) >= 6 and any(m for m, _ in moves):
-        out.append("Best since entry: " + ", ".join(f"{t} {_f(m)}" for m, t in reversed(moves[-3:])))
-        out.append("Worst since entry: " + ", ".join(f"{t} {_f(m)}" for m, t in moves[:3]))
+        out.append("▲ Best: " + " · ".join(f"{t} {_f(m, 1)}" for m, t in reversed(moves[-3:])))
+        out.append("▼ Worst: " + " · ".join(f"{t} {_f(m, 1)}" for m, t in moves[:3]))
     return out, session
 
 
 # ---------------------------------------------------------------- the message
 
-def compose(now, tasks, ledgers, last_reported=None, news_log=None, worker_log=None):
-    """(text, session). `tasks` None: the scheduler could not be read, which is itself a problem."""
+def compose(now, tasks, ledgers, last_reported=None, news_log=None, worker_log=None, news=(), rereads=(), quota=()):
+    """(parts, session): the message as lines and Pre blocks, the sections in order, a blank line between. `tasks` None: the scheduler could
+    not be read, which is itself a problem. `news`, `rereads`, `quota`: their sections' lines, built by the caller."""
     problems = ["the Windows scheduler could not be read"] if tasks is None else task_problems(tasks, now)
     problems += result_problems(now, news_log or news_watch.NEWS / "log", worker_log or G.LOG, (ledgers or {}).get("last_updated"))
-    lines = [f"Daily report {now.strftime('%Y-%m-%d %H:%M')}"]
+    head = [f"\U0001F4CA Daily status · {now.strftime('%a %m-%d %H:%M')}"]
     if problems:
-        lines += [f"JOBS: {len(problems)} PROBLEM{'S' if len(problems) > 1 else ''}"] + [f"- {p}" for p in problems]
+        head += [f"⚠️ Systems: {len(problems)} problem{'s' if len(problems) > 1 else ''}"] + [f"   • {p}" for p in problems]
     else:
-        lines.append(f"JOBS: all ran ({len(tasks)} scheduled jobs, news watch, site worker, site close run).")
+        head.append(f"✅ Systems: all {len(tasks)} jobs ran · news, site worker and close run checked")
     book, session = book_lines(((ledgers or {}).get("ledgers") or {}).get(BOOK), last_reported)
-    return "\n".join(lines + [""] + book), session
+    parts = []
+    for section in (head, list(news), list(rereads), list(quota), book):
+        if section:
+            parts += ([""] if parts else []) + section
+    return parts, session
+
+
+def render(parts, as_html):
+    """The text to send: HTML (escaped, the table in <pre>) or plain."""
+    if as_html:
+        return "\n".join(f"<pre>{html.escape(p, quote=False)}</pre>" if isinstance(p, Pre) else html.escape(p, quote=False) for p in parts)
+    return "\n".join(parts)
 
 
 def main(send):
@@ -179,10 +328,20 @@ def main(send):
     except Exception:  # noqa: BLE001  said in the message
         tasks = None
     state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
-    text, session = compose(now, tasks, read_ledgers(), state.get("session"))
-    print(text, flush=True)
+    ledgers = read_publish(LEDGER)
+    ov_now, ov_before = read_publish(OVERLAY), read_publish(OVERLAY, before=_utc(now - DAY))
+    try:
+        waiting = waiting_rows()
+    except Exception:  # noqa: BLE001
+        waiting = []
+    news = news_lines(now, news_watch.NEWS / "log", news_watch.warnings_log(), news_watch.CHECKS, news_watch.held())
+    parts, session = compose(now, tasks, ledgers, state.get("session"), news=news,
+                             rereads=reread_lines(now, (ov_now or {}).get("tickers") if ov_now else None,
+                                                  (ov_before or {}).get("tickers") if ov_before else None, waiting),
+                             quota=quota_lines(read_quota()))
+    print(render(parts, False), flush=True)
     if send:
-        ok = news_watch.notify_telegram(text)
+        ok = news_watch.notify_telegram(render(parts, True), html=True) or news_watch.notify_telegram(render(parts, False))
         print("sent" if ok else "NOT SENT", flush=True)
         if ok:
             STATE.write_text(json.dumps({"session": session, "sent_at": now.isoformat(timespec="seconds")}), encoding="utf-8")

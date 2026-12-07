@@ -30,18 +30,22 @@ HERE = Path(__file__).resolve().parent
 
 
 # ── Telegram ──────────────────────────────────────────────────────────────
-def notify_telegram(text):
+def notify_telegram(text, html=False):
     """Best-effort ops alert via the same bot as the KIS trade digests. Reads
     telegram_bot_token / telegram_chat_id from .secrets.json; silent no-op if
-    absent or failing — an alert path must never break a run."""
+    absent or failing — an alert path must never break a run. html=True sends
+    the text with Telegram's HTML parse mode (the caller escapes it); such a
+    text is never cut, since a cut could break a tag: over 3900 characters it
+    is not sent (False)."""
     try:
         sec = json.loads((HERE / ".secrets.json").read_text(encoding="utf-8"))
         tok, chat = sec.get("telegram_bot_token"), sec.get("telegram_chat_id")
-        if not (tok and chat):
+        if not (tok and chat) or (html and len(text) > 3900):
             return False
         req = urllib.request.Request(
             f"https://api.telegram.org/bot{tok}/sendMessage",
-            data=json.dumps({"chat_id": chat, "text": text[:3900]}).encode(),
+            data=json.dumps({"chat_id": chat, "text": text, "parse_mode": "HTML"} if html
+                            else {"chat_id": chat, "text": text[:3900]}).encode(),
             headers={"Content-Type": "application/json"})
         urllib.request.urlopen(req, timeout=10).read()
         return True

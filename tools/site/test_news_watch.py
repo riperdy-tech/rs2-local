@@ -251,9 +251,10 @@ def test_an_unread_stock_raises_nothing_and_is_taken_again(home):
     assert out["unread"] == 1 and not (home / "checks" / DAY / "AAA.json").exists()      # the next run takes it again
 
 
-def warn(home, ticker, wid, day=DAY, serious=True, direction="worse"):
+def warn(home, ticker, wid, day=DAY, serious=True, direction="worse", version=N.CHECK_VERSION):
     with (home / "warnings.jsonl").open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"id": wid, "ticker": ticker, "day": day, "at": f"{day}T21:30:00Z", "serious": serious, "direction": direction,
+        f.write(json.dumps({"id": wid, "ticker": ticker, "day": day, "at": f"{day}T21:30:00Z", "reader": "gemini", "check_version": version,
+                            "serious": serious, "direction": direction,
                             "new_matter": False, "why": "why " + wid, "quote": "q", "touches": [], "headline": "headline " + wid,
                             "url": "u", "source": "s", "outlets": 1}) + "\n")
 
@@ -280,8 +281,8 @@ def test_act_tells_once_and_queues_the_stock_that_has_filed_first(home, monkeypa
         told.append(text)
         return True
     out = N.act(now=NOW, notify=notify, enqueue=enqueue, filed=lambda t, since, now: HIT if t == "DDD" else None)
-    assert queued == [("DDD", HIT), ("AAA", None), ("BBB", None)] and out["over_cap"] == ["CCC"] and out["told"] == 4 and len(told) == 1
-    assert "why b2" not in told[0] and "Over today's cap of 3, taken on a later day: CCC" in told[0]
+    assert queued == [("DDD", HIT), ("AAA", None), ("BBB", None)] and out["over_cap"] == ["CCC"]
+    assert out["told"] == 0 and told == []                   # no held stock: nothing is sent at once, the daily status counts them
     later = datetime(2026, 11, 26, 21, 0, tzinfo=timezone.utc)
     assert N.act(now=later, notify=never, enqueue=enqueue, filed=lambda t, since, now: None)["queued"] == ["CCC"]      # nothing is told twice
     assert N.act(now=later, notify=never, enqueue=never, filed=never)["queued"] == []           # all settled
@@ -525,9 +526,9 @@ def test_a_held_stock_whose_warning_is_worse_or_unclear_is_queued_first_inside_t
     out = N.act(now=NOW, notify=lambda text: told.append(text) or True, enqueue=enqueue, filed=lambda t, since, now: HIT if t == "AAA" else None)
     # held and not better first (BBB worse, DDD unclear), then the others as before: the one that has filed, then worst first
     assert queued == ["BBB", "DDD", "AAA"] and out["over_cap"] == ["EEE", "CCC"] and len(queued) == N.REREADS_A_DAY_LEAN
-    lines = told[0].splitlines()
-    assert lines[0] == f"News watch {DAY}: 5 serious warnings on 5 stocks; 3 held stocks in this message"
-    assert [ln.split(" (")[0] for ln in lines[1:6]] == ["HELD BBB", "HELD DDD", "HELD CCC", "AAA", "EEE"]
+    lines = told[0].splitlines()                              # the alert names held stocks only, worst first, and their re-reads
+    assert lines[0] == f"⚠ News watch {DAY}: serious warning on 3 held stocks" and out["told"] == 3
+    assert [ln.split(" (")[0] for ln in lines[1:4]] == ["HELD BBB", "HELD DDD", "HELD CCC"] and lines[4:] == ["Re-read queued: BBB, DDD"]
 
 
 def test_with_no_held_stock_the_order_and_the_message_are_as_before(home, monkeypatch):
@@ -536,7 +537,7 @@ def test_with_no_held_stock_the_order_and_the_message_are_as_before(home, monkey
     warn(home, "BBB", "b1")
     told = []
     out = N.act(now=NOW, notify=lambda text: told.append(text) or True, enqueue=lambda w, hit: True, filed=lambda t, since, now: None)
-    assert out["queued"] == ["BBB", "AAA"] and told[0].splitlines()[0] == f"News watch {DAY}: 2 serious warnings on 2 stocks" and "HELD" not in told[0]
+    assert out["queued"] == ["BBB", "AAA"] and told == []
 
 
 def code_warn(home, ticker, kind, key, serious, direction):
@@ -553,9 +554,7 @@ def test_a_held_stocks_price_move_is_told_once_and_queues_no_re_read(home, monke
     code_warn(home, "BBB", "price_move", "2026-11-24", False, "worse")           # no longer held: not told
     told = []
     out = N.act(now=NOW, notify=lambda text: told.append(text) or True, enqueue=never, filed=never)
-    assert out == {"told": 1, "queued": [], "over_cap": []}
-    assert told[0].splitlines()[:2] == [f"News watch {DAY}: 0 serious warnings on 0 stocks; 1 held stocks in this message",
-                                        "HELD AAA (worse): headline 2026-11-24 | why 2026-11-24"]
+    assert out == {"told": 0, "queued": [], "over_cap": []} and told == []          # counted in the daily status, not sent at once
     assert N.act(now=NOW, notify=never, enqueue=never, filed=never)["told"] == 0
     news, review = N.for_site(report(), N.warnings_log(), now=NOW)
     assert [w["serious"] for w in news] == [False] and review is None                # shown on the stock's page, the stock is not under review
@@ -674,7 +673,7 @@ def test_the_cap_is_ten_while_the_reader_for_news_has_room_and_three_when_it_has
         warn(home, t, t.lower())
     told = []
     out = N.act(now=NOW, notify=lambda text: told.append(text) or True, enqueue=lambda w, hit: True, filed=lambda t, since, now: None, cap=10)
-    assert out["queued"] == names[:10] and out["over_cap"] == names[10:] and "Over today's cap of 10, taken on a later day: S10, S11" in told[0]
+    assert out["queued"] == names[:10] and out["over_cap"] == names[10:] and told == []
     later = datetime(2026, 11, 26, 21, 0, tzinfo=timezone.utc)
     assert N.act(now=later, notify=never, enqueue=lambda w, hit: True, filed=lambda t, since, now: None)["queued"] == names[10:]      # the fixture's cap of 3 covers the two left
 
@@ -834,3 +833,16 @@ def test_an_offer_for_the_whole_company_is_serious_for_a_stock_with_a_verdict_wh
     assert N.grade({"value_effect": 0, "direction": "unclear", "offer_for_company": "announced", "bears_on_no_verdict": False}, nc)[0] is False
     assert N.checked_event(event(offer_for_company="maybe"), ROWS, POINT_IDS)["offer_for_company"] is None
     assert N.checked_event(event(offer_for_company="ended"), ROWS, POINT_IDS)["offer_for_company"] == "ended"
+
+
+def test_a_warning_graded_before_check_v2_is_shown_but_queues_nothing_and_marks_no_review(home, monkeypatch):
+    acting(home, monkeypatch, ["AAA", "BBB"])
+    holding(monkeypatch, "AAA")
+    warn(home, "AAA", "a1", version=None)                     # the reader called it serious itself (v1)
+    warn(home, "BBB", "b1")                                   # graded by code (v2 or later)
+    told = []
+    out = N.act(now=NOW, notify=lambda text: told.append(text) or True, enqueue=lambda w, hit: True, filed=lambda t, since, now: None)
+    assert out["queued"] == ["BBB"] and told == []
+    news, review = N.for_site(report("AAA"), N.warnings_log(), now=NOW)
+    assert [w["serious"] for w in news] == [False] and review is None
+    assert N.graded_serious(N.code_warning("AAA", DAY, "price_fall", "k", True, "worse", "w", "h", report("AAA"), None))
