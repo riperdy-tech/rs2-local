@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import news_watch as N  # noqa: E402
 
 DAY = "2026-11-25"
-REAL_HELD, REAL_CAP = N.held, N.rereads_cap
+REAL_HELD, REAL_CAP, REAL_CLOUD = N.held, N.rereads_cap, N.cloud_reader
 NOW = datetime(2026, 11, 25, 21, 0, tzinfo=timezone.utc)
 
 
@@ -48,6 +48,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(N, "rereads_cap", lambda room=None: 3)        # the lean cap unless a test says so; the meter is never asked
     monkeypatch.setattr(N, "companies", lambda: {"AAA": "Alpha Corp"})
     monkeypatch.setattr(N, "last_close", lambda t, stocks=None: 12.5)
+    monkeypatch.setattr(N, "cloud_reader", lambda: None)              # no cloud reader unless a test passes one
     monkeypatch.setattr(N.paths, "resolve", lambda key: tmp_path / "screener")
     (tmp_path / "screener").mkdir()
     (tmp_path / "screener" / "stocks.json").write_text(json.dumps(
@@ -187,6 +188,40 @@ def test_a_stock_the_local_reader_cannot_read_goes_to_gemini_in_batches(home):
         return json.dumps({"events": [{"items": ["AAA.N1"], "touches": ["AAA.R1"], "quote_item": "AAA.N1"}]})
     out = N.read_jobs(jobs("AAA", "BBB"), reader="ollama:m", ollama=ollama, cloud=lambda: ("gemini", gemini))
     assert sent == [f"{DAY}:AAA,BBB"] and out["AAA"][0] == "gemini" and len(out["AAA"][1]) == 1 and out["BBB"] == ("gemini", [])
+
+
+def test_a_large_local_size_is_read_again_by_the_cloud_and_the_local_read_is_kept(home):
+    def ollama(model, text, label):
+        return json.dumps({"events": [{"items": ["N1"], "value_effect": "-2.5%" if label.startswith("AAA") else 1.9}]})
+    sent = []
+
+    def gemini(text, label):
+        sent.append(label)
+        return json.dumps({"events": [{"items": ["N1"], "value_effect": -6}]})
+    out = N.read_jobs(jobs("AAA", "BBB"), reader="ollama:m", ollama=ollama, cloud=lambda: ("gemini", gemini))
+    assert sent == [f"{DAY}:AAA"]                                          # 1.9 stays local; |-2.5| reaches ESCALATE
+    assert out["AAA"] == ("gemini", [{"items": ["N1"], "value_effect": -6}], ("ollama:m", [{"items": ["N1"], "value_effect": "-2.5%"}]))
+    assert out["BBB"] == ("ollama:m", [{"items": ["N1"], "value_effect": 1.9}])
+
+
+def test_with_no_cloud_reader_the_large_local_read_stands(home):
+    ev = [{"items": ["N1"], "value_effect": 8}]
+    out = N.read_jobs(jobs("AAA"), reader="ollama:m", ollama=lambda m, t, l: json.dumps({"events": ev}), cloud=lambda: None)
+    assert out == {"AAA": ("ollama:m", ev)}
+    out = N.read_jobs(jobs("AAA"), reader="ollama:m", ollama=lambda m, t, l: json.dumps({"events": ev}),
+                      cloud=lambda: ("gemini", lambda text, label: None))
+    assert out == {"AAA": ("ollama:m", ev)}
+
+
+def test_the_check_file_keeps_the_local_read_the_cloud_replaced(home):
+    gathered(home)
+    out = N.check(now=NOW, reader="ollama:m", ollama=lambda m, text, label: json.dumps({"events": [event(value_effect=3)]}),
+                  cloud=lambda: ("gemini", lambda text, label: json.dumps({"events": [event(value_effect=-7)]})))
+    assert out["checked"] == 1
+    f = json.loads((home / "checks" / DAY / "AAA.json").read_text(encoding="utf-8"))
+    assert f["reader"] == "gemini" and f["events"][0]["value_effect"] == -7
+    assert f["first_read"]["reader"] == "ollama:m" and f["first_read"]["events"][0]["value_effect"] == 3
+    assert N.warnings_log()[0]["reader"] == "gemini"
 
 
 def test_no_reader_leaves_the_stock_unread(home):
@@ -340,11 +375,11 @@ def test_the_cloud_reader_is_gemini_then_sonnet_then_none(home, monkeypatch):
     arm = []
     monkeypatch.setattr(N.G, "set_arm", arm.append)
     monkeypatch.setattr(N.G, "quota_low", lambda: low[arm[-1]])
-    assert N.cloud_reader()[0] == "sonnet"
+    assert REAL_CLOUD()[0] == "sonnet"
     low["gemini"] = False
-    assert N.cloud_reader()[0] == "gemini"
+    assert REAL_CLOUD()[0] == "gemini"
     low.update(gemini=True, sonnet=True)
-    assert N.cloud_reader() is None
+    assert REAL_CLOUD() is None
 
 
 def test_on_a_first_gather_only_headlines_the_engine_dates_as_recent_are_new(home):

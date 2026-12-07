@@ -41,10 +41,15 @@ an 8-K with a critical item filed since the stock's report is a SERIOUS warning,
 inside the same daily cap, and the message leads with held stocks. Every warning records whether the stock was held. The screener's AI
 book does not enter a stock that is under review; a held stock stays.
 
-THE READER is READER (environment NEWS_READER). "cloud" (the default) reads through the worker's own calls, BATCH stocks a call (the
-call's fixed cost is shared; replay 2026-11-25: 8,560 tokens a stock-day against 19,640, the same answers): Gemini, or Claude Sonnet when
-Gemini's allowance is under the worker's floor. "ollama:<model>" reads on this PC, one stock a call, and a stock it cannot read falls
-back to the cloud. With no reader the stock-day stays unchecked and the next run takes it. Thinking is high on all.
+THE READER is READER (environment NEWS_READER). Since 2026-12-07 the default is LOCAL_MODEL, Qwen 4 on this PC (operator: "implement
+option B"): it reads every stock-day, one stock a call, and a stock it cannot read falls back to the cloud. Qwen 4 sizes large events
+about half as big as Gemini (replay of 271 stock-days, 2026-12-07: median 0.50 where Gemini sized 4% or more, on two seeds; prompt
+changes did not hold), so a stock-day where it sized any event at ESCALATE or more is read again by the cloud reader, and the cloud's
+answer is the one graded; Qwen's answer stays in the check file (first_read). On the replay that sent 28 of 271 stock-days (3.1 a day,
+at most 8) to the cloud and caught all 3 of Gemini's serious stock-days with none extra. With no cloud reader left, Qwen's answer stands.
+"cloud" reads through the worker's own calls, BATCH stocks a call (the call's fixed cost is shared; replay 2026-11-25: 8,560 tokens a
+stock-day against 19,640, the same answers): Gemini, or Claude Sonnet when Gemini's allowance is under the worker's floor. With no
+reader the stock-day stays unchecked and the next run takes it. Thinking is high on all.
 
 ON THE SITE (gemini_ondemand.build calls for_site): a report carries `news`, its warnings of the last SHOW_DAYS days, and `under_review`,
 its newest serious warning raised after the report was made. The value itself reads filings only, so news changes the flag at once and
@@ -80,10 +85,12 @@ RAW, SEEN, CHECKS = NEWS / "raw", NEWS / "seen", NEWS / "checks"
 WARNINGS, STATE, USAGE, LOG, LOCK = NEWS / "warnings.jsonl", NEWS / "state.json", NEWS / "usage.jsonl", NEWS / "log", NEWS / "news.lock"
 TRACK = NEWS / "track.json"
 TRACK_SESSIONS = (1, 20, 60)        # closes logged this many sessions after a warning (the holdings monitor's warning log, SPEC v2)
-READER = os.environ.get("NEWS_READER", "cloud")      # "cloud", or "ollama:<model>" (replay 2026-11-25: Qwen 14B is not adequate)
+LOCAL_MODEL = "qwen4:35b-a3b-q4_K_M"
+READER = os.environ.get("NEWS_READER", f"ollama:{LOCAL_MODEL}")   # "cloud", or "ollama:<model>" (replay 2026-11-25: Qwen 14B is not adequate)
+ESCALATE = 2.0                    # percent: a local read sizing any event at this or more is read again by the cloud (replay 2026-12-07)
 CLOUD_READERS = ("gemini", "sonnet")
 OLLAMA_URL = "http://localhost:11434/api/chat"
-NUM_CTX, NUM_PREDICT = 16384, 8192
+NUM_CTX, NUM_PREDICT = 32768, 32768   # Qwen 4 replay 2026-12-07: 271 of 271 answered at these
 BATCH = 5                         # stocks in one Gemini call
 MAX_ROWS = 15                     # headlines handed to one check; the rest are counted in the check file (`rows_dropped`)
 SEEN_KEEP_DAYS = 45
@@ -119,7 +126,7 @@ MARKET = "SPY"
 # (scratch/news_replay/grade_replay.py, grade_compare.py): 98 serious stock-days before, 2 to 4 after (an offer, a guidance cut); the
 # same events read twice differ by a median 0 points (90% within 1); events sized 5% or more moved a median 5.8% against SPY over two
 # sessions, those under 5% 2.1%.
-CHECK_VERSION = "news_check.v2 2026-12-06 value effect against the verdict's distance"
+CHECK_VERSION = "news_check.v3 2026-12-07 Qwen 4 reads, the cloud sizes its large events"
 RUN_SPREAD = 0.05
 GATHER_BATCH, GATHER_PAUSE_S = 26, 300      # the B2 gather's pacing: SearXNG suspended an engine asked too fast (2026-10-02)
 ARTICLE_MIN = 600                 # a fetched page shorter than this is not an article
@@ -563,11 +570,13 @@ def cloud_reader():
 
 
 def read_jobs(jobs, reader=None, ollama=None, cloud=None):
-    """{ticker: (reader used, [raw event]) or None when no reader answered}. A local reader takes one stock a call; a stock it cannot read,
-    and every stock when READER is "cloud", goes to the cloud reader that has room, BATCH stocks a call."""
+    """{ticker: (reader used, [raw event]) or None when no reader answered; a stock the cloud read again after the local reader carries a
+    third element, (local reader, [its raw event])}. A local reader takes one stock a call; a stock it cannot read, one where it sized an
+    event at ESCALATE or more, and every stock when READER is "cloud", go to the cloud reader that has room, BATCH stocks a call. A stock
+    the cloud does not answer keeps the local answer."""
     reader = READER if reader is None else reader
     ollama, cloud = ollama or ask_ollama, cloud or cloud_reader
-    out, left = {}, list(jobs)
+    out, left, local = {}, list(jobs), {}
     if reader.startswith("ollama:"):
         model, left = reader.split(":", 1)[1], []
         for j in jobs:
@@ -578,6 +587,9 @@ def read_jobs(jobs, reader=None, ollama=None, cloud=None):
                 ev = None
             if ev is None:
                 left.append(j)
+            elif max((abs(v) for v in (_effect(e.get("value_effect")) for e in ev if isinstance(e, dict)) if v is not None), default=0) >= ESCALATE:
+                left.append(j)
+                local[j[0]] = ev
             else:
                 out[j[0]] = (reader, ev)
     for i in range(0, len(left), BATCH):
@@ -590,14 +602,13 @@ def read_jobs(jobs, reader=None, ollama=None, cloud=None):
         ev = parse_reply(ask(prompt(g), f"{g[0][3]}:{','.join(j[0] for j in g)}"))
         if ev is None:
             continue
-        if len(g) == 1:
-            out[g[0][0]] = (name, ev)
-        else:
-            per = split_batch(ev, [j[0] for j in g])
-            if per["_mixed"]:
-                log(f"check: {len(per['_mixed'])} events with mixed company ids dropped ({','.join(j[0] for j in g)})")
-            for j in g:
-                out[j[0]] = (name, per[j[0]])
+        per = {g[0][0]: ev} if len(g) == 1 else split_batch(ev, [j[0] for j in g])
+        if len(g) > 1 and per["_mixed"]:
+            log(f"check: {len(per['_mixed'])} events with mixed company ids dropped ({','.join(j[0] for j in g)})")
+        for j in g:
+            out[j[0]] = (name, per[j[0]]) + (((reader, local[j[0]]),) if j[0] in local else ())
+    for t, ev in local.items():                            # the cloud did not answer: the local read stands
+        out.setdefault(t, (reader, ev))
     return {j[0]: out.get(j[0]) for j in jobs}
 
 
@@ -669,11 +680,12 @@ def check(limit=None, now=None, **readers):
                 if answers.get(t) is None:
                     out["unread"] += 1
                     continue
-                reader, raw_events = answers[t]
+                reader, raw_events, *first = answers[t]
                 ids = {i for i, _ in points(rep)}
                 events = [checked_event(e, rows, ids, prior) for e in raw_events if isinstance(e, dict)]
                 _write(CHECKS / day / f"{t}.json", {"ticker": t, "day": day, "reader": reader, "report_date": rep.get("date"), "rows": len(rows),
-                                                     "rows_dropped": dropped, "events": events})
+                                                     "rows_dropped": dropped, "events": events,
+                                                     **({"first_read": {"reader": first[0][0], "events": first[0][1]}} if first else {})})
                 out["checked"] += 1
                 claims = dict(points(rep))
                 for e in (e for e in events if e["ok"]):
