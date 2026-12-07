@@ -94,6 +94,25 @@ def test_a_request_comes_before_the_list_and_is_taken_once(tmp_path, monkeypatch
     assert G.next_name() == ("A", "list", False)        # the other arm does not take the same request
 
 
+def test_gemini_refreshes_early_up_to_the_even_pace(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, "ONDEMAND", tmp_path)
+    monkeypatch.setattr(G, "CLAIMS", tmp_path / "claims")
+    monkeypatch.setattr(G, "queue_file", lambda: tmp_path / "no_queue.jsonl")
+    iso = lambda d: (datetime.now(timezone.utc) - timedelta(days=d)).isoformat().replace("+00:00", "Z")  # noqa: E731
+    monkeypatch.setattr(G.Q, "list_names", lambda: ["YOUNG", "OLDER", "OLDEST"] + [f"X{i}" for i in range(57)])   # 60 names: pace 2 a day
+    monkeypatch.setattr(G, "last_analysed", lambda: {"YOUNG": iso(3), "OLDER": iso(20), "OLDEST": iso(25), **{f"X{i}": iso(1) for i in range(57)}})
+    monkeypatch.setattr(G, "ARM", "sonnet")
+    assert G.next_name() is None                                               # never early on a Claude arm
+    monkeypatch.setattr(G, "ARM", "gemini")
+    assert G.next_name() == ("OLDEST", "list", False)                         # the oldest first
+    (tmp_path / "DONE1.json").write_text(json.dumps({"ticker": "DONE1", "source": "screener list refresh", "date": iso(0)}), encoding="utf-8")
+    (tmp_path / "DONE2.json").write_text(json.dumps({"ticker": "DONE2", "source": "screener list refresh", "date": iso(0)}), encoding="utf-8")
+    assert G.list_refreshes_today() == 2 and G.next_name() is None            # the day's pace is reached
+    (tmp_path / "DONE2.json").unlink()
+    assert G.next_name() == ("OLDER", "list", False)                          # YOUNG is under EARLY_MIN_DAYS and never early
+    assert G.next_name() is None
+
+
 def test_a_ticker_that_is_a_windows_device_name_gets_a_safe_file_name():
     assert G.site_stem("CON") == "CON_" and G.site_stem("nul") == "nul_" and G.site_stem("LPT1") == "LPT1_"
     assert G.site_stem("CONE") == "CONE" and G.site_stem("A") == "A"

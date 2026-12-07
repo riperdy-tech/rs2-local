@@ -30,7 +30,10 @@ filing_queue.jsonl (beside the operators' queue; qwen_ondemand's worker never re
 time. next_name() order: operator requests, then these, then the list. The cloud arms build packets with a 60,000 character release cap.
 
 List: research_now then watchlist by rank, operator-excluded names left out, a name re-analysed when its newest Gemini
-analysis is older than REFRESH_DAYS (30: the backstop when nothing happened; operator 2026-11-16).
+analysis is older than REFRESH_DAYS (30: the backstop when nothing happened; operator 2026-11-16). Refreshes are spread out (operator
+2026-12-07, "Spread it out"): the list was mostly read in two bursts (11-16/17 and 11-26/27), so its 30-day refreshes would fall due
+in bursts too. When nothing else is due, the gemini arm takes the oldest list name at least EARLY_MIN_DAYS old early, until the day's
+list refreshes reach the even pace, the list's size over REFRESH_DAYS. Sonnet never reads early (it shares the Claude allowance).
 
 The verdict (verdict()) is the rule the operator ruled for Claude's valuation (stocks-workspace baselines/opus SPEC 4 and
 5), applied to this valuation's own numbers: the expected value is the three values weighted by the valuation's own
@@ -93,6 +96,7 @@ PROMPT_BYTE_LIMIT = 190_000                      # what the valuation request's 
 CLAIM_STALE_HOURS = 3
 SCHEMA = "gemini_c_site_v1"
 REFRESH_DAYS = 30
+EARLY_MIN_DAYS = 15               # a list name this old may be refreshed early, to spread the refreshes out (operator 2026-12-07)
 CLOUD_RELEASE_CAP = 60_000                       # NC10b: characters of an earnings release or interim 6-K the cloud arms read (Qwen's packets keep P.RELEASE_CAP)
 FILING_QUEUE = "filing_queue.jsonl"
 FILING_CHECK_STATE = SITE / "filing_check.json"
@@ -810,7 +814,22 @@ def next_name():
     for t in sorted(stale - set(names) - set(Q.book_paths.operator_excluded())):      # a name read on request is re-valued too; the list's names first
         if claim(t):
             return t, "method_changed", False
+    if ARM == "gemini" and list_refreshes_today() < -(-len(names) // REFRESH_DAYS):
+        early = (datetime.now(timezone.utc) - timedelta(days=EARLY_MIN_DAYS)).isoformat()
+        for t in sorted((t for t in names if seen.get(t, "") < early), key=lambda t: seen[t]):
+            if claim(t):
+                return t, "list", False
     return None
+
+
+def list_refreshes_today(now=None):
+    """The list refreshes whose report was made today (UTC): due or early, every arm."""
+    day = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+    n = 0
+    for p in ONDEMAND.glob("*.json") if ONDEMAND.exists() else []:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        n += d.get("source") == "screener list refresh" and str(d.get("date") or "").startswith(day)
+    return n
 
 
 def filing_queue_file():
