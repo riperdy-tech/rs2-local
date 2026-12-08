@@ -41,6 +41,50 @@ SCALE_GAP_PREFIX = "shares_scale_proven_eps_gap:"
 NCI_MATERIAL, NCI_DOMINANT = 0.10, 0.25   # N9
 VINTAGE_LIFE = (5, 40)       # N8
 VINTAGE_RATIO_TOL = 0.5
+PLANT_LIFE = (3, 40)         # DA1: the plausible life of plant, a data check (a life outside it is stamped and the next rule tried)
+DA_HISTORY_WARN = 0.5        # DA1: the plant rule's year-5 ratio more than 50% from the pooled history: a warning stamp only, never a refusal
+
+
+def plant_rule(ppe, net0, da0, d_ratio, c_ratio, r0, stamps):
+    """DA1 (2026-12-08, the decided method): the plant the depreciation path is built from, or None for the pooled ratio. Appends its stamps.
+    The forecast's depreciation must follow the capex the read chose (desk.da_org_path: existing plant runs off, each year's capex
+    depreciates over the life), starting from the base year's level, not the 5-year average. The old N8 test refused the plant rule when
+    its depreciation differed from history by more than 50%, which is exactly a company that has just changed its capex; that is now a
+    warning stamp. Rules, in order:
+      1. filed gross plant (prior and base year), net plant and base-year depreciation: the vintages rule, life = prior gross / depreciation;
+      2. no gross plant: net plant and base-year depreciation, with past capex taken as flat (uniform vintages): life L solves
+         net / depreciation = (L + 1) / 2, gross = L x depreciation; rule "net_rollforward";
+      3. neither, or a life outside PLANT_LIFE, or base-year depreciation not above 0: the pooled ratio, stamped da_fallback:<why>.
+    A pooled ratio below 0 is a data fault (depreciation cannot be negative): stamped da_pooled_ratio_negative."""
+    if d_ratio < 0:
+        stamps.append("da_pooled_ratio_negative")
+    if not da0 > 0:
+        stamps.append("da_fallback:base_year_depreciation_not_positive")
+        return None
+    if ppe is not None:
+        life = ppe["gross_prior"] / da0
+        if PLANT_LIFE[0] <= life <= PLANT_LIFE[1]:
+            out = dict(ppe, rule="vintages")
+        else:
+            stamps.append(f"da_vintages_life_out_of_range(life {life:.1f})")
+            out = None
+    else:
+        out = None
+    if out is None:
+        if not (net0 is not None and net0 > 0):
+            stamps.append("da_fallback:no_plant_figures")
+            return None
+        life = 2.0 * net0 / da0 - 1.0
+        if not PLANT_LIFE[0] <= life <= PLANT_LIFE[1]:
+            stamps.append(f"da_fallback:net_plant_life_out_of_range(life {life:.1f})")
+            return None
+        g = life * da0
+        out = {"gross_prior": g, "gross": g, "net": net0, "da_org_0": da0, "rule": "net_rollforward"}
+        stamps.append(f"da_net_rollforward(life {life:.1f})")
+    path, _ = desk.da_org_path(5, [r0] * 6, [c_ratio * r0] * 5, d_ratio, out)
+    if d_ratio > 0 and abs(path[4] / r0 / d_ratio - 1) > DA_HISTORY_WARN:
+        stamps.append(f"da_differs_from_history({path[4] / r0 / d_ratio - 1:+.0%})")
+    return out
 DELTA_CAP = 0.75             # B12b (OPINION_B12b_fable.md): the book delta's ceiling
 ZERO_TAX_TOL = 0.02          # F_SPEC §6 tax (a): net income within 2% of pretax income less NCI
 NEAR_ZERO_TAX = 0.01         # F_SPEC v1.2: a measured median within 1 point of 0 is a zero rate, stamped
@@ -579,7 +623,9 @@ def base(f, *, market_cap, bill_rate, tau_override=None, interest_override=None,
     da_org0 = da[e0] - (am.get(e0, 0.0) if da_tag[e0] not in DA_EXCLUDES_AMORTIZATION else 0.0)   # N8: always without amortization
     ppe = ({"gross_prior": gross[prev], "gross": gross[e0], "net": net[e0], "da_org_0": da_org0}
            if prev in gross and e0 in gross and e0 in net and gross[e0] > 0 and da_org0 > 0 else None)
-    if ppe is None:
+    if decided and not real_estate:
+        ppe = plant_rule(ppe, net.get(e0), da_org0, d_ratio, c_ratio, rev[e0], stamps)          # DA1 (2026-12-08): depreciation follows the read's capex
+    elif ppe is None:
         stamps.append("da_vintages_no_gross_ppe")
     else:
         # N8: the vintages rule only within bounds: life in [5, 40], its year-5 D&A ratio (flat revenue, pooled capex) within +-50% of pooled
@@ -599,7 +645,7 @@ def base(f, *, market_cap, bill_rate, tau_override=None, interest_override=None,
             **({"interest_ifrs_expense": {"value": interest_override, "refused_tag": interest_swap[0], "used_tag": interest_swap[1],
                                           "tagged_value": ie.get(e0), "kd_used": kd}} if interest_swap is not None else {}),
             **({"real_estate": True} if real_estate else {}),
-            "da_rule": "vintages" if ppe else "pooled",
+            "da_rule": (ppe.get("rule") or "vintages") if ppe else "pooled",
             "ytd": _ytd(f, e0),
             "record": {"op_margin": {e: oi[e] / rev[e] for e in ends if e in oi}, "capex_ratio": capex_record,
                        "rev_growth_max": max(rev[ends[i]] / rev[ends[i - 1]] - 1 for i in range(1, len(ends))),

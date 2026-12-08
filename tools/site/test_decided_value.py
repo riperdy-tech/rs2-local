@@ -410,7 +410,8 @@ def test_the_report_row_is_the_mean_of_the_two_runs_each_runs_base_is_kept_and_t
     assert rep["equity_value"] == rep["value_per_filed_share"]["base"] * b["shares"] and rep["seeds_agree"] is True and "tax_range" not in rep
     d = rep["decided"]
     assert d["run_gap"] == pytest.approx(abs(a["base"] - c["base"]) / ((abs(a["base"]) + abs(c["base"])) / 2)) and 0 < d["run_gap"] < 1
-    assert set(d) == {"version", "method", "runs", "run_gap", "situation_unclear", "flags", "value_at_old_defaults", "old_defaults_inputs"}
+    assert set(d) == {"version", "method", "runs", "run_gap", "situation_unclear", "flags", "value_at_old_defaults", "old_defaults_inputs",
+                      "rate", "rate_band"}                                   # B1 (2026-12-08): the rate's legs and the value at +-1 point
     assert set(d["runs"]) == {"1000", "3000"} and d["runs"]["1000"]["values"] == a and d["runs"]["3000"]["inputs"]["long_run_op_margin"] == 0.12
     assert set(d["runs"]["1000"]) >= {"situation", "inputs", "ranges", "reasons", "risks", "confidence", "flags", "scenarios", "values"}
     assert d["situation_unclear"] is False and d["method"] == "decided.v1" and d["flags"][0].startswith("run 1000: ")
@@ -1186,7 +1187,11 @@ def _f(**over):
 def test_decided_changes_nothing_for_a_company_that_files_everything():
     plain = inputs.base(_f(), market_cap=180e6, bill_rate=0.04)
     dec = inputs.base(_f(), market_cap=180e6, bill_rate=0.04, decided=True)
-    assert dec.pop("options") == {"decided": True} and dec == plain
+    # DA1 (2026-12-08): the decided method chooses its plant rule by inputs.plant_rule, so its depreciation fields and da_ stamps may
+    # differ; everything else is unchanged
+    def strip(x):
+        return dict(x, ppe=None, da_rule=None, stamps=[s for s in x["stamps"] if not s.startswith("da_")])
+    assert dec.pop("options") == {"decided": True} and strip(dec) == strip(plain)
 
 
 def test_a_stale_operating_income_tag_is_refused_unless_decided_which_derives_it_for_every_year():

@@ -35,9 +35,11 @@ from datetime import date
 from pathlib import Path
 
 import rs2_data
+from qwen_c.value import beta as beta_mod
 from qwen_c.value.desk import DeskRefusal
 
 COE_VERSION = "m3q.coe.v1"
+COE_OWN_VERSION = "m3q.coe.v2"     # B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
 ARCHIVAL_VERSION = "m3q.coe.archival.v2"     # v2 2026-11-09: the external premium (manifest "premium": "external")
 CLOSURE_ARCHIVAL_VERSION = "m3q.coe.archival.v1"   # what a closure-premium pinned set records: its computation is v1's, unchanged
 ARCHIVAL_ENV = "RS2_ARCHIVAL_COE_DIR"
@@ -155,9 +157,11 @@ def _archival_legs(d, sector):
     return rf, g, load, erp, rec
 
 
-def cost_of_equity(sector, T, *, closure=None, allow_after_T=False):
+def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None, online=False, own_beta=None):
     """(r, provenance). T: aware datetime of the decision. In the archival mode (module docstring) the pinned copies are read and
-    `closure` and `allow_after_T` are not used."""
+    `closure` and `allow_after_T` are not used. `ticker` (B1, the decided method only; None: v1, unchanged): the loading is beta.blend of the
+    company's own beta (beta.own_beta; `own_beta` replaces it in tests) and the sector loading; a beta that cannot be measured leaves the
+    sector loading, stamped beta_sector_only:<why>. The archival mode ignores `ticker` (its pinned legs hold no prices)."""
     d = archival_dir()
     if d is not None:
         (rf, rf_src), (ga, ga_src), load, (erp, erp_asof, erp_why), archival = _archival_legs(d, sector)
@@ -183,9 +187,20 @@ def cost_of_equity(sector, T, *, closure=None, allow_after_T=False):
         if not allow_after_T:
             raise DeskRefusal("coe_anchor_after_T", f"{late} dated after {T.date()}")
         stamps.append("anchor_after_T")
-    r = max(rf, ga) + load[0] * erp
-    prov = {"version": COE_VERSION, "rf": rf, "rf_source": rf_src, "g_anchor": ga, "g_source": ga_src, "loading_adjusted": load[0],
+    loading, own = load[0], None
+    if ticker is not None and not archival:
+        own = (own_beta or beta_mod.own_beta)(ticker, T, online=online)
+        raw_used, loading, src = beta_mod.blend(own["beta_own"], load[0])
+        own = dict(own, version=beta_mod.BETA_VERSION, ticker=ticker, sector_loading=load[0], beta_used_unclamped=raw_used, beta_used=loading, source=src)
+        if src == "sector_only":
+            stamps.append(f"beta_sector_only:{own['why']}")
+        elif loading != raw_used:
+            stamps.append(f"beta_clamped({raw_used:.3f})")
+    r = max(rf, ga) + loading * erp
+    prov = {"version": COE_OWN_VERSION if own else COE_VERSION, "rf": rf, "rf_source": rf_src, "g_anchor": ga, "g_source": ga_src, "loading_adjusted": load[0],
             "loading_raw": load[1], "closure_erp": erp, "closure_asof": str(erp_asof), "sector": sector, "stamps": stamps}
+    if own:
+        prov["beta"] = own
     if archival:
         prov["archival"] = dict(archival, legs_after_T=late)
         if archival.get("premium") == "external":

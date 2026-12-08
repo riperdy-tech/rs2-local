@@ -53,7 +53,7 @@ def prepare(packet, cik, sector, market_cap, *, online, family, root=None, allow
     f = facts.build(cik, T, online=online, root=root, substitute_revenue=family not in FINANCIAL,
                     substitute_items=family not in FINANCIAL)     # WO_NC1, WO_NC2: the operating route only
     if family in FINANCIAL:
-        return _prepare_financial(f, T, sector, allow_after_T, decided)
+        return _prepare_financial(f, T, sector, allow_after_T, decided, ticker=packet.get("ticker"), online=online)
     fy0 = max(v["end"] for v in (f.get("revenue") or {}).get("values", [])) if f.get("revenue") else None
     if fy0 is None:
         raise desk.DeskRefusal("history_short", "no filed revenue")
@@ -68,7 +68,8 @@ def prepare(packet, cik, sector, market_cap, *, online, family, root=None, allow
         raise desk.DeskRefusal("bridge_unavailable", "operating income for the base year is not filed")
     bar = forecast.record_bar(b["record"]["op_margin"])
     record = forecast.record_items(f)
-    r, prov = coe.cost_of_equity(sector, T, allow_after_T=allow_after_T)
+    r, prov = coe.cost_of_equity(sector, T, allow_after_T=allow_after_T,
+                                 **({"ticker": packet["ticker"], "online": online} if decided and packet.get("ticker") else {}))    # B1: the decided method's own beta
     b["g_anchor"] = prov["g_anchor"]                                      # N7: the long-run growth anchor the checks annotate against
     fy_ends = [v["end"] for v in f["revenue"]["values"]]
     return f, b, bar, record, r, prov, fy_ends
@@ -100,7 +101,7 @@ def _tax_range(f, b, market_cap, reply, ids, bar, r, fy_ends, values):
     return dict(tr, values_alt=res["values"] if str(res["status"]).startswith("ok") else None, status_alt=f"{res['status']}{detail}")
 
 
-def _prepare_financial(f, T, sector, allow_after_T, decided=False):
+def _prepare_financial(f, T, sector, allow_after_T, decided=False, ticker=None, online=False):
     """prepare() for the financial route: no market value, bill rate or operating bridge is needed."""
     b = inputs.base_financial(f, **({"decided": True} if decided else {}))
     b["stub_days"] = (T.date() - date.fromisoformat(b["fy0"])).days
@@ -108,7 +109,7 @@ def _prepare_financial(f, T, sector, allow_after_T, decided=False):
         raise desk.DeskRefusal("base_year_too_old", f"the base fiscal year ended {b['stub_days']} days before T")
     bar = forecast_fin.record_bar(b["record"]["roe"])
     record = forecast_fin.record_items(f, b)
-    r, prov = coe.cost_of_equity(sector, T, allow_after_T=allow_after_T)
+    r, prov = coe.cost_of_equity(sector, T, allow_after_T=allow_after_T, **({"ticker": ticker, "online": online} if decided and ticker else {}))   # B1
     b["g_anchor"] = prov["g_anchor"]
     fy_ends = sorted(b["record"]["common_equity"])                       # Q3c-8: the chained year-ends, not every instant
     return f, b, bar, record, r, prov, fy_ends

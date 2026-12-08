@@ -116,7 +116,7 @@ def da_org_path(n_years, revenue, capex, d_ratio, ppe=None):
         existing = sum(c / life for a, c in enumerate(vint) if a + t <= life)
         new = sum(capex[j - 1] / life for j in range(1, t) if 0 < t - j <= life)
         out.append(existing + new)
-    return out, "vintages"
+    return out, ppe.get("rule") or "vintages"
 
 
 def _check(inp, keys):

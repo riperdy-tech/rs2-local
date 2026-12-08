@@ -45,7 +45,8 @@ from qwen_c import contract, runner, sec_store, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, facts, inputs, menu, run as vrun, task as vtask  # noqa: E402
 import interest_from_filing as IFF  # noqa: E402                    # WO_NC9a: the digit-in-quote rule and the scales
 
-DECIDED_VERSION = "decided.v3.1 2026-11-20 WO_NC10a"       # v3.1: a checked read figure above the XBRL one is used (the XBRL concept is narrower);
+DECIDED_VERSION = "decided.v3.2 2026-12-08 DA1+B1"       # v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
+# v3.1 2026-11-20 WO_NC10a: a checked read figure above the XBRL one is used (the XBRL concept is narrower);
 # where the XBRL is there, a read figure that fails its check is dropped and stamped, not a repair turn or a no call; a cover page with one
 # count per class of stock keeps the base share count (the read's figure is not used); so does a count only the read gives that moves more
 # than the buybacks and issues explain.
@@ -683,7 +684,8 @@ def value_inputs(b, r, inp):
     x_m = inputs.bridge_x_margin(b, [float(m) for m in inp["op_margin"]], rev[1:], amort[:5])
     capex = [float(inp["capex_to_revenue"]) * R for R in rev[1:]]
     m_long = inputs.bridge_x_margin(b, [float(inp["long_run_op_margin"])], [rev[-1]])[0]
-    d = {"revenue": rev, "margin": x_m, "capex": capex, "d_ratio": b["d_ratio"], "w": b["w"], "p_ratio": b["p_ratio"], "rou_ratio": b["rou_ratio"],
+    # DA1: a negative pooled ratio is a data fault (stamped da_pooled_ratio_negative), never a negative depreciation
+    d = {"revenue": rev, "margin": x_m, "capex": capex, "d_ratio": max(0.0, b["d_ratio"]), "w": b["w"], "p_ratio": b["p_ratio"], "rou_ratio": b["rou_ratio"],
          "amort_schedule": b["amort_schedule"], "amort_thereafter": b["amort_thereafter"], "delta": b["delta"], "kd": b["kd"], "tau": b["tau"],
          "r": float(r), "g_T": float(inp["terminal_growth"]), "F": int(inp["fade_years"]), "H": 0,
          "ronic0": float(inp["return_on_new_investment_long_run"]) if inputs.E0_DEFERRED in b["stamps"] else b["ronic0"],      # no base-year return to start from: the read's long-run return throughout
@@ -883,6 +885,9 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
            "diagnostics": {"equity_value": base_v["equity_value"], "tv_share": base_v["tv_pv"] / base_v["equity_value"] if base_v["equity_value"] else None,
                            "seam_ratio": base_v["seam_ratio"], "da_rule": base_v["da_rule"], "wedge_rate_5": base_v["wedge_rate_5"],
                            "depreciation_kept_rate": base_v["depreciation_kept_rate"]}}
+    dec["rate"] = {k: prov.get(k) for k in ("version", "rf", "closure_erp", "loading_adjusted", "beta")} | {"ke": r}           # B1
+    dec["rate_band"] = rate_band(b_adj, r, inp, rng)                                                                                # B1
+    dec["flags"] = dec["flags"] + ebitda_flags(f, b, base_v, inp)                                                                    # DA1
     if V:
         dec[V.KEY] = extra["record"]
     if news:
@@ -895,6 +900,46 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     if b.get("tax_fallback"):
         result["tax_range"] = _tax_range(f, b, market_cap, inp, rng, r, vals, cash, offs, ev)
     return _write(run_dir, result)
+
+
+# ---------------------------------------------------------------- B1 and DA1 (2026-12-08)
+RATE_BAND = 0.01          # B1: the value is also made at the required return one point lower and one point higher
+
+
+def rate_band(b, r, inp, rng):
+    """{ke_low, ke_high, values_low, values_high}: the same checked read valued at r - RATE_BAND and r + RATE_BAND (B1: the verdict's
+    dependence on the rate is shown, never used to change it). A side the desk refuses is None, with its reason."""
+    out = {"ke_low": r - RATE_BAND, "ke_high": r + RATE_BAND}
+    for side, rr in (("low", r - RATE_BAND), ("high", r + RATE_BAND)):
+        try:
+            vals, problems, _ = values(b, rr, inp, rng)
+        except AssertionError as e:
+            vals, problems = None, [str(e)]
+        out[f"values_{side}"] = vals if not problems and len(vals) == 3 else None
+        if out[f"values_{side}"] is None:
+            out[f"why_{side}"] = "; ".join(problems)
+    return out
+
+
+def ebitda_flags(f, b, v, inp):
+    """DA1: the read's operating margin is after depreciation, and the depreciation now follows the read's capex. Where the margin plus the
+    depreciation and amortization of a forecast year (the implied EBITDA margin) is above every filed year's, the read's margin and its
+    capex do not fit together: a flag, never a change."""
+    rev, oi, da = _by_end(f, "revenue"), _by_end(f, "operating_income"), _by_end(f, "da")
+    hist = [(oi[e] + da[e]) / rev[e] for e in rev if e in oi and e in da and rev[e] > 0]
+    if not hist or not v.get("da_path"):
+        return []
+    top = max(hist)
+    r = [float(b["R0"])]
+    for g in inp["rev_growth"]:
+        r.append(r[-1] * (1 + float(g)))
+    out = []
+    for t in range(1, 6):
+        m = float(inp["op_margin"][t - 1]) + (v["da_path"][t - 1] + v["amort_path"][t - 1]) / r[t]
+        if m > top + 0.005:
+            out.append(f"ebitda_margin_above_record: year {t} {m:.4f} (filed at most {top:.4f}); the read's margin and its capex may not fit together")
+            break
+    return out
 
 
 # ---------------------------------------------------------------- the two runs
@@ -937,7 +982,20 @@ def combine_runs(results):
                   "annotations": [f"seeds_disagree: situation.cyclical ({', '.join(f'{s} {y}' for s, y in cyc.items())})"] if unclear else [],
                   "decided": {"version": DECIDED_VERSION, "method": METHOD, "runs": {s: dict(x["decided"], values=x["values"]) for s, x in ok.items()},
                               "run_gap": run_gap(a["values"]["base"], c["values"]["base"]), "situation_unclear": unclear, "flags": flags,
-                              "value_at_old_defaults": d1["value_at_old_defaults"], "old_defaults_inputs": d1["old_defaults_inputs"]}}
+                              "value_at_old_defaults": d1["value_at_old_defaults"], "old_defaults_inputs": d1["old_defaults_inputs"],
+                              "rate": d1.get("rate"), "rate_band": band_of_runs(a, c)}}
+
+
+def band_of_runs(a, c):
+    """B1: the mean of the two runs' values at the low and the high rate, or None where either run has none."""
+    ba, bc = (x["decided"].get("rate_band") for x in (a, c))
+    if not ba or not bc:
+        return None
+    out = {"ke_low": ba["ke_low"], "ke_high": ba["ke_high"]}
+    for side in ("low", "high"):
+        va, vc = ba.get(f"values_{side}"), bc.get(f"values_{side}")
+        out[f"values_{side}"] = {k: (va[k] + vc[k]) / 2 for k in ("bear", "base", "bull")} if va and vc else None
+    return out
 
 
 def tax_range_alt(ok):

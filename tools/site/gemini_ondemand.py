@@ -678,6 +678,22 @@ def verdict_differs_at_alt_tax_rate(row, ke, prob, v):
                         value_per_filed_share=tr["value_per_filed_share_alt"], seed_base=tr["seed_base_alt"]), ke, prob)[0] != v
 
 
+def verdicts_across_rate_band(row, band, prob, v):
+    """B1: {low, high: the verdict} of the same values made at the required return one point lower and higher (decided_value.rate_band),
+    in the quoted unit as the row's; None when there is no band. Annotation only: the verdict itself is the one at the measured rate."""
+    if not band or not band.get("values_low") or not band.get("values_high"):
+        return None
+    filed = (row.get("value_per_filed_share") or {}).get("base")
+    k = row["value_base"] / filed if filed else None
+    if not k:
+        return None
+    out = {}
+    for side in ("low", "high"):
+        vals = {n: x * k for n, x in band[f"values_{side}"].items()}
+        out[side] = verdict(dict(row, value_bear=vals["bear"], value_base=vals["base"], value_bull=vals["bull"]), band[f"ke_{side}"], prob)[0]
+    return out
+
+
 WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 
 
@@ -724,6 +740,13 @@ def build():
         if row.get("tax_range"):
             for d in (row, rep):
                 d["verdict_differs_at_alt_tax_rate"] = verdict_differs_at_alt_tax_rate(row, ke, prob, v)
+        dd = rep.get("decided") or {}
+        if dd.get("rate"):                                                    # B1: the rate's legs and the company's own beta, in the overlay row too
+            row["rate"] = dd["rate"]
+        band = verdicts_across_rate_band(row, dd.get("rate_band"), prob, v) if a is not None else None
+        for d in (row, rep):
+            d["rate_band_verdicts"] = band
+            d["verdict_depends_on_rate"] = None if band is None else any(x != v for x in band.values())
     import news_watch                       # here, not at the top: news_watch imports this module
     warned = news_watch.warnings_log()
     for row, rep in rows.values():           # news on the stock since its analysis (news_watch.for_site); the value itself reads filings only
