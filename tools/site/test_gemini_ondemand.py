@@ -231,3 +231,37 @@ def test_a_network_error_keeps_a_read_report_and_retries_it_like_a_refusal_but_a
     assert G.refusal("AAA", "list", "2026-12-07T12:00:00Z", "packet refused: PacketRefused: ticker_not_in_factor_profiles") == "refused"
     assert json.loads((tmp_path / "ondemand" / "AAA.json").read_text(encoding="utf-8"))["valued"] is False
     assert G.refusal("BBB", "list", "2026-12-07T12:00:00Z", why) == "refused"                    # no earlier report to keep
+
+
+def test_split_for_cache_puts_the_packet_in_the_system_part():
+    text = "Answer in one reply.\n===== SYSTEM =====\nS\n===== USER =====\nPACKET\n\nTASK risks. List the risks."
+    shared, task = G.split_for_cache(text)
+    assert shared == "Answer in one reply.\n===== SYSTEM =====\nS\n===== USER =====\nPACKET"
+    assert task == "TASK risks. List the risks."
+    assert shared + "\n\n" + task == text                       # same text, same order
+
+
+def test_split_for_cache_uses_the_last_mark_and_leaves_unmarked_text_whole():
+    assert G.split_for_cache("A\n\nTASK x quoted\n\nTASK y.")[1] == "TASK y."
+    assert G.split_for_cache("no mark here") == ("", "no mark here")
+
+
+def test_ask_claude_sends_the_packet_as_system_file(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(G, "SITE", tmp_path)
+
+    def fake(args, stdin=None, timeout=None):
+        f = args[args.index("--system-prompt-file") + 1]
+        seen["system"], seen["stdin"] = open(f, encoding="utf-8").read(), stdin
+
+        class R:
+            stdout = json.dumps({"subtype": "success", "result": "ok", "usage": {"input_tokens": 2, "cache_read_input_tokens": 9,
+                                                                                    "cache_creation_input_tokens": 1, "output_tokens": 3}})
+            stderr = ""
+        return R()
+    monkeypatch.setattr(G, "_claude", fake)
+    res, _ = G._ask_claude("PACKET\n\nTASK risks.", 10)
+    assert seen["system"].endswith("\n\nPACKET") and seen["system"].startswith(G.CLAUDE_SYSTEM)
+    assert seen["stdin"] == "TASK risks."
+    assert res["usage"]["cache_read_tokens"] == 9 and res["usage"]["cache_write_tokens"] == 1
+    assert not list(tmp_path.glob("claude_system_*"))            # the file is removed after the call

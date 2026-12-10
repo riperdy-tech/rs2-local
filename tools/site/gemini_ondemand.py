@@ -294,12 +294,38 @@ def _ask_gemini(text, timeout):
     return res, f"agy: {(res or {}).get('error') or (r.stderr or '')[-300:]}"
 
 
+CLAUDE_SYSTEM = "You are an analyst. Do exactly what the message asks, in one reply."
+TASK_MARK = "\n\nTASK "
+
+
+def split_for_cache(text):
+    """(shared part, task part). The reading tasks of one name send the same evidence packet and differ only in the closing
+    "TASK <name>." instruction. The command line caches a prompt only at its end, so sent as one message every call wrote the
+    whole packet to the cache (at twice the input price) and none read it back. Sent as the system prompt, the packet is cached
+    once and read back by the later tasks (measured 2026-12-11: 0.1 of the price, and the plan meter did not move on 271k cached
+    tokens). The text reaching the model is the same text in the same order; only the split point is new. No mark: no split."""
+    i = text.rfind(TASK_MARK)
+    return (text[:i], text[i + 2:]) if i > 0 else ("", text)
+
+
 def _ask_claude(text, timeout):
-    """The same message to Claude Opus through the Claude Code command line: no tools, no settings, no hooks, no session kept."""
-    r = _claude(["-p", "--model", GEM_MODEL, "--effort", EFFORT, "--system-prompt",
-                 "You are an analyst. Do exactly what the message asks, in one reply.", "--tools", "", "--setting-sources", "",
-                 "--disable-slash-commands", "--strict-mcp-config", "--no-session-persistence", "--output-format", "json"],
-                stdin=text, timeout=timeout)
+    """The same message to Claude through the Claude Code command line: no tools, no settings, no hooks, no session kept."""
+    shared, task = split_for_cache(text)
+    sys_file = None
+    if shared:
+        SITE.mkdir(parents=True, exist_ok=True)
+        sys_file = SITE / f"claude_system_{os.getpid()}.txt"
+        sys_file.write_text(CLAUDE_SYSTEM + "\n\n" + shared, encoding="utf-8")
+        system = ["--system-prompt-file", str(sys_file)]
+    else:
+        system = ["--system-prompt", CLAUDE_SYSTEM]
+    try:
+        r = _claude(["-p", "--model", GEM_MODEL, "--effort", EFFORT, *system, "--tools", "", "--setting-sources", "",
+                     "--disable-slash-commands", "--strict-mcp-config", "--no-session-persistence", "--output-format", "json"],
+                    stdin=task, timeout=timeout)
+    finally:
+        if sys_file is not None:
+            sys_file.unlink(missing_ok=True)
     try:
         d = json.loads(r.stdout[r.stdout.index("{"):])
     except ValueError:
@@ -311,7 +337,8 @@ def _ask_claude(text, timeout):
                                                                     "cache_read_input_tokens")),
                        "output_tokens": u.get("output_tokens"),
                        "thinking_tokens": (u.get("output_tokens_details") or {}).get("thinking_tokens"),
-                       "cache_read_tokens": u.get("cache_read_input_tokens"), "stop_reason": d.get("stop_reason")}},
+                       "cache_read_tokens": u.get("cache_read_input_tokens"),
+                       "cache_write_tokens": u.get("cache_creation_input_tokens"), "stop_reason": d.get("stop_reason")}},
             f"claude: {d.get('api_error_status') or d.get('subtype')} {str(d.get('result'))[:200]}")
 
 
