@@ -265,3 +265,12 @@ def test_ask_claude_sends_the_packet_as_system_file(monkeypatch, tmp_path):
     assert seen["stdin"] == "TASK risks."
     assert res["usage"]["cache_read_tokens"] == 9 and res["usage"]["cache_write_tokens"] == 1
     assert not list(tmp_path.glob("claude_system_*"))            # the file is removed after the call
+
+
+def test_claude_reset_times_are_read_from_the_usage_report():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 8, 12, 40, tzinfo=timezone.utc)
+    assert G.claude_reset("Dec 9, 1:29am", "Asia/Seoul", now) == "2026-12-08T16:29:00Z"
+    assert G.claude_reset("Dec 10, 11:59pm", "Asia/Seoul", now) == "2026-12-10T14:59:00Z"
+    assert G.claude_reset("Jan 2, 3pm", "Asia/Seoul", datetime(2026, 12, 30, tzinfo=timezone.utc)) == "2027-01-02T06:00:00Z"
+    assert G.claude_reset(None, None, now) is None and G.claude_reset("soon", "Asia/Seoul", now) is None

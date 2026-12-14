@@ -219,14 +219,41 @@ def meter_claude():
     import re
     out = _claude(["-p", "/usage", "--output-format", "json", "--no-session-persistence"], timeout=180).stdout
     text = json.loads(out[out.index("{"):])["result"]
-    five = re.search(r"Current session:\s*(\d+)% used", text)
-    week = re.search(r"Current week \(all models\):\s*(\d+)% used", text)
+    five = re.search(r"Current session:\s*(\d+)% used(?:\s*·\s*resets ([^(\n]+?)\s*\(([^)]+)\))?", text)
+    week = re.search(r"Current week \(all models\):\s*(\d+)% used(?:\s*·\s*resets ([^(\n]+?)\s*\(([^)]+)\))?", text)
     if not (five and week):          # a signed-out command line answers /usage with a cost summary (seen 2026-12-05, sign-in expired)
         status = _claude(["auth", "status"], timeout=60).stdout
         signed_in = json.loads(status[status.index("{"):]).get("loggedIn") if "{" in status else None
         raise RuntimeError("the Claude command line is signed out: run `claude auth login`" if signed_in is False
                            else "the Claude usage report has no '% used' lines")
-    return {"claude-5h": (1 - int(five.group(1)) / 100, None), "claude-weekly": (1 - int(week.group(1)) / 100, None)}
+    return {"claude-5h": (1 - int(five.group(1)) / 100, claude_reset(five.group(2), five.group(3))),
+            "claude-weekly": (1 - int(week.group(1)) / 100, claude_reset(week.group(2), week.group(3)))}
+
+
+def claude_reset(when, zone, now=None):
+    """'Dec 10, 11:59pm' in 'Asia/Seoul' (the usage report's words, no year) as a UTC ISO time, the next such moment; None when absent or
+    not understood (the daily report then shows no date)."""
+    from zoneinfo import ZoneInfo
+    if not when:
+        return None
+    now = now or datetime.now(timezone.utc)
+    for fmt in ("%b %d, %I:%M%p", "%b %d, %I%p", "%b %d %I:%M%p", "%b %d %I%p"):
+        try:
+            t = datetime.strptime(when.strip(), fmt)
+            break
+        except ValueError:
+            continue
+    else:
+        return None
+    try:
+        tz = ZoneInfo(zone)
+    except Exception:  # noqa: BLE001
+        return None
+    for year in (now.year, now.year + 1):
+        at = t.replace(year=year, tzinfo=tz).astimezone(timezone.utc)
+        if at > now - timedelta(days=1):
+            return at.isoformat().replace("+00:00", "Z")
+    return None
 
 
 def meter():

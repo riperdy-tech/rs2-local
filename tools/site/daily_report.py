@@ -207,10 +207,21 @@ def read_quota():
     return out, why
 
 
+def _resets(m, k, always):
+    """' (resets MM-DD HH:MM)' in Korea time (operator 2026-12-08: the refresh dates were missing), or ''. The five-hour window's only when
+    some of it is used."""
+    from zoneinfo import ZoneInfo
+    at = m.get(k, (None, None))[1]
+    if not at or at.startswith("1970") or not (always or m[k][0] < 1):
+        return ""
+    return f" (resets {datetime.fromisoformat(at.replace('Z', '+00:00')).astimezone(ZoneInfo('Asia/Seoul')):%m-%d %H:%M})"
+
+
 def quota_lines(m, why=None):
     f = lambda k: f"{m[k][0] * 100:.0f}%" if k in m else "n/a"  # noqa: E731
     line = lambda name, key: (f"   ⚠ {name}: not read ({why[name]})" if name in (why or {})  # noqa: E731
-                              else f"   {name}  week {f(key + '-weekly')} · 5 h {f(key + '-5h')}")
+                              else f"   {name}  week {f(key + '-weekly')}{_resets(m, key + '-weekly', True)}"
+                                   f" · 5 h {f(key + '-5h')}{_resets(m, key + '-5h', False)}")
     return ["\U0001F50B Quota left", line("Gemini", "gemini"), line("Claude", "claude")]
 
 

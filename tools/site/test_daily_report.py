@@ -152,3 +152,10 @@ def test_a_problem_the_caller_found_leads_the_message(tmp_path):
     parts, _ = R.compose(NOW, [task("RS2-A")], ledgers(BOOK), more_problems=["Claude quota meter not read, Claude is out of use: signed out"],
                          **logs(tmp_path))
     assert parts[1:3] == ["⚠️ Systems: 1 problem", "   • Claude quota meter not read, Claude is out of use: signed out"]
+
+
+def test_the_quota_section_shows_each_allowance_reset_date_in_korea_time():
+    m = {"gemini-weekly": (0.005, "2026-12-12T22:16:40Z"), "gemini-5h": (1.0, "2026-12-08T17:58:26Z"),
+         "claude-weekly": (0.06, "2026-12-10T14:59:00Z"), "claude-5h": (0.59, "2026-12-08T16:29:00Z")}
+    assert R.quota_lines(m) == ["\U0001F50B Quota left", "   Gemini  week 0% (resets 12-13 07:16) · 5 h 100%",
+                                "   Claude  week 6% (resets 12-10 23:59) · 5 h 59% (resets 12-09 01:29)"]
