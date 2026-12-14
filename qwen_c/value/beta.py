@@ -2,7 +2,15 @@
 the Claude arm as WO_F and ported here unchanged):
 
     beta_own  = OLS slope of the stock's weekly simple returns on SPY's, over the last 260 complete weeks before T (at least 60)
-    beta_used = 2/3 beta_own + 1/3 the sector loading (Blume-adjusted, coe), clamped to [0.5, 2.0]
+    beta_used = w beta_own + (1 - w) the sector loading (Blume-adjusted, coe), clamped to [0.5, 2.0]
+    w         = TAU2 / (TAU2 + se^2)   (Vasicek: se is the standard error of this stock's own slope, so a precisely measured beta
+                counts for more and a noisy one leans on its sector; v2, 2026-12-14, replacing the fixed weight 2/3)
+
+TAU2 is the spread of true betas around the sector loading: the measured variance of (own beta - prior) less the mean squared standard
+error. Measured 2026-12-14 at 0.101 (2021-24 betas, peer prior), 0.125 (2021-22, peer prior) and 0.087 (2021-26, MRI loadings, 89 names);
+0.10 is used. The weight moves little across that range (at the median se 0.155: 0.78 to 0.84). Tested against the betas realized
+afterwards in two periods (records: docs/RR_valuation_depreciation_and_rate_2026-12-08.md, stocks-workspace), it had the lowest RMSE and
+the fewest misses over 0.5 of the methods tried: sector loading only, own only, fixed 2/3, 1/2, 1/3, and a debt-adjusted peer beta.
 
 Prices: Yahoo weekly bars through yfinance, adjusted for splits and dividends (auto_adjust). A bar is used only when its whole week ended
 before T (bar date + 7 days <= T's date), so nothing after the decision is read. Each symbol's bars are cached under the main checkout's
@@ -14,10 +22,10 @@ import subprocess
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-BETA_VERSION = "m3q.beta.v1"
+BETA_VERSION = "m3q.beta.v2"
 MARKET = "SPY"
 MAX_WEEKS, MIN_WEEKS = 260, 60
-OWN_WEIGHT = 2.0 / 3.0
+TAU2 = 0.10
 CLAMP = (0.5, 2.0)
 REFETCH_DAYS = 6
 
@@ -90,13 +98,31 @@ def own_beta(ticker, T, *, online, fetch=yahoo_weekly, root=None, now=None):
     m, why_m = closes(MARKET, T, online=online, fetch=fetch, root=root, now=now)
     if s is None or m is None:
         return {"beta_own": None, "weeks": 0, "first_week": None, "last_week": None, "why": why or f"market:{why_m}"}
-    b, n, first, last = slope(weekly_returns(s, T), weekly_returns(m, T))
-    return {"beta_own": b, "weeks": n, "first_week": first, "last_week": last, "why": None if b is not None else f"fewer_than_{MIN_WEEKS}_weeks({n})"}
+    sr, mr = weekly_returns(s, T), weekly_returns(m, T)
+    b, n, first, last = slope(sr, mr)
+    return {"beta_own": b, "beta_se": standard_error(sr, mr, b) if b is not None else None, "weeks": n, "first_week": first,
+            "last_week": last, "why": None if b is not None else f"fewer_than_{MIN_WEEKS}_weeks({n})"}
 
 
-def blend(beta_own, loading):
-    """(beta_used before the clamp, beta_used, source)."""
+def standard_error(stock, market, b):
+    """The OLS standard error of slope b over the same weeks slope() used."""
+    ds = sorted(set(stock) & set(market))[-MAX_WEEKS:]
+    x = [market[d] for d in ds]
+    y = [stock[d] for d in ds]
+    mx, my = sum(x) / len(x), sum(y) / len(y)
+    vx = sum((a - mx) ** 2 for a in x)
+    ss = sum((c - my - b * (a - mx)) ** 2 for a, c in zip(x, y))
+    return (ss / (len(ds) - 2) / vx) ** 0.5
+
+
+def own_weight(beta_se):
+    return TAU2 / (TAU2 + beta_se ** 2)
+
+
+def blend(beta_own, beta_se, loading):
+    """(beta_used before the clamp, beta_used, source, weight on the own beta)."""
     if beta_own is None:
-        return loading, loading, "sector_only"
-    raw = OWN_WEIGHT * beta_own + (1 - OWN_WEIGHT) * loading
-    return raw, min(CLAMP[1], max(CLAMP[0], raw)), "own_blended"
+        return loading, loading, "sector_only", 0.0
+    w = own_weight(beta_se)
+    raw = w * beta_own + (1 - w) * loading
+    return raw, min(CLAMP[1], max(CLAMP[0], raw)), "own_vasicek", w

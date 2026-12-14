@@ -153,11 +153,28 @@ def test_too_few_weeks_gives_no_beta():
     assert beta.slope(s, s)[0] is None
 
 
-def test_blend_and_clamp():
-    assert beta.blend(None, 1.2) == (1.2, 1.2, "sector_only")
-    raw, used, src = beta.blend(1.085, 1.273)
-    assert raw == pytest.approx(2 / 3 * 1.085 + 1 / 3 * 1.273) and used == raw and src == "own_blended"
-    assert beta.blend(3.5, 1.0)[1] == 2.0 and beta.blend(-0.5, 0.6)[1] == 0.5
+def test_blend_weights_by_precision_and_clamps():
+    assert beta.blend(None, None, 1.2) == (1.2, 1.2, "sector_only", 0.0)
+    raw, used, src, w = beta.blend(1.085, 0.155, 1.273)
+    assert w == pytest.approx(0.10 / (0.10 + 0.155 ** 2)) and src == "own_vasicek"
+    assert raw == pytest.approx(w * 1.085 + (1 - w) * 1.273) and used == raw
+    assert beta.blend(1.085, 0.05, 1.273)[3] > beta.blend(1.085, 0.40, 1.273)[3]          # precise own beta counts for more
+    assert beta.blend(3.5, 0.1, 1.0)[1] == 2.0 and beta.blend(-0.5, 0.1, 0.6)[1] == 0.5
+
+
+def test_standard_error_is_the_ols_formula():
+    import random
+    rnd = random.Random(3)
+    ds = [f"d{i:04d}" for i in range(200)]
+    m = {d: rnd.gauss(0, 0.02) for d in ds}
+    s = {d: 1.2 * m[d] + rnd.gauss(0, 0.03) for d in ds}
+    b = beta.slope(s, m)[0]
+    x = [m[d] for d in ds]; y = [s[d] for d in ds]
+    import numpy as np
+    X = np.column_stack([np.ones(len(x)), x])
+    coef, res, *_ = np.linalg.lstsq(X, np.array(y), rcond=None)
+    cov = res[0] / (len(x) - 2) * np.linalg.inv(X.T @ X)
+    assert b == pytest.approx(coef[1]) and beta.standard_error(s, m, b) == pytest.approx(cov[1, 1] ** 0.5, rel=1e-9)
 
 
 def test_cache_offline_and_failed_download(tmp_path):
@@ -182,11 +199,13 @@ def test_coe_with_a_ticker_uses_the_blend_and_records_it(monkeypatch):
     monkeypatch.delenv(coe.ARCHIVAL_ENV, raising=False)
     r0, p0 = coe.cost_of_equity("Technology", T, closure="c")
     assert p0["version"] == coe.COE_VERSION and "beta" not in p0
-    own = lambda t, T, online: {"beta_own": 1.085, "weeks": 260, "first_week": "a", "last_week": "b", "why": None}
+    own = lambda t, T, online: {"beta_own": 1.085, "beta_se": 0.155, "weeks": 260, "first_week": "a", "last_week": "b", "why": None}
     r1, p1 = coe.cost_of_equity("Technology", T, closure="c", ticker="MSFT", own_beta=own)
-    used = 2 / 3 * 1.085 + 1 / 3 * 1.273
+    w = 0.10 / (0.10 + 0.155 ** 2)
+    used = w * 1.085 + (1 - w) * 1.273
     assert r1 == pytest.approx(0.05 + used * 0.0477) and p1["version"] == coe.COE_OWN_VERSION
-    assert p1["beta"]["beta_used"] == pytest.approx(used) and p1["beta"]["source"] == "own_blended"
+    assert p1["beta"]["beta_used"] == pytest.approx(used) and p1["beta"]["source"] == "own_vasicek"
+    assert p1["beta"]["weight_own"] == pytest.approx(w) and p1["beta"]["tau2"] == 0.10
     none = lambda t, T, online: {"beta_own": None, "weeks": 12, "first_week": None, "last_week": None, "why": "fewer_than_60_weeks(12)"}
     r2, p2 = coe.cost_of_equity("Technology", T, closure="c", ticker="NEWCO", own_beta=none)
     assert r2 == pytest.approx(r0) and "beta_sector_only:fewer_than_60_weeks(12)" in p2["stamps"]

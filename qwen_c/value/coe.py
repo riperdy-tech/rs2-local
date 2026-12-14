@@ -39,7 +39,7 @@ from qwen_c.value import beta as beta_mod
 from qwen_c.value.desk import DeskRefusal
 
 COE_VERSION = "m3q.coe.v1"
-COE_OWN_VERSION = "m3q.coe.v2"     # B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
+COE_OWN_VERSION = "m3q.coe.v3"     # v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
 ARCHIVAL_VERSION = "m3q.coe.archival.v2"     # v2 2026-11-09: the external premium (manifest "premium": "external")
 CLOSURE_ARCHIVAL_VERSION = "m3q.coe.archival.v1"   # what a closure-premium pinned set records: its computation is v1's, unchanged
 ARCHIVAL_ENV = "RS2_ARCHIVAL_COE_DIR"
@@ -190,8 +190,9 @@ def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None,
     loading, own = load[0], None
     if ticker is not None and not archival:
         own = (own_beta or beta_mod.own_beta)(ticker, T, online=online)
-        raw_used, loading, src = beta_mod.blend(own["beta_own"], load[0])
-        own = dict(own, version=beta_mod.BETA_VERSION, ticker=ticker, sector_loading=load[0], beta_used_unclamped=raw_used, beta_used=loading, source=src)
+        raw_used, loading, src, w = beta_mod.blend(own["beta_own"], own.get("beta_se"), load[0])
+        own = dict(own, version=beta_mod.BETA_VERSION, ticker=ticker, sector_loading=load[0], weight_own=w, tau2=beta_mod.TAU2,
+                   beta_used_unclamped=raw_used, beta_used=loading, source=src)
         if src == "sector_only":
             stamps.append(f"beta_sector_only:{own['why']}")
         elif loading != raw_used:
