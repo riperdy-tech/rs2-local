@@ -219,8 +219,9 @@ def meter_claude():
     import re
     out = _claude(["-p", "/usage", "--output-format", "json", "--no-session-persistence"], timeout=180).stdout
     text = json.loads(out[out.index("{"):])["result"]
-    five = re.search(r"Current session:\s*(\d+)% used(?:\s*·\s*resets ([^(\n]+?)\s*\(([^)]+)\))?", text)
-    week = re.search(r"Current week \(all models\):\s*(\d+)% used(?:\s*·\s*resets ([^(\n]+?)\s*\(([^)]+)\))?", text)
+    # the reset may follow other parts on the line ("46% used · 3h 38m of 5h · resets Dec 14, 3:29pm (Asia/Seoul)", seen 2026-12-14)
+    five = re.search(r"Current session:\s*(\d+)% used(?:[^\n]*?resets ([^(\n]+?)\s*\(([^)]+)\))?", text)
+    week = re.search(r"Current week \(all models\):\s*(\d+)% used(?:[^\n]*?resets ([^(\n]+?)\s*\(([^)]+)\))?", text)
     if not (five and week):          # a signed-out command line answers /usage with a cost summary (seen 2026-12-05, sign-in expired)
         status = _claude(["auth", "status"], timeout=60).stdout
         signed_in = json.loads(status[status.index("{"):]).get("loggedIn") if "{" in status else None

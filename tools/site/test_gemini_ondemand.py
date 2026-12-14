@@ -274,3 +274,17 @@ def test_claude_reset_times_are_read_from_the_usage_report():
     assert G.claude_reset("Dec 10, 11:59pm", "Asia/Seoul", now) == "2026-12-10T14:59:00Z"
     assert G.claude_reset("Jan 2, 3pm", "Asia/Seoul", datetime(2026, 12, 30, tzinfo=timezone.utc)) == "2027-01-02T06:00:00Z"
     assert G.claude_reset(None, None, now) is None and G.claude_reset("soon", "Asia/Seoul", now) is None
+
+
+def test_the_claude_meter_reads_the_reset_wherever_it_sits_on_the_line(monkeypatch):
+    text = ("Current session: 46% used · 3h 38m of 5h · resets Dec 14, 3:29pm (Asia/Seoul)\n"
+            "Current week (all models): 23% used · day 4 of 7 · resets Dec 17, 11:59pm (Asia/Seoul)\n")
+
+    class R:
+        stdout = json.dumps({"result": text})
+    monkeypatch.setattr(G, "_claude", lambda args, stdin=None, timeout=None: R())
+    m = G.meter_claude()
+    assert m["claude-5h"][0] == 0.54 and m["claude-5h"][1].endswith(":29:00Z")
+    assert m["claude-weekly"][1].endswith("T14:59:00Z")
+    R.stdout = json.dumps({"result": "Current session: 10% used\nCurrent week (all models): 20% used\n"})
+    assert G.meter_claude() == {"claude-5h": (0.9, None), "claude-weekly": (0.8, None)}
