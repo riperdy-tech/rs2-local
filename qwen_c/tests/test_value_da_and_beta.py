@@ -128,29 +128,58 @@ def test_desk_names_the_rule():
 T = datetime(2026, 12, 7, 11, 0, tzinfo=timezone.utc)
 
 
-def weekly(start="2021-11-01", n=270, f=lambda i: 1.0):
+def daily(start="2021-11-01", n=1870, f=lambda i: 1.0):
     from datetime import date, timedelta
     d0 = date.fromisoformat(start)
     out, p = [], 100.0
     for i in range(n):
         p *= 1 + f(i)
-        out.append((str(d0 + timedelta(days=7 * i)), p))
+        out.append((str(d0 + timedelta(days=i)), p))
     return out
 
 
-def test_beta_is_the_slope_and_uses_no_week_after_T():
-    mk = [0.01 * ((i * 7) % 5 - 2) for i in range(400)]
-    spy = weekly(f=lambda i: mk[i])
-    stock = weekly(f=lambda i: 1.5 * mk[i])
-    s, m = beta.weekly_returns(stock, T), beta.weekly_returns(spy, T)
-    assert max(s) <= "2026-11-30"                                  # a bar is used only when its week ended before T
-    b, n, first, last = beta.slope(s, m)
-    assert b == pytest.approx(1.5, rel=1e-6) and n == beta.MAX_WEEKS
+MK = [0.01 * ((i * 7) % 5 - 2) + 0.001 for i in range(2000)]
 
 
-def test_too_few_weeks_gives_no_beta():
-    s = beta.weekly_returns(weekly(start="2026-01-05", n=40), T)
-    assert beta.slope(s, s)[0] is None
+def test_beta_is_the_slope_and_uses_no_day_after_T():
+    s, m = beta.daily_returns(daily(f=lambda i: 1.5 * MK[i]), T), beta.daily_returns(daily(f=lambda i: MK[i]), T)
+    assert max(s) <= "2026-12-06"                                   # a bar is used only when its day ended before T
+    b, se, n, first, last = beta.welch(s, m)
+    assert b == pytest.approx(1.5, rel=1e-6) and n == beta.MAX_DAYS and last == "2026-12-06"
+
+
+def test_too_few_days_gives_no_beta():
+    s = beta.daily_returns(daily(start="2026-06-01", n=200, f=lambda i: MK[i]), T)
+    assert beta.welch(s, s)[0] is None
+
+
+def test_welch_clips_extreme_days_and_weighs_recent_days_more():
+    ds = [f"d{i:04d}" for i in range(1000)]
+    m = {d: MK[i] for i, d in enumerate(ds)}
+    s = {d: m[d] for d in ds}
+    s[ds[500]] = 0.80                                               # one jump day: clipped to the bound set by that day's market return
+    b_clip = beta.welch(s, m)[0]
+    assert b_clip == pytest.approx(1.0, abs=0.15)
+    s2 = {d: (0.5 if i < 500 else 1.5) * m[d] for i, d in enumerate(ds)}
+    assert beta.welch(s2, m)[0] > 1.2                               # the recent half counts for more (equal weights give 1.0)
+
+
+def test_standard_error_is_the_weighted_least_squares_formula():
+    import math
+    import random
+    import numpy as np
+    rnd = random.Random(3)
+    ds = [f"d{i:04d}" for i in range(600)]
+    m = {d: rnd.gauss(0, 0.02) for d in ds}
+    s = {d: 1.2 * m[d] + rnd.gauss(0, 0.03) for d in ds}
+    b, se, n, *_ = beta.welch(s, m)
+    x = np.array([m[d] for d in ds]); y = np.clip([s[d] for d in ds], np.minimum(-2 * x, 4 * x), np.maximum(-2 * x, 4 * x))
+    W = np.exp(-beta.RHO * np.arange(n)[::-1]); W = W / W.sum()
+    X = np.column_stack([np.ones(n), x])
+    A = np.linalg.inv(X.T @ (X * W[:, None]))
+    c = A @ (X.T @ (W * y)); e = y - X @ c
+    cov = (W * e * e).sum() * n / (n - 2) * A @ (X.T @ (X * (W * W)[:, None])) @ A
+    assert b == pytest.approx(c[1], rel=1e-9) and se == pytest.approx(math.sqrt(cov[1, 1]), rel=1e-9)
 
 
 def test_blend_weights_by_precision_and_clamps():
@@ -162,21 +191,6 @@ def test_blend_weights_by_precision_and_clamps():
     assert beta.blend(3.5, 0.1, 1.0)[1] == 2.0 and beta.blend(-0.5, 0.1, 0.6)[1] == 0.5
 
 
-def test_standard_error_is_the_ols_formula():
-    import random
-    rnd = random.Random(3)
-    ds = [f"d{i:04d}" for i in range(200)]
-    m = {d: rnd.gauss(0, 0.02) for d in ds}
-    s = {d: 1.2 * m[d] + rnd.gauss(0, 0.03) for d in ds}
-    b = beta.slope(s, m)[0]
-    x = [m[d] for d in ds]; y = [s[d] for d in ds]
-    import numpy as np
-    X = np.column_stack([np.ones(len(x)), x])
-    coef, res, *_ = np.linalg.lstsq(X, np.array(y), rcond=None)
-    cov = res[0] / (len(x) - 2) * np.linalg.inv(X.T @ X)
-    assert b == pytest.approx(coef[1]) and beta.standard_error(s, m, b) == pytest.approx(cov[1, 1] ** 0.5, rel=1e-9)
-
-
 def test_cache_offline_and_failed_download(tmp_path):
     bars, why = beta.closes("XYZ", T, online=False, root=tmp_path)
     assert bars is None and why == "no_cached_prices_offline"
@@ -185,10 +199,11 @@ def test_cache_offline_and_failed_download(tmp_path):
         raise OSError("down")
     bars, why = beta.closes("XYZ", T, online=True, fetch=boom, root=tmp_path, now=T)
     assert bars is None and why.startswith("price_download_failed")
-    bars, why = beta.closes("XYZ", T, online=True, fetch=lambda s: weekly(), root=tmp_path, now=T)
+    bars, why = beta.closes("XYZ", T, online=True, fetch=lambda s: daily(), root=tmp_path, now=T)
     assert bars and why is None
     bars2, _ = beta.closes("XYZ", T, online=True, fetch=boom, root=tmp_path, now=T)          # fresh cache: no fetch
     assert [list(x) for x in bars2] == [list(x) for x in bars]
+    assert max(d for d, _ in bars) < str(T.date())                                        # the fetch day's bar is never stored
 
 
 def test_coe_with_a_ticker_uses_the_blend_and_records_it(monkeypatch):
@@ -199,13 +214,13 @@ def test_coe_with_a_ticker_uses_the_blend_and_records_it(monkeypatch):
     monkeypatch.delenv(coe.ARCHIVAL_ENV, raising=False)
     r0, p0 = coe.cost_of_equity("Technology", T, closure="c")
     assert p0["version"] == coe.COE_VERSION and "beta" not in p0
-    own = lambda t, T, online: {"beta_own": 1.085, "beta_se": 0.155, "weeks": 260, "first_week": "a", "last_week": "b", "why": None}
+    own = lambda t, T, online: {"beta_own": 1.085, "beta_se": 0.155, "days": 1260, "first_day": "a", "last_day": "b", "why": None}
     r1, p1 = coe.cost_of_equity("Technology", T, closure="c", ticker="MSFT", own_beta=own)
     w = 0.10 / (0.10 + 0.155 ** 2)
     used = w * 1.085 + (1 - w) * 1.273
     assert r1 == pytest.approx(0.05 + used * 0.0477) and p1["version"] == coe.COE_OWN_VERSION
     assert p1["beta"]["beta_used"] == pytest.approx(used) and p1["beta"]["source"] == "own_vasicek"
     assert p1["beta"]["weight_own"] == pytest.approx(w) and p1["beta"]["tau2"] == 0.10
-    none = lambda t, T, online: {"beta_own": None, "weeks": 12, "first_week": None, "last_week": None, "why": "fewer_than_60_weeks(12)"}
+    none = lambda t, T, online: {"beta_own": None, "beta_se": None, "days": 12, "first_day": None, "last_day": None, "why": "fewer_than_250_days(12)"}
     r2, p2 = coe.cost_of_equity("Technology", T, closure="c", ticker="NEWCO", own_beta=none)
-    assert r2 == pytest.approx(r0) and "beta_sector_only:fewer_than_60_weeks(12)" in p2["stamps"]
+    assert r2 == pytest.approx(r0) and "beta_sector_only:fewer_than_250_days(12)" in p2["stamps"]

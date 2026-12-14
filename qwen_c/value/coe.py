@@ -39,7 +39,7 @@ from qwen_c.value import beta as beta_mod
 from qwen_c.value.desk import DeskRefusal
 
 COE_VERSION = "m3q.coe.v1"
-COE_OWN_VERSION = "m3q.coe.v3"     # v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
+COE_OWN_VERSION = "m3q.coe.v4"     # v4 2026-12-15: the own beta is a daily winsorized beta with a one-year decay (beta.py v3). v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
 ARCHIVAL_VERSION = "m3q.coe.archival.v2"     # v2 2026-11-09: the external premium (manifest "premium": "external")
 CLOSURE_ARCHIVAL_VERSION = "m3q.coe.archival.v1"   # what a closure-premium pinned set records: its computation is v1's, unchanged
 ARCHIVAL_ENV = "RS2_ARCHIVAL_COE_DIR"

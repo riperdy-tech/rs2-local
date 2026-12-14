@@ -1,4 +1,5 @@
-"""B1 (2026-12-08): the verdict at the required return one point lower and higher is an annotation; the verdict itself is unchanged."""
+"""B1 (2026-12-08): the verdict at a lower and a higher required return is an annotation; the verdict itself is unchanged. B2 band (2026-12-15):
+the band is the beta's measured error times the premium."""
 import gemini_ondemand as G
 
 PROB = {"bear": 0.25, "base": 0.5, "bull": 0.25}
@@ -28,3 +29,12 @@ def test_a_quoted_unit_scale_is_applied():
     r = dict(row(), value_per_filed_share={"bear": 40.0, "base": 50.0, "bull": 60.0})        # one quoted share = 2 filed shares
     out = G.verdicts_across_rate_band(r, band(65.0, 40.0), PROB, "WATCH")
     assert out == {"low": "BUY", "high": "AVOID"}
+
+
+def test_band_is_the_measured_beta_error_times_the_premium(monkeypatch):
+    import decided_value as D
+    seen = []
+    monkeypatch.setattr(D, "values", lambda b, rr, inp, rng: (seen.append(rr) or {"bear": 1.0, "base": 2.0, "bull": 3.0}, [], None))
+    out = D.rate_band({}, 0.10, {}, {}, 0.05)
+    assert out["half_width"] == D.BETA_FORECAST_SD * 0.05
+    assert seen == [0.10 - 0.35 * 0.05, 0.10 + 0.35 * 0.05] and out["ke_low"] == seen[0] and out["ke_high"] == seen[1]

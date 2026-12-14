@@ -45,7 +45,7 @@ from qwen_c import contract, runner, sec_store, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, facts, inputs, menu, run as vrun, task as vtask  # noqa: E402
 import interest_from_filing as IFF  # noqa: E402                    # WO_NC9a: the digit-in-quote rule and the scales
 
-DECIDED_VERSION = "decided.v3.3 2026-12-14 DA1+B2"       # v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
+DECIDED_VERSION = "decided.v3.4 2026-12-15 DA1+B3"       # v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
 # v3.1 2026-11-20 WO_NC10a: a checked read figure above the XBRL one is used (the XBRL concept is narrower);
 # where the XBRL is there, a read figure that fails its check is dropped and stamped, not a repair turn or a no call; a cover page with one
 # count per class of stock keeps the base share count (the read's figure is not used); so does a count only the read gives that moves more
@@ -886,7 +886,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
                            "seam_ratio": base_v["seam_ratio"], "da_rule": base_v["da_rule"], "wedge_rate_5": base_v["wedge_rate_5"],
                            "depreciation_kept_rate": base_v["depreciation_kept_rate"]}}
     dec["rate"] = {k: prov.get(k) for k in ("version", "rf", "closure_erp", "loading_adjusted", "beta")} | {"ke": r}           # B1
-    dec["rate_band"] = rate_band(b_adj, r, inp, rng)                                                                                # B1
+    dec["rate_band"] = rate_band(b_adj, r, inp, rng, prov["closure_erp"])                                                                              # B1
     dec["flags"] = dec["flags"] + ebitda_flags(f, b, base_v, inp)                                                                    # DA1
     if V:
         dec[V.KEY] = extra["record"]
@@ -903,14 +903,19 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
 
 
 # ---------------------------------------------------------------- B1 and DA1 (2026-12-08)
-RATE_BAND = 0.01          # B1: the value is also made at the required return one point lower and one point higher
+BETA_FORECAST_SD = 0.35   # B2 band (2026-12-15): how far the beta used misses the beta realized afterwards, the truth's own noise taken
+                          # out: 0.33 at 2 years, 0.32 at 4, 0.41 at 6 (beta v3 with Vasicek, screener universe, 2026-12-15;
+                          # records: docs/RR_valuation_depreciation_and_rate_2026-12-08.md, stocks-workspace). Times the premium, it is the
+                          # rate's error from beta alone; the premium's own error is not in it, so the band is a floor, not a full range.
 
 
-def rate_band(b, r, inp, rng):
-    """{ke_low, ke_high, values_low, values_high}: the same checked read valued at r - RATE_BAND and r + RATE_BAND (B1: the verdict's
-    dependence on the rate is shown, never used to change it). A side the desk refuses is None, with its reason."""
-    out = {"ke_low": r - RATE_BAND, "ke_high": r + RATE_BAND}
-    for side, rr in (("low", r - RATE_BAND), ("high", r + RATE_BAND)):
+def rate_band(b, r, inp, rng, erp):
+    """{ke_low, ke_high, half_width, values_low, values_high}: the same checked read valued at r -/+ BETA_FORECAST_SD * erp (B1, widened
+    to the measured error in B2: the verdict's dependence on the rate is shown, never used to change it). A side the desk refuses is None,
+    with its reason."""
+    half = BETA_FORECAST_SD * erp
+    out = {"ke_low": r - half, "ke_high": r + half, "half_width": half}
+    for side, rr in (("low", r - half), ("high", r + half)):
         try:
             vals, problems, _ = values(b, rr, inp, rng)
         except AssertionError as e:

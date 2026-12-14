@@ -679,7 +679,7 @@ def verdict_differs_at_alt_tax_rate(row, ke, prob, v):
 
 
 def verdicts_across_rate_band(row, band, prob, v):
-    """B1: {low, high: the verdict} of the same values made at the required return one point lower and higher (decided_value.rate_band),
+    """B1: {low, high: the verdict} of the same values made at the required return lower and higher by the beta's measured error (decided_value.rate_band),
     in the quoted unit as the row's; None when there is no band. Annotation only: the verdict itself is the one at the measured rate."""
     if not band or not band.get("values_low") or not band.get("values_high"):
         return None
