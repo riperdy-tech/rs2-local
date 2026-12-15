@@ -22,6 +22,10 @@ TAU2 is the spread of true betas around the sector loading: the variance of (own
 measured on this estimator 2026-12-15 at 0.102 and 0.103 (screener universe, peer prior, to 2024 and to 2022) and 0.125 (98 analysed
 names, MRI loadings, to 2026-11); 0.10 is used. At the median standard error (0.05) the weight on the own beta is 0.98.
 
+The clamp [0.5, 2.0] was tested the same day against floors of none to 0.7 and caps 2.0, 2.5 and none: no other clamp was better at every
+horizon and the RMSE differences were under 0.005. Betas estimated under 0.5 came true over two years (mean realized 0.28 in 2025-26)
+but drifted up over longer ones (0.53 at 4 years, 0.70 at 6), so for a long-run rate the floor is supported by outcomes; it is kept.
+
 Prices: Yahoo daily bars through yfinance, adjusted for splits and dividends (auto_adjust). A bar is used only when its day ended before
 T (bar date < T's date), so nothing after the decision is read. Each symbol's bars are cached under the main checkout's cache/beta_daily/
 and fetched again when the cache is older than REFETCH_DAYS or ends before the day T needs. Offline, only the cache is read.
