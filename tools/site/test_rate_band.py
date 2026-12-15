@@ -38,3 +38,11 @@ def test_band_is_the_measured_beta_error_times_the_premium(monkeypatch):
     out = D.rate_band({}, 0.10, {}, {}, 0.05)
     assert out["half_width"] == D.BETA_FORECAST_SD * 0.05
     assert seen == [0.10 - 0.35 * 0.05, 0.10 + 0.35 * 0.05] and out["ke_low"] == seen[0] and out["ke_high"] == seen[1]
+
+
+def test_the_two_runs_band_keeps_its_width():
+    import decided_value as D
+    run = lambda v: {"decided": {"rate_band": {"ke_low": 0.08, "ke_high": 0.12, "half_width": 0.02,
+                                              "values_low": {"bear": v, "base": v, "bull": v}, "values_high": {"bear": 1.0, "base": 1.0, "bull": 1.0}}}}
+    out = D.band_of_runs(run(4.0), run(6.0))
+    assert out["half_width"] == 0.02 and out["values_low"]["base"] == 5.0

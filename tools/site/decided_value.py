@@ -996,7 +996,7 @@ def band_of_runs(a, c):
     ba, bc = (x["decided"].get("rate_band") for x in (a, c))
     if not ba or not bc:
         return None
-    out = {"ke_low": ba["ke_low"], "ke_high": ba["ke_high"]}
+    out = {"ke_low": ba["ke_low"], "ke_high": ba["ke_high"], "half_width": ba.get("half_width")}
     for side in ("low", "high"):
         va, vc = ba.get(f"values_{side}"), bc.get(f"values_{side}")
         out[f"values_{side}"] = {k: (va[k] + vc[k]) / 2 for k in ("bear", "base", "bull")} if va and vc else None
