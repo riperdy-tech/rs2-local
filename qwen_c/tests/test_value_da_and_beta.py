@@ -25,12 +25,57 @@ def plant(gross_prior=90.0, gross=100.0, net=55.0, da0=10.0, rule="vintages"):
 
 # ---- the plant rule (inputs.plant_rule) ---------------------------------------------------------------------------------------------
 
-def test_a_step_up_in_capex_no_longer_refuses_the_vintages_rule():
-    # MSFT's case: a life inside the range, a year-5 ratio far from the 5-year history -> kept, with a warning stamp only
+def test_a_step_up_in_capex_is_kept_with_a_warning_only():
+    # a cloud company's case: a plausible life, a year-5 ratio far from the 5-year history -> kept, with a warning stamp only
     stamps = []
     out = inputs.plant_rule(plant(), 55.0, 10.0, d_ratio=0.03, c_ratio=0.05, r0=100.0, stamps=stamps)
-    assert out["rule"] == "vintages"
+    assert out["rule"] == "net_rollforward"
     assert any(s.startswith("da_differs_from_history") for s in stamps)
+
+
+def test_gross_plant_with_fully_depreciated_assets_does_not_set_the_life():
+    # DA2, a payments company's base year (millions): gross 9,814 with net 1,700 and depreciation 788. Gross / depreciation is 11 years, net says 3.3;
+    # the life comes from net plant, so steady capex near the base year's depreciation keeps the path near it (it fell 60% under vintages)
+    stamps = []
+    out = inputs.plant_rule(plant(gross_prior=8991.0, gross=9814.0, net=1700.0, da0=788.0), 1700.0, 788.0, d_ratio=0.0383, c_ratio=0.0256,
+                            r0=33172.0, stamps=stamps, capex_filed=[908.0, 706.0, 623.0, 683.0, 852.0])
+    assert out["rule"] == "net_rollforward" and any(s.startswith("da_vintages_not_fit") for s in stamps)
+    assert out["gross"] == pytest.approx(788.0 * (2 * 1700.0 / 788.0 - 1))
+    da = path(out, [33172.0] * 6, [0.0256 * 33172.0] * 5)
+    assert all(0.75 * 788.0 <= d <= 1.15 * 0.0256 * 33172.0 for d in da)
+
+
+def test_fitted_vintages_are_kept_for_a_fast_grower_whose_fit_matches_its_filed_capex():
+    # DA2: capex growing 25% a year for longer than a 6-year life; net plant alone would say a far longer life (young plant), the vintages
+    # fit reproduces the filed capex and is used
+    g, life = 0.25, 6
+    vint = [100.0 * (1 + g) ** (-a) for a in range(life + 1)]            # newest first; one extra (prior year's oldest) for the prior gross
+    gross, gross_prior = sum(vint[:life]), sum(vint[1:life + 1])
+    net = sum(v * (1 - a / life) for a, v in enumerate(vint[:life]))
+    da0 = gross_prior / life
+    stamps = []
+    out = inputs.plant_rule(plant(gross_prior=gross_prior, gross=gross, net=net, da0=da0), net, da0, d_ratio=0.1, c_ratio=0.2, r0=500.0,
+                            stamps=stamps, capex_filed=list(reversed(vint[:5])))
+    assert out["rule"] == "vintages", stamps
+    assert 2 * net / da0 - 1 > 1.2 * life                                    # what the net-plant rule would have said
+
+
+def test_no_filed_capex_means_the_fit_cannot_be_checked_and_net_plant_is_used():
+    stamps = []
+    assert inputs.plant_rule(plant(), 55.0, 10.0, d_ratio=0.1, c_ratio=0.1, r0=100.0, stamps=stamps)["rule"] == "net_rollforward"
+    assert any("n/a of filed capex" in s for s in stamps)
+
+
+def test_amortization_with_no_schedule_is_held_flat_on_the_plant_path():
+    # DA2, a software company's case: D&A 223 of which amortization of acquired intangibles 135, no schedule filed. The plant path is built from the
+    # 88 of depreciation and the 135 is added each year, so the cash flow keeps the add-back the pooled ratio gave it
+    stamps = []
+    out = inputs.plant_rule(None, 187.0, 88.0, d_ratio=0.0982, c_ratio=0.035, r0=2515.0, stamps=stamps, amort_flat=135.0)
+    assert out["amort_flat"] == 135.0 and "da_amortization_held_flat_no_schedule" in stamps
+    without = path(dict(out, amort_flat=0.0), [2515.0] * 6, [88.0] * 5)
+    with_a = path(out, [2515.0] * 6, [88.0] * 5)
+    assert all(w - o == pytest.approx(135.0) for w, o in zip(with_a, without))
+    assert not any(s.startswith("da_differs_from_history") for s in stamps)       # 223 against a pooled 9.8% of 2,515: near history
 
 
 def test_no_gross_plant_rolls_forward_from_net_plant():
@@ -55,8 +100,9 @@ def test_every_fallback_is_stamped(ppe, net0, da0, why):
 
 def test_an_implausible_gross_life_tries_net_plant():
     stamps = []
-    out = inputs.plant_rule(plant(gross_prior=900.0), 55.0, 10.0, d_ratio=0.1, c_ratio=0.1, r0=100.0, stamps=stamps)   # 90 years
-    assert out["rule"] == "net_rollforward" and any(s.startswith("da_vintages_life_out_of_range") for s in stamps)
+    out = inputs.plant_rule(plant(gross_prior=900.0), 55.0, 10.0, d_ratio=0.1, c_ratio=0.1, r0=100.0, stamps=stamps)   # 90 years by gross
+    assert out["rule"] == "net_rollforward" and out["gross"] == pytest.approx(100.0)                                      # L = 10 by net
+    assert any(s.startswith("da_vintages_life_out_of_range") for s in stamps)
 
 
 def test_a_negative_pooled_ratio_is_stamped():

@@ -85,22 +85,20 @@ def shield_after(left, rate, tau, r, n):
     return pv
 
 
-def da_org_path(n_years, revenue, capex, d_ratio, ppe=None):
-    """D&A_org for years 1..n_years: the vintages rule from filed PP&E (gross_prior, gross, net, da_org_0) when usable, else the pooled
-    D&A / revenue ratio. Returns (path, rule)."""
-    pooled = [d_ratio * revenue[t] for t in range(1, n_years + 1)]
-    if not ppe:
-        return pooled, "pooled"
+FIT_G = (-0.3, 0.6)          # the vintage growth the fit searches; a fit at either end matches no plausible history
+
+
+def vintages_fit(ppe):
+    """(life, g, vintages newest first): the gross plant split into `life` yearly vintages growing at g, g solved so net / gross matches the
+    filing (straight-line), life = prior gross / base-year depreciation."""
     da0, gross0, net0, gross_prior = ppe["da_org_0"], ppe["gross"], ppe["net"], ppe["gross_prior"]
-    if not (da0 > 0 and gross0 > 0 and gross_prior > 0):
-        return pooled, "pooled"
     life = max(3, min(60, round(gross_prior / da0)))
 
     def net_over_gross(g):
         w = [(1 + g) ** (-a) for a in range(life)]
         return sum(wi * (1 - a / life) for a, wi in enumerate(w)) / sum(w)
 
-    lo, hi, target = -0.3, 0.6, net0 / gross0
+    lo, hi, target = FIT_G[0], FIT_G[1], net0 / gross0
     for _ in range(80):
         mid = (lo + hi) / 2
         if net_over_gross(mid) < target:
@@ -110,12 +108,24 @@ def da_org_path(n_years, revenue, capex, d_ratio, ppe=None):
     g = (lo + hi) / 2
     w = [(1 + g) ** (-a) for a in range(life)]
     k = gross0 / sum(w)
-    vint = [k * wi for wi in w]
+    return life, g, [k * wi for wi in w]
+
+
+def da_org_path(n_years, revenue, capex, d_ratio, ppe=None):
+    """D&A_org for years 1..n_years: the vintages rule from filed PP&E (gross_prior, gross, net, da_org_0) when usable, else the pooled
+    D&A / revenue ratio. Returns (path, rule)."""
+    pooled = [d_ratio * revenue[t] for t in range(1, n_years + 1)]
+    if not ppe:
+        return pooled, "pooled"
+    da0, gross0, gross_prior = ppe["da_org_0"], ppe["gross"], ppe["gross_prior"]
+    if not (da0 > 0 and gross0 > 0 and gross_prior > 0):
+        return pooled, "pooled"
+    life, g, vint = vintages_fit(ppe)
     out = []
     for t in range(1, n_years + 1):
         existing = sum(c / life for a, c in enumerate(vint) if a + t <= life)
         new = sum(capex[j - 1] / life for j in range(1, t) if 0 < t - j <= life)
-        out.append(existing + new)
+        out.append(existing + new + ppe.get("amort_flat", 0.0))      # DA2: amortization with no filed schedule, held flat (0.0: as before)
     return out, ppe.get("rule") or "vintages"
 
 

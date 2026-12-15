@@ -45,7 +45,7 @@ from qwen_c import contract, runner, sec_store, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, facts, inputs, menu, run as vrun, task as vtask  # noqa: E402
 import interest_from_filing as IFF  # noqa: E402                    # WO_NC9a: the digit-in-quote rule and the scales
 
-DECIDED_VERSION = "decided.v3.4 2026-12-15 DA1+B3"       # v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
+DECIDED_VERSION = "decided.v3.5 2026-12-15 DA2"       # v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
 # v3.1 2026-11-20 WO_NC10a: a checked read figure above the XBRL one is used (the XBRL concept is narrower);
 # where the XBRL is there, a read figure that fails its check is dropped and stamped, not a repair turn or a no call; a cover page with one
 # count per class of stock keeps the base share count (the read's figure is not used); so does a count only the read gives that moves more
@@ -88,7 +88,7 @@ BASE_RATES = ("BASE RATES (measured on filed history of many companies; informat
 
 TASK = """TASK. Decide the valuation inputs for this company and return ONE JSON object and nothing else (no text before or after it).
 Use fractions, not percents: 0.05 means 5%, 0.5059 means 50.59%. Operating margin is on the same GAAP basis as the operating margin in the FILED RECORD (operating income / revenue). Year 1 is the fiscal year after the base year in the FILED RECORD; years 1 to 5 are five consecutive fiscal years.
-What each input means: rev_growth = revenue growth of years 1..5 (list of 5); op_margin = operating margin of years 1..5 (list of 5); long_run_op_margin = the operating margin the company fades to over fade_years after year 5 and keeps for ever; terminal_growth = revenue growth for ever after that fade (growth fades linearly from year 5's to this); fade_years = the number of years (a whole number, 1 to 25) of that fade; return_on_new_investment_long_run = the after-tax return on tangible capital earned on new investment in the long run (same basis as the return on tangible capital in the FILED RECORD, which also prints the return at which growth adds no value); capex_to_revenue = capital expenditure / revenue, held in years 1..5.
+What each input means: rev_growth = revenue growth of years 1..5 (list of 5); op_margin = operating margin of years 1..5 (list of 5); long_run_op_margin = the operating margin the company fades to over fade_years after year 5 and keeps for ever; terminal_growth = revenue growth for ever after that fade (growth fades linearly from year 5's to this); fade_years = the number of years (a whole number, 1 to 25) of that fade; return_on_new_investment_long_run = the after-tax return on tangible capital earned on new investment in the long run (same basis as the return on tangible capital in the FILED RECORD, which also prints the return at which growth adds no value); capex_to_revenue = all capital spending / revenue, held in years 1..5: purchases of property and equipment, and every other cash outlay the company capitalizes and then depreciates or amortizes inside its operating costs (capitalized software and development costs, capitalized contract, customer-acquisition or subscriber costs, purchased customer accounts), including the spending your revenue growth needs; it leaves out acquisitions of businesses (code takes those from since_base_year). The capital expenditure of the FILED RECORD is usually the property-and-equipment line alone: where the cash flow statement shows other such outlays, add them and quote their lines. Depreciation in years 1..5 follows this capex.
 Ranges: for long_run_op_margin, rev_growth_y3 (the growth of year 3; code moves all five yearly growths together by the difference between your bound and your year-3 growth) and terminal_growth, give [low, high]: the values you judge have about a 1 in 4 chance of being undershot (low) and about a 1 in 4 chance of being overshot (high). Your own input lies between them.
 Two optional items for the earnings base; each is null where the filings do not say, and you do not estimate either. cash_not_free: cash and short-term investments the company cannot spend freely (restricted cash, cash held for customers, a minimum operating cash the company itself states); code counts all other cash as excess and adds it to the value at face. value = the amount as printed in the filing, digits only; scale = the unit the filing states for that line. base_year_one_offs: a list of NON-OPERATING items of the base year that will not recur, which sit between operating income and pretax income (for example a gain or loss on an investment, a debt extinguishment cost); code holds the base year's non-operating items for ever and removes these from that. sign = charge or gain; value = the pre-tax amount as printed. Do not list operating items here: your margins already set how they bear on operating income. Each item needs an exact quote that contains its number. since_base_year: the capital events from the end of the base year to the newest interim report in the evidence (a 10-Q, or a 6-K interim report), read from that report; null only where the evidence holds no interim report dated after the base year. interim_date = that report's period end, YYYY-MM-DD. Each figure is {value, scale, quotes} (value = the amount as printed, digits only, a positive number in the currency of the FILED RECORD; null for a figure the filings do not state): acquisitions_paid = cash paid for businesses net of cash acquired, plus debt assumed; buybacks_paid = cash paid to repurchase shares; shares_issued_proceeds = cash received from issuing shares; special_distributions = distributions to shareholders beyond the regular dividend; disposals_received = cash received from selling businesses; shares_outstanding = the shares outstanding at the interim date or on its cover page. Acquired businesses belong in your forecast inputs, and code takes their price off the value from these figures, so you neither leave an acquisition out of your inputs nor lower them for its cost. Likewise a business sold since the base year leaves your forecast inputs (its earnings are gone; code adds the cash received from these figures). Ordinary earnings, capital spending and regular dividends of the period are not events: year 1 already holds them. Two further judgements, flags only (no number moves): tax_rate_representative = whether the tax rate in the FILED RECORD is one the company can keep paying; debt_level_representative = whether the total debt in the FILED RECORD is the level the company will keep relative to its size; each is yes, no or unclear with one sentence.
 Every reason needs at least one exact quote copied character for character from the evidence item it cites (id = the id in brackets at the head of the item, e.g. F1 or P2; the FILED RECORD has id REC and any reason may cite it). Do not quote the PRIOR READ: it is not evidence. biggest_risks: the largest risks to your inputs; bear_value = the number that input would have if the risk happened.
@@ -887,7 +887,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
                            "depreciation_kept_rate": base_v["depreciation_kept_rate"]}}
     dec["rate"] = {k: prov.get(k) for k in ("version", "rf", "closure_erp", "loading_adjusted", "beta")} | {"ke": r}           # B1
     dec["rate_band"] = rate_band(b_adj, r, inp, rng, prov["closure_erp"])                                                                              # B1
-    dec["flags"] = dec["flags"] + ebitda_flags(f, b, base_v, inp)                                                                    # DA1
+    dec["flags"] = dec["flags"] + ebitda_flags(f, b, base_v, inp) + capex_flags(b, inp, family)                                     # DA1, DA2
     if V:
         dec[V.KEY] = extra["record"]
     if news:
@@ -944,6 +944,26 @@ def ebitda_flags(f, b, v, inp):
         if m > top + 0.005:
             out.append(f"ebitda_margin_above_record: year {t} {m:.4f} (filed at most {top:.4f}); the read's margin and its capex may not fit together")
             break
+    return out
+
+
+CAPEX_GAP = 0.03          # DA2: base-year depreciation this far above the read's capex (of revenue) is flagged
+CAPEX_LOW = 0.5           # DA2: a read capex below this share of the filed pooled ratio is flagged
+
+
+def capex_flags(b, inp, family):
+    """DA2: flags, never a change. depreciation_above_capex: the base year's depreciation (without amortization of acquired intangibles, the
+    plant path's starting level, or the pooled ratio where no plant rule applies) is more than CAPEX_GAP of revenue above the read's capex,
+    so the forecast's net investment is negative year after year: the read's capex may leave out capitalized spending (a security-alarm company's subscriber
+    accounts on 2026-12-15). capex_below_record: the read's capex is under CAPEX_LOW of the filed pooled ratio. Neither for real estate, whose capex is
+    upkeep by design."""
+    cx, out = float(inp["capex_to_revenue"]), []
+    ppe = b.get("ppe")
+    d0 = ppe["da_org_0"] / b["R0"] if ppe and b.get("R0") else max(0.0, b["d_ratio"])
+    if family != "real_estate" and d0 - cx > CAPEX_GAP:
+        out.append(f"depreciation_above_capex: base-year depreciation {d0:.4f} of revenue against capex {cx:.4f}; the read's capex may leave out capitalized spending")
+    if family != "real_estate" and b["c_ratio"] > 0 and cx < CAPEX_LOW * b["c_ratio"]:
+        out.append(f"capex_below_record: capex {cx:.4f} against the filed pooled {b['c_ratio']:.4f}")
     return out
 
 

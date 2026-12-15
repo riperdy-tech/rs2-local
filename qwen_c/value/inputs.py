@@ -23,7 +23,7 @@ from qwen_c.value.facts import (DA_EXCLUDES_AMORTIZATION, ITEM_SUBSTITUTES, PRET
                                   has_stamp, taxonomy_of)
 from qwen_c.value.ix_figures import SHARES_STAMP, STAMP as IX_STAMP
 
-INPUTS_VERSION = "m3q.inputs.v21"   # v21 2026-11-19 a filed finance-lease liability is the debt wherever no debt tag resolves, also where cash would cover any debt the interest allows (it was taken as no debt: 0); where no short-term investment tag is filed, the available-for-sale debt securities maturing within one year (fair value, at most the filed total) are the short-term investments of the base and opening years (stamped st_investments_from_afs_debt_maturing_within_one_year); a name with a short-term investment tag, or with no such maturity figure for the base year, is unchanged   # v20 2026-11-19 finance-lease liabilities are the debt where no debt tag resolves and the base would be refused (the filed total, or the present value of the filed payments; parts reconciled; stamped debt_from_finance_lease_liability); names that passed before are unchanged   # v19 2026-11-19 WO_UV5: where the IFRS finance-cost bundle gives a cost of debt outside the band, ifrs-full:InterestExpense of the same year is used if it gives one inside the band (stamped interest_ifrs_expense_for_finance_costs, base["interest_ifrs_expense"]); a pooled capex or D&A series read from the filing holds the filing's years only (an assertion refusal ix_series_mixed replaces the old flag; history_short names the filing's columns); names that passed before are unchanged   # v18 2026-11-19 WO_UV3: diluted shares from class-of-stock members (proven against the member EPS by check_shares, no rescaling) where no other count resolves; every ix_read stamp of a figure the base uses reaches base["stamps"]; names that passed before are unchanged   # v17 2026-11-19 WO_UV2: senior-notes debt tags where no debt tag resolves (parts reconciled), cash interest also supplies the base year's interest where operating income is derived, an unclassified balance sheet gives working capital 0 for every family (flag working_capital_unclassified_balance_sheet), partnership units with per-unit EPS as the diluted count, a filed 0.0 preferred balance is a value and preferred dividends are taken as 0 where EPS x shares reconciles (financial route), derived-pretax and redeemable-NCI flags; names that passed before are unchanged   # v16 2026-11-19 WO_NC9c: base() takes real_estate (the decided method's real-estate family: an unclassified balance sheet gives working capital 0, a stale operating-income tag gives pretax plus interest, each stamped; False is byte-identical)   # v15 2026-11-18 WO_NC8: base() takes interest_override (the interest on borrowings stated from the filing text) where the tagged figure gives a cost of debt outside the band; stamped interest_from_filing_text, base["interest_from_filing"], the lease and financing-interest additions are not made for it, a kd_out_of_band refusal carries .figures   # v14 2026-11-18 WO_NC3: tax_rate's last rung is the statutory rate the company files for the base year (stamped tax_rate_statutory_fallback), base() carries it with a second rate (tax_fallback) and takes tau_override for the value at that rate   # v13 2026-11-18 WO_NC2: base["stamps"] also carry the substitute labels and scope stamps of equity, capex, D&A, current items and pretax income   # v12 2026-11-17 WO_NC1: labelled substitutes (period-end share count, cash interest paid) only where the exact figure is absent; base["substitutes"] only when one is used   # v11 2026-11-07 coverage A: check_shares accepts a diluted share count filed in thousands where the rescaled count reconciles with filed diluted EPS   # v10 2026-11-03 F_SPEC_valuation_menu v1.3 (F11): base["ytd"], the facts' year-to-date pair of year 1 (menu option ytd)   # v9 2026-11-03 F_SPEC_valuation_menu F6: tau = 0 where no income tax is filed; IFRS 16 lease liabilities in debt where lease interest is in the interest; kd with the financing interest outside nonoperating interest   # v8 2026-11-03 F_SPEC_valuation_menu §2.1, §6: record.rev_growth; stamps for zero and outside-band tax, kd unused at delta 0, OI from pretax plus interest, ADS share scale   # v7 2026-10-31 CROSS_CHECK_Q3 5/6 and Q3b N4/N5/N8: the financial base's data rules, common equity   # v6 2026-10-30 WO_Q6: base_financial record book_growth_max; v5 2026-10-30 B12b bounds: delta cap, negative equity at the cap, interest-only K_0 scaling   # v4 2026-10-30 B12: K_0 scales with revenue, delta at the book ratio   # v3 2026-10-30 CROSS_CHECK_Q2: net-debt delta, NCI bounds, vintages bounds, stamps
+INPUTS_VERSION = "m3q.inputs.v22"   # v22 2026-12-15 DA2 (decided method only): the plant rule uses the gross-plant vintages only where they fit the filed capex, else net plant (gross plant keeps fully depreciated assets), and holds the base year's amortization flat where no amortization schedule is filed   # v21 v21 2026-11-19 a filed finance-lease liability is the debt wherever no debt tag resolves, also where cash would cover any debt the interest allows (it was taken as no debt: 0); where no short-term investment tag is filed, the available-for-sale debt securities maturing within one year (fair value, at most the filed total) are the short-term investments of the base and opening years (stamped st_investments_from_afs_debt_maturing_within_one_year); a name with a short-term investment tag, or with no such maturity figure for the base year, is unchanged   # v20 2026-11-19 finance-lease liabilities are the debt where no debt tag resolves and the base would be refused (the filed total, or the present value of the filed payments; parts reconciled; stamped debt_from_finance_lease_liability); names that passed before are unchanged   # v19 2026-11-19 WO_UV5: where the IFRS finance-cost bundle gives a cost of debt outside the band, ifrs-full:InterestExpense of the same year is used if it gives one inside the band (stamped interest_ifrs_expense_for_finance_costs, base["interest_ifrs_expense"]); a pooled capex or D&A series read from the filing holds the filing's years only (an assertion refusal ix_series_mixed replaces the old flag; history_short names the filing's columns); names that passed before are unchanged   # v18 2026-11-19 WO_UV3: diluted shares from class-of-stock members (proven against the member EPS by check_shares, no rescaling) where no other count resolves; every ix_read stamp of a figure the base uses reaches base["stamps"]; names that passed before are unchanged   # v17 2026-11-19 WO_UV2: senior-notes debt tags where no debt tag resolves (parts reconciled), cash interest also supplies the base year's interest where operating income is derived, an unclassified balance sheet gives working capital 0 for every family (flag working_capital_unclassified_balance_sheet), partnership units with per-unit EPS as the diluted count, a filed 0.0 preferred balance is a value and preferred dividends are taken as 0 where EPS x shares reconciles (financial route), derived-pretax and redeemable-NCI flags; names that passed before are unchanged   # v16 2026-11-19 WO_NC9c: base() takes real_estate (the decided method's real-estate family: an unclassified balance sheet gives working capital 0, a stale operating-income tag gives pretax plus interest, each stamped; False is byte-identical)   # v15 2026-11-18 WO_NC8: base() takes interest_override (the interest on borrowings stated from the filing text) where the tagged figure gives a cost of debt outside the band; stamped interest_from_filing_text, base["interest_from_filing"], the lease and financing-interest additions are not made for it, a kd_out_of_band refusal carries .figures   # v14 2026-11-18 WO_NC3: tax_rate's last rung is the statutory rate the company files for the base year (stamped tax_rate_statutory_fallback), base() carries it with a second rate (tax_fallback) and takes tau_override for the value at that rate   # v13 2026-11-18 WO_NC2: base["stamps"] also carry the substitute labels and scope stamps of equity, capex, D&A, current items and pretax income   # v12 2026-11-17 WO_NC1: labelled substitutes (period-end share count, cash interest paid) only where the exact figure is absent; base["substitutes"] only when one is used   # v11 2026-11-07 coverage A: check_shares accepts a diluted share count filed in thousands where the rescaled count reconciles with filed diluted EPS   # v10 2026-11-03 F_SPEC_valuation_menu v1.3 (F11): base["ytd"], the facts' year-to-date pair of year 1 (menu option ytd)   # v9 2026-11-03 F_SPEC_valuation_menu F6: tau = 0 where no income tax is filed; IFRS 16 lease liabilities in debt where lease interest is in the interest; kd with the financing interest outside nonoperating interest   # v8 2026-11-03 F_SPEC_valuation_menu §2.1, §6: record.rev_growth; stamps for zero and outside-band tax, kd unused at delta 0, OI from pretax plus interest, ADS share scale   # v7 2026-10-31 CROSS_CHECK_Q3 5/6 and Q3b N4/N5/N8: the financial base's data rules, common equity   # v6 2026-10-30 WO_Q6: base_financial record book_growth_max; v5 2026-10-30 B12b bounds: delta cap, negative equity at the cap, interest-only K_0 scaling   # v4 2026-10-30 B12: K_0 scales with revenue, delta at the book ratio   # v3 2026-10-30 CROSS_CHECK_Q2: net-debt delta, NCI bounds, vintages bounds, stamps
 POOL_YEARS = 5
 MIN_POOL_YEARS = 3
 TAX_BAND = (0.0, 0.35)
@@ -45,31 +45,44 @@ PLANT_LIFE = (3, 40)         # DA1: the plausible life of plant, a data check (a
 DA_HISTORY_WARN = 0.5        # DA1: the plant rule's year-5 ratio more than 50% from the pooled history: a warning stamp only, never a refusal
 
 
-def plant_rule(ppe, net0, da0, d_ratio, c_ratio, r0, stamps):
-    """DA1 (2026-12-08, the decided method): the plant the depreciation path is built from, or None for the pooled ratio. Appends its stamps.
-    The forecast's depreciation must follow the capex the read chose (desk.da_org_path: existing plant runs off, each year's capex
-    depreciates over the life), starting from the base year's level, not the 5-year average. The old N8 test refused the plant rule when
-    its depreciation differed from history by more than 50%, which is exactly a company that has just changed its capex; that is now a
-    warning stamp. Rules, in order:
-      1. filed gross plant (prior and base year), net plant and base-year depreciation: the vintages rule, life = prior gross / depreciation;
-      2. no gross plant: net plant and base-year depreciation, with past capex taken as flat (uniform vintages): life L solves
-         net / depreciation = (L + 1) / 2, gross = L x depreciation; rule "net_rollforward";
+FIT_CAPEX_BAND = (0.5, 2.0)  # DA2: the vintages fit's newest vintages over the filed capex of the same years must sit in this band
+
+
+def plant_rule(ppe, net0, da0, d_ratio, c_ratio, r0, stamps, amort_flat=0.0, capex_filed=()):
+    """DA1 (2026-12-08) and DA2 (2026-12-15), the decided method: the plant the depreciation path is built from, or None for the pooled ratio.
+    Appends its stamps. The forecast's depreciation must follow the capex the read chose (desk.da_org_path: existing plant runs off, each
+    year's capex depreciates over the life), starting from the base year's level, not the 5-year average. Rules, in order:
+      1. filed gross plant (prior and base year), net plant and base-year depreciation: the vintages rule, life = prior gross / depreciation,
+         used only where it fits the filing (DA2): the fit's vintage growth is inside desk.FIT_G, not at its end, and its newest vintages
+         (one per year of `capex_filed`, the filed capex of the pooled years, newest last) sum to FIT_CAPEX_BAND of that filed capex.
+         Gross plant keeps fully depreciated assets on the books; where it does, the fit needs a past far above the filed record and fails
+         this test (on 2026-12-15, 23 of 55 stored names: newest vintages 0.08-0.47 of filed capex, or the fit at its -30% end);
+      2. otherwise net plant and base-year depreciation, with past capex taken as flat (uniform vintages): life L solves
+         net / depreciation = (L + 1) / 2, gross = L x depreciation; rule "net_rollforward". (Net plant alone overstates the life where
+         capex has been growing fast, which is why the fitted vintages come first where they fit.);
       3. neither, or a life outside PLANT_LIFE, or base-year depreciation not above 0: the pooled ratio, stamped da_fallback:<why>.
+    amort_flat (DA2): where the company files no amortization schedule (ruling 19: the pooled ratio then keeps the amortization), the base
+    year's amortization of acquired intangibles is held flat in dollars on top of the plant path, so the plant rule never drops it.
     A pooled ratio below 0 is a data fault (depreciation cannot be negative): stamped da_pooled_ratio_negative."""
     if d_ratio < 0:
         stamps.append("da_pooled_ratio_negative")
     if not da0 > 0:
         stamps.append("da_fallback:base_year_depreciation_not_positive")
         return None
+    out = None
     if ppe is not None:
         life = ppe["gross_prior"] / da0
-        if PLANT_LIFE[0] <= life <= PLANT_LIFE[1]:
-            out = dict(ppe, rule="vintages")
-        else:
+        if not PLANT_LIFE[0] <= life <= PLANT_LIFE[1]:
             stamps.append(f"da_vintages_life_out_of_range(life {life:.1f})")
-            out = None
-    else:
-        out = None
+        else:
+            _, g, vint = desk.vintages_fit(ppe)
+            cx = [float(c) for c in capex_filed][-len(vint):]
+            fit = sum(vint[:len(cx)]) / sum(cx) if cx and sum(cx) > 0 else None
+            edge = min(g - desk.FIT_G[0], desk.FIT_G[1] - g) < 0.005
+            if fit is not None and not edge and FIT_CAPEX_BAND[0] <= fit <= FIT_CAPEX_BAND[1]:
+                out = dict(ppe, rule="vintages")
+            else:
+                stamps.append(f"da_vintages_not_fit(growth {g:+.3f}, newest vintages {'n/a' if fit is None else f'{fit:.2f}'} of filed capex)")
     if out is None:
         if not (net0 is not None and net0 > 0):
             stamps.append("da_fallback:no_plant_figures")
@@ -81,10 +94,15 @@ def plant_rule(ppe, net0, da0, d_ratio, c_ratio, r0, stamps):
         g = life * da0
         out = {"gross_prior": g, "gross": g, "net": net0, "da_org_0": da0, "rule": "net_rollforward"}
         stamps.append(f"da_net_rollforward(life {life:.1f})")
+    if amort_flat > 0:
+        out["amort_flat"] = amort_flat
+        stamps.append("da_amortization_held_flat_no_schedule")
     path, _ = desk.da_org_path(5, [r0] * 6, [c_ratio * r0] * 5, d_ratio, out)
     if d_ratio > 0 and abs(path[4] / r0 / d_ratio - 1) > DA_HISTORY_WARN:
         stamps.append(f"da_differs_from_history({path[4] / r0 / d_ratio - 1:+.0%})")
     return out
+
+
 DELTA_CAP = 0.75             # B12b (OPINION_B12b_fable.md): the book delta's ceiling
 ZERO_TAX_TOL = 0.02          # F_SPEC §6 tax (a): net income within 2% of pretax income less NCI
 NEAR_ZERO_TAX = 0.01         # F_SPEC v1.2: a measured median within 1 point of 0 is a zero rate, stamped
@@ -624,7 +642,9 @@ def base(f, *, market_cap, bill_rate, tau_override=None, interest_override=None,
     ppe = ({"gross_prior": gross[prev], "gross": gross[e0], "net": net[e0], "da_org_0": da_org0}
            if prev in gross and e0 in gross and e0 in net and gross[e0] > 0 and da_org0 > 0 else None)
     if decided and not real_estate:
-        ppe = plant_rule(ppe, net.get(e0), da_org0, d_ratio, c_ratio, rev[e0], stamps)          # DA1 (2026-12-08): depreciation follows the read's capex
+        am_flat = am[e0] if (not use_amort and e0 in am and am[e0] > 0 and da_tag[e0] not in DA_EXCLUDES_AMORTIZATION) else 0.0   # DA2
+        ppe = plant_rule(ppe, net.get(e0), da_org0, d_ratio, c_ratio, rev[e0], stamps, amort_flat=am_flat,
+                          capex_filed=[cx[e] for e in pool])   # DA1/DA2: depreciation follows the read's capex
     elif ppe is None:
         stamps.append("da_vintages_no_gross_ppe")
     else:
