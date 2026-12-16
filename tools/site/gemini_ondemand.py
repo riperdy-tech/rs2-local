@@ -458,9 +458,15 @@ def analyze(t, source):
         import news_watch
         read_packet, news_read = news_watch.packet_with_news(t, packet)
         log(f"{t} news re-read: {news_read or 'no press report added'}")
-    q1 = runner.run(read_packet, seed=1000)
-    log(f"{t} Q1 {q1.get('status')} {round(time.time() - t0)} s")
     pkj = json.loads(Path(packet).read_text(encoding="utf-8"))
+    q1, why_read = reusable_reading(t, pkj) if source == "method_changed" else (None, None)
+    if q1:
+        log(f"{t} reading of {q1['date']} reused: only the valuation method changed and no filing is new")
+    else:
+        if why_read:
+            log(f"{t} read again: {why_read}")
+        q1 = runner.run(read_packet, seed=1000)
+        log(f"{t} Q1 {q1.get('status')} {round(time.time() - t0)} s")
     cik = pkj.get("cik")
     row = FV.stocks_rows(commit).get(t) or {}
     fam = FV.name_family(cik, datetime.fromisoformat(T.replace("Z", "+00:00"))) if cik else {"family": None}
@@ -527,6 +533,7 @@ def analyze(t, source):
     rep = Q.report(t, source, T, q1, n, results, commit, **ov)
     rep["model"] = GEM_MODEL
     rep["based_on"] = based_on(pkj)                                        # NC10b
+    rep["reading"] = reading_record(q1, pkj)                               # which reading the report shows (2026-12-17)
     rep["release_truncated"] = [a.split()[1] for a in pkj.get("annotations") or [] if a.startswith("release_truncated:")]
     if source.startswith("new_filing:"):
         rep["source"] = f"new filing ({source})"
@@ -564,6 +571,75 @@ def refusal(t, source, T, why):
                    "valuation": None, "authority": "diagnostic: paper only, not investment advice"})
     log(f"{t} refused: {why}")
     return "refused"
+
+
+# Operator 2026-12-17: a change of the valuation method alone does not read a stock's filings again. A report the method left stale
+# keeps its reading when nothing filed is new, and only the valuation runs; the reading's age still drives the list refresh.
+def reading_dir(rep):
+    """The Q1 run folder whose reading a report shows: its `reading.run_dir` (under ROOT), else, for reports written before that field,
+    the run of the report's own decision time in any arm's m3m folder; None when it is not on disk."""
+    r = (rep.get("reading") or {}).get("run_dir")
+    if r:
+        d = ROOT / r
+        return d if (d / "analysis.json").exists() else None
+    if not rep.get("date"):
+        return None
+    pre = f"{rep['ticker']}_{runner.t_compact(rep['date'])}_"
+    for root in sorted((ROOT / "cache").glob("m3m*")):
+        for d in sorted((root / "runs").glob(pre + "*")):
+            if (d / "analysis.json").exists():
+                return d
+    return None
+
+
+def filed(pk):
+    """The SEC accessions a packet's evidence holds (filings and press releases; the screener row has none)."""
+    return {(e.get("source") or {}).get("accession") for e in pk.get("evidence") or []} - {None}
+
+
+def reusable_reading(t, pkj):
+    """(q1, None) when the stock's last reading can stand for this one, or (None, why it cannot). It can when the last report's reading
+    is complete, was not a news re-read, its run holds exactly the SEC documents of the new packet, and it answered today's questions
+    (prompt version and contract)."""
+    p = ONDEMAND / f"{t}.json"
+    if not p.exists():
+        return None, "no earlier report"
+    prev = json.loads(p.read_text(encoding="utf-8"))
+    if prev.get("analysis") != "complete":
+        return None, f"the earlier reading is {prev.get('analysis')}"
+    if prev.get("news_read"):
+        return None, "the earlier reading was a news re-read"
+    d = reading_dir(prev)
+    if d is None:
+        return None, "the earlier reading is not on disk"
+    an = json.loads((d / "analysis.json").read_text(encoding="utf-8"))
+    if an.get("ticker") != t or an.get("status") != "complete":
+        return None, "the earlier reading is not a complete one of this stock"
+    if an.get("prompt_version") != runner.tasks.PROMPT_VERSION or an.get("contract") != runner.contract.CONTRACT:
+        return None, "the reading's questions changed since"
+    try:
+        old = json.loads((d / "packet.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, "the earlier reading's packet is not on disk"
+    if filed(old) != filed(pkj):
+        return None, "a filing is new since the earlier reading"
+    try:
+        model = json.loads((d / "manifest.json").read_text(encoding="utf-8"))["model"]["tag"]
+    except (OSError, ValueError, KeyError, TypeError):
+        model = None
+    return {"run_id": an.get("run_id"), "run_dir": str(d), "status": an["status"], "support_summary": an.get("support_summary"),
+            "date": an["decision_time_utc"], "model": model, "reused": True}, None
+
+
+def reading_record(q1, pkj):
+    """The report's `reading`: the Q1 run folder (relative to ROOT), when it read, by which model, and whether it was reused."""
+    d = q1.get("run_dir")
+    try:
+        d = Path(d).resolve().relative_to(ROOT.resolve()).as_posix() if d else None
+    except ValueError:
+        d = str(d)
+    return {"run_dir": d, "date": q1.get("date") or pkj["decision_time_utc"], "model": q1.get("model") or runner.MODEL,
+            "reused": bool(q1.get("reused"))}
 
 
 def _dt(z):
@@ -843,7 +919,7 @@ def last_analysed():
     shift = timedelta(days=REFRESH_DAYS) - timedelta(hours=RETRY_REFUSED_HOURS)
     for p in ONDEMAND.glob("*.json") if ONDEMAND.exists() else []:
         d = json.loads(p.read_text(encoding="utf-8"))
-        date = d["date"]
+        date = (d.get("reading") or {}).get("date") or d["date"]     # a reused reading keeps its own age (2026-12-17)
         if d.get("analysis") == "not run":
             date = (datetime.fromisoformat(date.replace("Z", "+00:00")) - shift).isoformat()
         elif (d.get("retry") or {}).get("at", "") > date:          # a report kept through a network error (refusal): retried as a refusal is
