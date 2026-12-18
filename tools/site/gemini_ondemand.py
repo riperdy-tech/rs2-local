@@ -1,6 +1,6 @@
 """gemini_ondemand.py - the screener list analysed with Gemini answering in Qwen's place (operator 2026-11-16).
 
-    python tools/site/gemini_ondemand.py [--arm gemini|opus] work [--max-names N] [--no-publish]   # one worker per arm, no GPU
+    python tools/site/gemini_ondemand.py [--arm gemini|opus|sonnet|haiku] work [--max-names N] [--no-publish]   # one worker per arm, no GPU
     python tools/site/gemini_ondemand.py [--arm gemini|opus] build | publish | status | meter
     python tools/site/gemini_ondemand.py check-filings      # NC10b: queue every name whose SEC list holds a filing newer than its report (run daily)
 
@@ -80,8 +80,10 @@ ARMS = {"gemini": {"model": "gemini-4-hydrogen-high", "floors": {"gemini-5h": 0.
         "opus": {"model": "claude-opus-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
         # sonnet: the same route as opus with the smaller model, at the same effort (operator 2026-11-17: test whether it gets close
         # at less quota). Not scheduled; an arm only so a test runs the worker's own code.
-        "sonnet": {"model": "claude-sonnet-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}}}
-CLAUDE_ARMS = ("opus", "sonnet")      # answered through the Claude Code command line, paced on the Claude subscription's meter
+        "sonnet": {"model": "claude-sonnet-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
+        # haiku: operator 2026-12-18, the rest of the v3.6 re-review on Claude Haiku (same messages, same effort, its own lock and runs)
+        "haiku": {"model": "claude-haiku-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}}}
+CLAUDE_ARMS = ("opus", "sonnet", "haiku")      # answered through the Claude Code command line, paced on the Claude subscription's meter
 ARM = "gemini"
 GEM_MODEL = ARMS[ARM]["model"]
 SITE = ROOT / "cache" / "gemini_site"
