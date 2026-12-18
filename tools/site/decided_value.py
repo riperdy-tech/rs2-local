@@ -974,6 +974,17 @@ def run_gap(a, c):
     return None if d == 0 else abs(a - c) / d
 
 
+# The two runs' base values further apart than this are stamped seeds_disagree (a warning on the site; the values are unchanged). 20% is the
+# 95th percentile of run_gap over the 197 published reports of 2026-12-17 (median 4.9%, 90th 15.4%): it marks the widest twentieth.
+SEED_GAP_MAX = 0.20
+
+
+def gap_annotations(a, c):
+    """["seeds_disagree: base values N% apart ..."] when run_gap of the two base values is over SEED_GAP_MAX, else []."""
+    g = run_gap(a, c)
+    return [f"seeds_disagree: base values {g:.0%} apart ({a:.2f} and {c:.2f}; over {SEED_GAP_MAX:.0%})"] if g is not None and g > SEED_GAP_MAX else []
+
+
 def valued_shares(res):
     """The share count a run's values are per: the count after the capital events (apply_events) where they were applied, else the base's."""
     ce = ((res.get("decided") or {}).get("adjustments") or {}).get("capital_events")
@@ -1004,7 +1015,8 @@ def combine_runs(results):
         shares = equity / base
     return True, {"shares": shares, "equity_value": equity,
                   "values": {k: (a["values"][k] + c["values"][k]) / 2 for k in ("bear", "base", "bull")},
-                  "annotations": [f"seeds_disagree: situation.cyclical ({', '.join(f'{s} {y}' for s, y in cyc.items())})"] if unclear else [],
+                  "annotations": ([f"seeds_disagree: situation.cyclical ({', '.join(f'{s} {y}' for s, y in cyc.items())})"] if unclear else [])
+                                 + gap_annotations(a["values"]["base"], c["values"]["base"]),
                   "decided": {"version": DECIDED_VERSION, "method": METHOD, "runs": {s: dict(x["decided"], values=x["values"]) for s, x in ok.items()},
                               "run_gap": run_gap(a["values"]["base"], c["values"]["base"]), "situation_unclear": unclear, "flags": flags,
                               "value_at_old_defaults": d1["value_at_old_defaults"], "old_defaults_inputs": d1["old_defaults_inputs"],

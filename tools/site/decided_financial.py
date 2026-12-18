@@ -346,7 +346,8 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
 # ---------------------------------------------------------------- the two runs
 def combine_runs(results):
     """(valued, v): the report's values from the two runs, {seed: result}, in decided_value.combine_runs's shape. Both runs must have a valued result: there
-    is no fallback to a default and no single-run value. The two runs disagreeing on situation.institution or situation.capital_constrained is stamped."""
+    is no fallback to a default and no single-run value. The two runs disagreeing on situation.institution or situation.capital_constrained is stamped,
+    and so are base values further apart than decided_value.SEED_GAP_MAX."""
     ok = {s: x for s, x in sorted(results.items()) if str(x.get("status", "")).startswith("ok")}
     if len(ok) != 2 or len(results) != 2:
         return False, {}
@@ -356,7 +357,8 @@ def combine_runs(results):
     flags = (["situation_unclear"] if unclear else []) + [f"run {s}: {fl}" for s, x in ok.items() for fl in x["decided"]["flags"]]
     d1 = a["decided"]
     return True, {"values": {k: (a["values"][k] + c["values"][k]) / 2 for k in ("bear", "base", "bull")},
-                  "annotations": [f"seeds_disagree: situation.{k} ({', '.join(f'{s} {y}' for s, y in d.items())})" for k, d in diff.items()],
+                  "annotations": [f"seeds_disagree: situation.{k} ({', '.join(f'{s} {y}' for s, y in d.items())})" for k, d in diff.items()]
+                                 + D.gap_annotations(a["values"]["base"], c["values"]["base"]),
                   "decided": {"version": DECIDED_VERSION, "method": METHOD, "route": ROUTE, "runs": {s: dict(x["decided"], values=x["values"]) for s, x in ok.items()},
                               "run_gap": D.run_gap(a["values"]["base"], c["values"]["base"]), "situation_unclear": unclear, "flags": flags,
                               "value_at_old_defaults": d1["value_at_old_defaults"], "old_defaults_inputs": d1["old_defaults_inputs"]}}

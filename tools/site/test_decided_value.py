@@ -427,6 +427,18 @@ def test_the_two_runs_disagreeing_on_cyclical_is_stamped_situation_unclear(tmp_p
     assert D.combine_runs(rs)[1]["decided"]["situation_unclear"] is True                  # unclear against no is a disagreement
 
 
+def test_base_values_over_the_gap_bar_are_stamped_seeds_disagree_and_the_values_are_unchanged(tmp_path, monkeypatch):
+    assert D.gap_annotations(100.0, 120.0) == [] and D.gap_annotations(100.0, 100.0) == [] and D.gap_annotations(0.0, 0.0) == []   # 18%: under
+    assert D.gap_annotations(420.31, 667.1) == ["seeds_disagree: base values 45% apart (420.31 and 667.10; over 20%)"]           # a 12-16 test run
+    packet, b, rs = two_runs(tmp_path, monkeypatch)
+    rs["3000"]["values"] = dict(rs["3000"]["values"], base=rs["1000"]["values"]["base"] * 1.5)                                  # 40% apart
+    ok, v = D.combine_runs(rs)
+    assert ok and v["annotations"][-1].startswith("seeds_disagree: base values 40% apart") and v["decided"]["situation_unclear"] is False
+    assert v["values"]["base"] == (rs["1000"]["values"]["base"] + rs["3000"]["values"]["base"]) / 2                              # a warning, not a gate
+    rep = Q.report("TEST", "list", "2026-11-18T00:00:00Z", {}, N(packet), rs, "c")
+    assert rep["valued"] and rep["seeds_agree"] is False
+
+
 def test_there_is_no_value_from_one_run_alone_and_no_fallback_to_a_default(tmp_path, monkeypatch):
     bad = reply(**{"inputs.fade_years": 30})
     packet, b, rs = two_runs(tmp_path, monkeypatch, second=None)
