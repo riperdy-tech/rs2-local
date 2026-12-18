@@ -328,7 +328,7 @@ def _valid_date(x):
 def zero_events_as_none(obj):
     """The cash events of since_base_year read as 0 are set to null, and their names returned. A filing that shows no buyback (a dash or a
     zero) and a filing that does not mention one leave the same event, none, and code adds or subtracts nothing either way: refusing the
-    0 refused whole valuations for it (Haiku, 2026-12-16: 8 of 26 runs). shares_outstanding is not a cash event; a 0 there stays invalid."""
+    0 refused whole valuations for it (Haiku, 2026-12-16: 6 of 26 valuation runs). shares_outstanding is not a cash event; a 0 there stays invalid."""
     sby = obj.get("since_base_year") if isinstance(obj, dict) else None
     if not isinstance(sby, dict):
         return []
