@@ -298,3 +298,52 @@ def test_cloud_replies_skip_the_ollama_context_post_check():
     assert G.cloud_reply_problem({**big, "prompt_eval_count": None}, 98304) is None
     assert G.cloud_reply_problem({"error": "boom"}, 98304)[0] == "infra_retry"
     assert G.cloud_reply_problem({"message": {}, "done": False}, 98304)[0] == "infra_retry"
+
+
+# ---------------------------------------------------------------- the GLM arm (operator 2026-12-18) and the stale-only worker
+def test_the_glm_arm_has_no_meter_and_answers_through_the_api(tmp_path, monkeypatch):
+    import io
+    monkeypatch.setattr(G, "SITE", tmp_path)
+    G.set_arm("glm")
+    try:
+        assert G.meter() == {} and G.quota_low() is False and G.FLOORS == {} and G.LOCK.name == "worker_glm.lock"
+        sent = []
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def urlopen(req, timeout):
+            sent.append((json.loads(req.data), req.headers["Authorization"], timeout))
+            return Resp(json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": "{\"a\": 1}", "reasoning_content": "x"}}],
+                                    "usage": {"prompt_tokens": 100, "completion_tokens": 40, "completion_tokens_details": {"reasoning_tokens": 30},
+                                              "prompt_tokens_details": {"cached_tokens": 60}}}).encode())
+        import urllib.request
+        monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(G, "_glm_key", lambda: "k")
+        res, _ = G._ask_glm("hello", 30)
+        body, auth, timeout = sent[0]
+        assert body["model"] == "glm-5.3-flash" and body["reasoning_effort"] == "max" and body["thinking"] == {"type": "enabled"}
+        assert auth == "Bearer k" and timeout == 30 and body["messages"] == [{"role": "user", "content": "hello"}]
+        assert res["status"] == "SUCCESS" and res["response"] == "{\"a\": 1}" and res["usage"]["input_tokens"] == 100 and res["usage"]["cache_read_tokens"] == 60
+        monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: (_ for _ in ()).throw(TimeoutError("slow")))
+        assert G._ask_glm("hello", 30) == (None, "glm: TimeoutError: slow")
+    finally:
+        G.set_arm("gemini")
+
+
+def test_a_stale_only_worker_takes_only_method_stale_names(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, "ONDEMAND", tmp_path)
+    monkeypatch.setattr(G, "CLAIMS", tmp_path / "claims")
+    monkeypatch.setattr(G, "queue_file", lambda: tmp_path / "queue.jsonl")
+    (tmp_path / "queue.jsonl").write_text(json.dumps({"ticker": "ASKED"}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(G.Q, "list_names", lambda: ["OLD1", "DUE", "OLD2"])
+    monkeypatch.setattr(G.Q.book_paths, "operator_excluded", lambda: [])
+    monkeypatch.setattr(G, "method_stale", lambda: {"OLD1", "OLD2", "OFFLIST"})
+    monkeypatch.setattr(G, "STALE_ONLY", True)
+    monkeypatch.setattr(G, "ARM", "glm")
+    got = [G.next_name() for _ in range(4)]
+    assert got == [("OLD2", "method_changed", False), ("OLD1", "method_changed", False), ("OFFLIST", "method_changed", False), None]

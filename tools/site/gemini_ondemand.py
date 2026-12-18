@@ -1,6 +1,6 @@
 """gemini_ondemand.py - the screener list analysed with Gemini answering in Qwen's place (operator 2026-11-16).
 
-    python tools/site/gemini_ondemand.py [--arm gemini|opus|sonnet|haiku] work [--max-names N] [--no-publish]   # one worker per arm, no GPU
+    python tools/site/gemini_ondemand.py [--arm gemini|opus|sonnet|haiku|glm] work [--max-names N] [--no-publish] [--stale-only]   # one worker per arm, no GPU
     python tools/site/gemini_ondemand.py [--arm gemini|opus] build | publish | status | meter
     python tools/site/gemini_ondemand.py check-filings      # NC10b: queue every name whose SEC list holds a filing newer than its report (run daily)
 
@@ -82,8 +82,15 @@ ARMS = {"gemini": {"model": "gemini-4-hydrogen-high", "floors": {"gemini-5h": 0.
         # at less quota). Not scheduled; an arm only so a test runs the worker's own code.
         "sonnet": {"model": "claude-sonnet-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
         # haiku: operator 2026-12-18, the rest of the v3.6 re-review on Claude Haiku (same messages, same effort, its own lock and runs)
-        "haiku": {"model": "claude-haiku-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}}}
+        "haiku": {"model": "claude-haiku-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
+        # glm: operator 2026-12-18, "Run GLM for the 112": GLM-5.3-Flash on Z.ai's pay-as-you-go API (paid by the token, no allowance to
+        # pace on, so no floors), thinking at the API's highest effort; trial of 5 names 12-18: reading 88.9% of claims supported (Sonnet
+        # 89.5%), values within 1-8% of Sonnet's, every valuation passing at its first attempt
+        "glm": {"model": "glm-5.3-flash", "floors": {}}}
 CLAUDE_ARMS = ("opus", "sonnet", "haiku")      # answered through the Claude Code command line, paced on the Claude subscription's meter
+API_ARMS = ("glm",)                             # answered through a paid API: no allowance meter
+GLM_URL = "https://api.z.ai/api/paas/v4/chat/completions"
+GLM_EFFORT = "max"                              # Z.ai's reasoning_effort scale; the trial ran at it
 ARM = "gemini"
 GEM_MODEL = ARMS[ARM]["model"]
 SITE = ROOT / "cache" / "gemini_site"
@@ -115,6 +122,7 @@ SITE_FILES = ("public/data/gemini_c_overlay.json", "public/data/gemini_c_reports
 STATE = {"label": ""}
 VALUE_METHOD = os.environ.get("VALUE_METHOD", "menu")      # WO_NC7: "menu" (default) or "decided" (the read decides the valuation inputs; operating and commodity names)
 VALUE_METHODS = ("menu", "decided")
+STALE_ONLY = False                # work --stale-only: this worker takes only names a method change left stale (operator 2026-12-18, GLM on the re-review)
 
 
 def decided():
@@ -263,7 +271,9 @@ def meter():
     """{bucket id: (fraction of the allowance left, reset time ISO or None)} from the account's own usage report (no tokens). A failure is
     kept and told (meter_failed) and raised."""
     try:
-        if ARM in CLAUDE_ARMS:
+        if ARM in API_ARMS:
+            m = {}                                  # paid by the token: nothing to wait for
+        elif ARM in CLAUDE_ARMS:
             m = meter_claude()
         else:
             out = _agy(["-p", "/usage", "--output-format", "json"], timeout=180).stdout
@@ -372,6 +382,34 @@ def _ask_claude(text, timeout):
             f"claude: {d.get('api_error_status') or d.get('subtype')} {str(d.get('result'))[:200]}")
 
 
+def _glm_key():
+    """ZAI_API_KEY from the repository's main working tree's .secrets.json (alerts' rule for the main checkout); read at call time, never printed."""
+    return json.loads((alerts._main_checkout() / ".secrets.json").read_text(encoding="utf-8-sig"))["ZAI_API_KEY"]
+
+
+def _ask_glm(text, timeout):
+    """The same message to GLM through Z.ai's chat completions API, thinking enabled; the result in _ask_gemini's shape."""
+    import urllib.request
+    body = {"model": GEM_MODEL, "messages": [{"role": "user", "content": text}], "thinking": {"type": "enabled"},
+            "reasoning_effort": GLM_EFFORT, "max_tokens": 128000, "stream": False}
+    req = urllib.request.Request(GLM_URL, data=json.dumps(body).encode(), headers={"Content-Type": "application/json",
+                                                                                     "Authorization": f"Bearer {_glm_key()}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read())
+    except Exception as e:  # noqa: BLE001  a failed call is retried by gemini_call
+        return None, f"glm: {type(e).__name__}: {str(e)[:200]}"
+    c, u = d["choices"][0], d.get("usage") or {}
+    content = c["message"].get("content") or ""
+    cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens")
+    return ({"status": "SUCCESS" if c.get("finish_reason") in ("stop", "length") and content.strip() else f"finish:{c.get('finish_reason')}",
+             "response": content,
+             "usage": {"input_tokens": u.get("prompt_tokens"), "output_tokens": u.get("completion_tokens"),
+                       "thinking_tokens": (u.get("completion_tokens_details") or {}).get("reasoning_tokens"), "cache_read_tokens": cached,
+                       "stop_reason": "max_tokens" if c.get("finish_reason") == "length" else c.get("finish_reason")}},
+            f"glm: {c.get('finish_reason')}")
+
+
 def gemini_call(body, url, timeout):
     """Stands in for runner.call: (kind, response in Ollama's shape, detail). A failed call is retried after the quota check, so
     an exhausted allowance is waited out and never recorded as a failed task."""
@@ -392,7 +430,7 @@ def gemini_call(body, url, timeout):
         t0 = time.time()
         res = None
         try:
-            res, detail = (_ask_claude if ARM in CLAUDE_ARMS else _ask_gemini)(line, timeout)
+            res, detail = (_ask_claude if ARM in CLAUDE_ARMS else _ask_glm if ARM in API_ARMS else _ask_gemini)(line, timeout)
         except subprocess.TimeoutExpired:
             detail = f"{ARM} call timed out"
         u = (res or {}).get("usage") or {}
@@ -429,8 +467,8 @@ def swap():
     runner.reply_problem = cloud_reply_problem
     runner.PROMPT_BYTE_LIMIT = PROMPT_BYTE_LIMIT
     runner.gpu_preflight = lambda url: []
-    via = "the Claude Code command line" if ARM in CLAUDE_ARMS else "agy"
-    runner.model_show = lambda url: {"swapped_for": f"{GEM_MODEL} via {via}, effort {EFFORT}"}
+    via = "the Claude Code command line" if ARM in CLAUDE_ARMS else "the Z.ai API" if ARM in API_ARMS else "agy"
+    runner.model_show = lambda url: {"swapped_for": f"{GEM_MODEL} via {via}, effort {GLM_EFFORT if ARM in API_ARMS else EFFORT}"}
     runner.ollama_raw.ollama_version = lambda base: f"not used ({ARM})"
     runner.MODEL = f"{GEM_MODEL} via {via}"
     if ARM != "gemini":                       # its own run folders: two processes never append to one run ledger
@@ -1027,7 +1065,14 @@ def queue_file():
 def next_name():
     """(ticker, source, from_queue) claimed for this arm, or None: a queued request first (oldest first; from_queue True), then a name with
     a new filing (from_queue "filing", source its reason; an entry whose name was analysed since it was queued is dropped), then the next
-    due list name (30 days old, or valued on a method version that is no longer current): gemini from the top of the list, any other arm from the bottom."""
+    due list name (30 days old, or valued on a method version that is no longer current): gemini from the top of the list, any other arm from the bottom.
+    STALE_ONLY: the method-stale names only; requests, filings and list refreshes are left to the other workers."""
+    if STALE_ONLY:
+        names, stale = Q.list_names(), method_stale()
+        for t in [t for t in (names if ARM == "gemini" else reversed(names)) if t in stale] + sorted(stale - set(names) - set(Q.book_paths.operator_excluded())):
+            if claim(t):
+                return t, "method_changed", False
+        return None
     for q in Q._jsonl(queue_file()):
         if claim(q["ticker"]):
             return q["ticker"], q.get("source") or "web", True
@@ -1257,12 +1302,14 @@ if __name__ == "__main__":
     wk = sub.add_parser("work")
     wk.add_argument("--max-names", type=int)
     wk.add_argument("--no-publish", action="store_true")
+    wk.add_argument("--stale-only", action="store_true", help="only names a method change left stale (STALE_ONLY)")
     for c in ("build", "publish", "status", "meter", "check-filings"):
         sub.add_parser(c)
     a = ap.parse_args()
     set_arm(a.arm)
     VALUE_METHOD = a.value_method or VALUE_METHOD
     if a.cmd == "work":
+        STALE_ONLY = a.stale_only
         sys.exit(work(a.max_names, not a.no_publish))
     elif a.cmd == "build":
         build()
