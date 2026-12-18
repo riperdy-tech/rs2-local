@@ -325,6 +325,22 @@ def _valid_date(x):
         return False
 
 
+def zero_events_as_none(obj):
+    """The cash events of since_base_year read as 0 are set to null, and their names returned. A filing that shows no buyback (a dash or a
+    zero) and a filing that does not mention one leave the same event, none, and code adds or subtracts nothing either way: refusing the
+    0 refused whole valuations for it (Haiku, 2026-12-16: 8 of 26 runs). shares_outstanding is not a cash event; a 0 there stays invalid."""
+    sby = obj.get("since_base_year") if isinstance(obj, dict) else None
+    if not isinstance(sby, dict):
+        return []
+    zeroed = []
+    for k in EVENT_KEYS:
+        v = IFF._printed(sby[k].get("value")) if isinstance(sby.get(k), dict) else None
+        if v is not None and v == 0:
+            sby[k] = None
+            zeroed.append(k)
+    return zeroed
+
+
 def _since_shape(obj):
     """WO_NC10a: since_base_year is optional (absent or null); an object has an interim_date and, for each figure, null (or absent) or {value, scale, quotes}."""
     sby = obj.get("since_base_year")
@@ -831,6 +847,9 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
         if perr:
             problems = [f"not valid JSON: {perr}"]
         else:
+            zeroed = zero_events_as_none(obj)
+            if zeroed:
+                att["zero_events_as_none"] = zeroed
             problems = shape_problems(obj) or (V.shape_problems(obj) if V else [])
             ref = V.refusal(obj) if V and not problems else None         # WO_NC9c: a refusal the read itself states (a lender), before any further check
             if ref:

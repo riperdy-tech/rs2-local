@@ -439,6 +439,19 @@ def test_base_values_over_the_gap_bar_are_stamped_seeds_disagree_and_the_values_
     assert rep["valued"] and rep["seeds_agree"] is False
 
 
+def test_a_cash_event_read_as_0_is_none_and_a_0_share_count_stays_invalid():
+    q = [{"id": "e1", "quote": "x"}]
+    obj = {"since_base_year": {"interim_date": "2026-09-30", "buybacks_paid": {"value": 0, "scale": "millions", "quotes": q},
+                               "special_distributions": {"value": "0", "scale": None, "quotes": []},
+                               "acquisitions_paid": {"value": 12, "scale": "millions", "quotes": q},
+                               "shares_outstanding": {"value": 0, "scale": "units", "quotes": q}}}
+    assert D.zero_events_as_none(obj) == ["buybacks_paid", "special_distributions"]
+    sby = obj["since_base_year"]
+    assert sby["buybacks_paid"] is None and sby["special_distributions"] is None and sby["acquisitions_paid"]["value"] == 12
+    assert any(m.startswith("since_base_year.shares_outstanding.value") for m in D._since_shape(obj))
+    assert D.zero_events_as_none({"since_base_year": None}) == [] and D.zero_events_as_none(None) == []
+
+
 def test_there_is_no_value_from_one_run_alone_and_no_fallback_to_a_default(tmp_path, monkeypatch):
     bad = reply(**{"inputs.fade_years": 30})
     packet, b, rs = two_runs(tmp_path, monkeypatch, second=None)
@@ -970,7 +983,7 @@ def test_events_summing_to_5_percent_of_the_market_cap_are_flagged(tmp_path, mon
 @pytest.mark.parametrize("label,sby,expect", [
     ("digits not in the quote", since(acquisitions_paid=(3.5, "millions")), "the number 3.5 does not appear in any quote"),
     ("quote not in the item", since(acquisitions_paid=(3.0, "millions", "Cash paid for acquisitions was three million")), "no quote found word for word"),
-    ("zero", since(acquisitions_paid=(0, "millions")), "value must be a number above 0"),
+    ("zero shares", since(shares_outstanding=(0, "units")), "value must be a number above 0"),     # a cash event read as 0 is none (zero_events_as_none)
     ("bad scale", since(acquisitions_paid=(3.0, "lakhs")), "scale must be one of"),
     ("bad date", dict(since(), interim_date="June"), "interim_date must be a date"),
     ("date before the base year", dict(since(), interim_date="2025-06-30"), "is not after the base year"),
@@ -981,6 +994,11 @@ def test_a_figure_that_fails_its_check_goes_to_the_repair_turn(tmp_path, monkeyp
     res, b, bar, sent = ev_run(tmp_path, monkeypatch, [reply(since_base_year=sby), reply(since_base_year=since(**FULL))])
     assert res["status"] == "ok" and res["checked_attempt"] == 2, label
     assert expect in sent[1][3]["content"], label
+
+
+def test_a_cash_event_read_as_0_passes_on_the_first_attempt_as_none(tmp_path, monkeypatch):
+    res, b, bar, sent = ev_run(tmp_path, monkeypatch, [reply(since_base_year=since(acquisitions_paid=(0, "millions")))])
+    assert res["status"] == "ok" and res["checked_attempt"] == 1 and res["attempts"][0]["zero_events_as_none"] == ["acquisitions_paid"]
 
 
 def test_a_disposal_is_the_other_sign_and_a_negative_filed_figure_is_stamped_not_clamped(tmp_path, monkeypatch):

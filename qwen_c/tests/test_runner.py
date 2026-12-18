@@ -698,6 +698,11 @@ def test_no_model_parameters_refuses_the_run(env, show):
     ('{"a": NaN}', False),
     ('', False),
     (None, False),
+    ('The four fields stay null.\n\n{"a": 1}', True),           # a lead-in sentence, then the object to the end (Haiku, 2026-12-16)
+    ('Lead {x} then {"a": 1}', False),                          # a brace in the lead-in
+    ('Lead\n{"a": 1}\ntrailing words', False),                  # the object must end the content
+    ('Lead\n{"a": NaN}', False),
+    ('Lead\n[1, 2]', False),
 ])
 def test_parse_reply(content, ok):
     obj, err = runner.parse_reply(content)

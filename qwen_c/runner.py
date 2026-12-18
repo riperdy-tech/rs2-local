@@ -173,7 +173,9 @@ def _loads(s):
 
 
 def parse_reply(content):
-    """(object, None) or (None, why). The single fenced json block; with none, the whole content as JSON; anything else is malformed."""
+    """(object, None) or (None, why). The single fenced json block; with none, the whole content as JSON, or a JSON object that ends the
+    content after a lead-in with no brace in it (a model that writes a sentence before an unfenced object: Haiku, 2026-12-16); anything else
+    is malformed."""
     content = content or ""
     blocks = _FENCE.findall(content)
     if len(blocks) > 1:
@@ -186,7 +188,16 @@ def parse_reply(content):
     try:
         return _loads(content.strip()), None
     except ValueError as e:
-        return None, f"no fenced json block and the content is not JSON: {e}"
+        why = f"no fenced json block and the content is not JSON: {e}"
+    body, i = content.strip(), content.strip().find("{")
+    if i > 0:
+        try:
+            obj, end = json.JSONDecoder(parse_constant=_no_constant).raw_decode(body, i)
+        except ValueError:
+            return None, why
+        if isinstance(obj, dict) and end == len(body):
+            return obj, None
+    return None, why
 
 
 # ---------------------------------------------------------------- one call
