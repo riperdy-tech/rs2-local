@@ -502,6 +502,14 @@ def analyze(t, source):
     prep = lambda **k: vrun.prepare(pkj, str(cik), str(n["sector"]), float(n["market_cap"] or 0), online=True, family=str(n["family"]), **({"real_estate": True} if n["family"] == decided_real_estate.FAMILY else {}),
                                       **({"defer_e0": True, "decided": True} if decided() and (n["family"] in decided_value.FAMILIES or n["family"] in decided_value.VARIANTS) else {}),
                                       **({"decided": True} if decided() and n["family"] in decided_financial.FAMILIES else {}), **k)[:2]  # noqa: E731
+    if decided() and n["family"] in decided_financial.FAMILIES:     # FB1: a company whose filed record shows its book is not its capital takes the operating route
+        try:
+            why_operating = decided_financial.book_not_capital(prep()[1], fam)
+        except desk.DeskRefusal:                  # the financial route's own refusal is met again below, as before
+            why_operating = None
+        if why_operating:
+            n["family"], n["family_reason"] = "operating", why_operating
+            log(f"{t} {why_operating}")
     try:
         try:
             f, b = prep()

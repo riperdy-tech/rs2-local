@@ -62,7 +62,7 @@ def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
     assert hashlib.sha256((DF.SYSTEM + "\n" + DF.TASK).encode()).hexdigest() == "77fc56e81d40fec9ce26734d1273e656768329f942948d136220be020ef9740f"
     assert "1 in 4 chance of being undershot" in DF.TASK and "1 in 4 chance of being overshot" in DF.TASK and "Do not quote the PRIOR READ" in DF.TASK
-    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v1") and DF.FAMILIES == ("financial",)
+    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v2") and DF.FAMILIES == ("financial",)
 
 
 def test_the_message_carries_the_packet_masked_the_record_of_every_year_the_supported_read_and_the_task(tmp_path, monkeypatch):
@@ -403,8 +403,17 @@ def test_quote_units_and_the_verdict_read_the_financial_report(tmp_path, monkeyp
 
 # ---- the switch in gemini_ondemand.analyze and the shadow ---------------------------------------------------------------------------
 
-def switch(tmp_path, monkeypatch, family):
+def switch(tmp_path, monkeypatch, family, record=None):
     seeds, reports, calls = T.switch(tmp_path, monkeypatch, "decided", family)
+    op_prepare, prepared = G.vrun.prepare, []
+    fin_facts = F.bank_facts()
+    fin_base = dict(inputs.base_financial(fin_facts), **({"record": record} if record else {}))
+
+    def prepare(*a, **k):                        # the financial route's base (FB1 reads its record); the operating route's stub as before
+        prepared.append(k["family"])
+        return (fin_facts, fin_base, None, None, None, None, None) if k["family"] == "financial" else op_prepare(*a, **k)
+    monkeypatch.setattr(G.vrun, "prepare", prepare)
+    monkeypatch.setattr(G, "_prepared", prepared, raising=False)
     fin_calls = []
     monkeypatch.setattr(G.decided_financial, "value", lambda *a, **k: fin_calls.append((a, k)) or {"status": "ok", "seed": k["seed"]})
     return seeds, reports, calls, fin_calls
@@ -457,3 +466,63 @@ def test_the_shadow_takes_a_stored_financial_name_and_values_it_with_decided_fin
     assert res["status"] == "ok" and res["route"] == "financial"
     (row,) = json.loads((out / "shadow_table.json").read_text(encoding="utf-8"))
     assert row["ticker"] == "FIN" and row["family"] == "financial" and row["valued"] is True and 0 < row["run_gap"] < 1 and row["flags"][0].startswith("run 1000: ")
+
+
+# ---------------------------------------------------------------- FB1 2026-12-18: the book that is not the capital; a filed return above 1
+def _rec_base(roe, growth):
+    return {"record": {"roe": dict(roe), "book_growth": dict(growth)}}
+
+
+WARRANTY_LIKE = _rec_base({"2023-12-31": 2.80, "2024-12-31": 1.73, "2025-12-31": 1.07}, {"2023-12-31": 1.23, "2024-12-31": 0.76, "2025-12-31": 0.01})
+LENDER_LIKE = _rec_base({"2023-12-31": 0.80, "2024-12-31": 3.55, "2025-12-31": 1.52}, {"2023-12-31": 1.50, "2024-12-31": 2.98, "2025-12-31": 0.93})
+
+
+def test_a_book_earned_over_and_paid_out_two_years_running_is_not_the_capital():
+    why = DF.book_not_capital(WARRANTY_LIKE, {"tests": {"insurance_reserve_share": 0.11, "lending_share_widened": None, "deposits_share": None}})
+    assert why.startswith("book_not_capital:") and "2024 return 1.73, book growth 0.76" in why and "2025 return 1.07" in why
+
+
+@pytest.mark.parametrize("label, base, tests", [
+    ("a lender that keeps what it earns", LENDER_LIKE, {"lending_share_widened": 0.708}),
+    ("the same record kept, without a lending book", LENDER_LIKE, {}),
+    ("a lender with the warranty record", WARRANTY_LIKE, {"lending_share_widened": 0.5}),
+    ("a deposit taker with the warranty record", WARRANTY_LIKE, {"deposits_share": 0.72}),
+    ("a lending book by the classification test", WARRANTY_LIKE, {"lending_book_share": 0.6}),
+    ("one year above 1 only", _rec_base({"2024-12-31": 0.40, "2025-12-31": 1.39}, {"2024-12-31": 0.10, "2025-12-31": 0.20}), {}),
+    ("a return of exactly half kept", _rec_base({"2024-12-31": 1.2, "2025-12-31": 1.2}, {"2024-12-31": 0.6, "2025-12-31": 0.6}), {}),
+    ("an insurer at a high but ordinary return", _rec_base({"2024-12-31": 0.53, "2025-12-31": 0.61}, {"2024-12-31": 0.93, "2025-12-31": 0.84}), {}),
+    ("one filed year", _rec_base({"2025-12-31": 1.5}, {"2025-12-31": 0.0}), {}),
+    ("a year's growth not filed", _rec_base({"2024-12-31": 1.5, "2025-12-31": 1.5}, {"2024-12-31": 0.0}), {}),
+])
+def test_the_financial_route_is_kept(label, base, tests):
+    assert DF.book_not_capital(base, {"tests": tests}) is None, label
+
+
+def test_a_return_of_exactly_1_paid_out_counts_and_a_lending_share_of_0_is_a_value():
+    base = _rec_base({"2024-12-31": 1.0, "2025-12-31": 1.0}, {"2024-12-31": 0.0, "2025-12-31": 0.0})
+    assert DF.book_not_capital(base, {"tests": {"lending_share_widened": 0.0, "deposits_share": 0.0}})
+
+
+def test_the_yearly_return_may_reach_the_highest_filed_in_the_last_three_years():
+    assert DF.roe_ceiling(None) == DF.roe_ceiling({"roe": {}}) == 1.0
+    assert DF.roe_ceiling({"roe": {"2024-12-31": 0.2, "2025-12-31": 0.3}}) == 1.0
+    assert DF.roe_ceiling({"roe": LENDER_LIKE["record"]["roe"]}) == 3.55
+    assert DF.roe_ceiling({"roe": {"2021-12-31": 9.0, "2023-12-31": 0.8, "2024-12-31": 1.2, "2025-12-31": None}}) == 1.2   # the last three years only
+    rec = {"roe": LENDER_LIKE["record"]["roe"]}
+    assert not DF.numeric_problems(reply(**{"inputs.roe": [1.12, 0.8, 0.6, 0.5, 0.4]}), R, rec)
+    assert DF.numeric_problems(reply(**{"inputs.roe": [12.0, 0.8, 0.6, 0.5, 0.4]}), R, rec) == ["roe 12.0 is outside (-1, 3.5500): above the highest return filed in the last 3 years"]
+    assert DF.numeric_problems(reply(**{"inputs.roe": [1.12, 0.8, 0.6, 0.5, 0.4]}), R) == ["roe 1.12 is outside (-1, 1)"]
+    assert DF.numeric_problems(reply(**{"inputs.long_run_roe": 1.2, "ranges.long_run_roe": [0.09, 1.3]}), R, rec)[:1] == ["long_run_roe 1.2 is outside (0, 1)"]
+
+
+def test_the_worker_values_a_book_that_is_not_the_capital_on_the_operating_route(tmp_path, monkeypatch):
+    seeds, reports, calls, fin = switch(tmp_path, monkeypatch, "financial", record=WARRANTY_LIKE["record"])
+    assert G.analyze("TEST", "list") == "ok"
+    assert fin == [] and [k["seed"] for _, k in calls] == [1000, 3000] and all(k["family"] == "operating" for _, k in calls)
+    assert G._prepared[0] == "financial" and set(G._prepared[1:]) == {"operating"}
+
+
+def test_the_worker_keeps_the_financial_route_for_a_lender_rebuilding_its_book(tmp_path, monkeypatch):
+    seeds, reports, calls, fin = switch(tmp_path, monkeypatch, "financial", record=LENDER_LIKE["record"])
+    assert G.analyze("TEST", "list") == "ok"
+    assert calls == [] and [k["seed"] for _, k in fin] == [1000, 3000] and set(G._prepared) == {"financial"}

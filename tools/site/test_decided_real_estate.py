@@ -306,7 +306,8 @@ def switch(tmp_path, monkeypatch, method, fam):
     seeds, reports, sent = TW.arrange(tmp_path, monkeypatch, False)
     monkeypatch.setitem(sys.modules, "formation_value", types.SimpleNamespace(stocks_rows=lambda c: {"TEST": {"sector": "Real Estate", "marketCap": 1e8}}, name_family=lambda cik, T: fam))
     prepared, calls = [], []
-    monkeypatch.setattr(G.vrun, "prepare", lambda *a, **k: prepared.append(k) or ({}, {}, None, None, None, None, None))
+    empty = {"record": {"roe": {}, "book_growth": {}}}               # FB1 reads a financial base's record: an empty one keeps the route
+    monkeypatch.setattr(G.vrun, "prepare", lambda *a, **k: prepared.append(k) or ({}, empty if k["family"] == "financial" else {}, None, None, None, None, None))
     monkeypatch.setattr(G.decided_value, "value", lambda *a, **k: calls.append((a, k)) or {"status": "ok", "seed": k["seed"]})
     monkeypatch.setattr(G, "VALUE_METHOD", method)
     return seeds, reports, prepared, calls

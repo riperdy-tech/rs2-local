@@ -30,7 +30,7 @@ import decided_value as D  # noqa: E402
 from qwen_c import contract, runner, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, facts, forecast_fin, inputs, menu, run as vrun, task as vtask  # noqa: E402
 
-DECIDED_VERSION = "decided.fin.v1 2026-11-18 WO_NC9b"
+DECIDED_VERSION = "decided.fin.v2 2026-12-18 FB1"   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
 METHOD = D.METHOD                          # "decided.v1": the report reads both families' results by this name; the route is `financial`
 ROUTE = "financial"
 FAMILIES = vrun.FINANCIAL
@@ -41,6 +41,14 @@ SCALAR_KEYS = INPUT_KEYS[2:]
 RANGE_KEYS = ("long_run_roe", "book_growth_y3", "terminal_growth")
 INSTITUTIONS = ("bank", "insurer", "other")
 SITUATION_ENUMS = {"institution": INSTITUTIONS, "base_year_representative": D.TRIPLE, "capital_constrained": D.TRIPLE}
+# FB1 2026-12-18 (RR_financial_book_not_capital): the financial route values a company from its common book equity, which is right where that book
+# is the capital the business needs. Earning more than the whole opening book two years running while paying most of it out says it is not:
+# the earnings do not need the book (a home-warranty company, 2026-12-18: return on opening equity 1.73 and 1.07, book growth 0.76 and 0.01).
+# A lender or a deposit taker keeps the route whatever its return: its equity is the first loss under the loans it funds with debt.
+BOOK_NOT_CAPITAL_ROE = 1.0                  # income to common at least the whole opening common equity
+BOOK_NOT_CAPITAL_PAYOUT = 0.5               # and book growth below this share of that return: more than half of the income paid out
+BOOK_NOT_CAPITAL_YEARS = 2                  # in each of the last this many filed years
+ROE_CEILING_YEARS = 3                       # the yearly return may reach the highest filed in this many last years, where that is above 1
 DISAGREE_KEYS = ("institution", "capital_constrained")      # the classifications whose disagreement between the two runs is stamped (the cyclical of decided_value)
 
 SYSTEM = ("You are an equity analyst setting the inputs of a valuation of one bank or insurer, from its filings. The company is valued from its common "
@@ -152,11 +160,38 @@ def scenario_inputs(inp, rng, side):
     return dict(inp, book_growth=[g + shift for g in inp["book_growth"]], long_run_roe=rng["long_run_roe"][side], terminal_growth=rng["terminal_growth"][side])
 
 
-def numeric_problems(obj, r):
-    """The numeric checks of a reply of valid shape: yearly returns inside (-1, 1), the long-run return (and its range ends, which are valued) inside
-    (0, 1), long-run growth below r (the range ends too), low <= input <= high, book growth above -1 in the base, bear and bull paths."""
+def roe_ceiling(rec):
+    """The highest yearly return a reply may give: 1, or the highest return on opening common equity filed in the last ROE_CEILING_YEARS years
+    where that is above 1 (FB1). The bound is there to catch a percent written for a fraction, not to cut a return the company has filed."""
+    roe = rec.get("roe") if rec else None
+    last = [roe[e] for e in sorted(roe)[-ROE_CEILING_YEARS:] if roe[e] is not None] if roe else []
+    return max([1.0] + last)
+
+
+def book_not_capital(b, fam):
+    """The reason the financial route's premise fails for this company (FB1), or None: its income to common was at least its whole opening
+    common equity, and its book grew by less than half that return, in each of the last BOOK_NOT_CAPITAL_YEARS filed years; never for a company
+    whose lending book or deposits pass value_family's tests (`fam`, its record)."""
+    t = (fam or {}).get("tests") or {}
+    if any(t.get(k) is not None and t[k] >= share for k, share in (("lending_share_widened", 0.5), ("lending_book_share", 0.5), ("deposits_share", 0.5))):
+        return None
+    roe, growth = b["record"]["roe"], b["record"]["book_growth"]
+    ends = sorted(e for e in roe if roe[e] is not None)[-BOOK_NOT_CAPITAL_YEARS:]
+    if len(ends) < BOOK_NOT_CAPITAL_YEARS or not all(roe[e] >= BOOK_NOT_CAPITAL_ROE and growth.get(e) is not None
+                                                     and growth[e] < BOOK_NOT_CAPITAL_PAYOUT * roe[e] for e in ends):
+        return None
+    years = ", ".join(f"{e[:4]} return {roe[e]:.2f}, book growth {growth[e]:.2f}" for e in ends)
+    return (f"book_not_capital: income to common was at least the whole opening common equity, and most of it was paid out, in each of the last "
+            f"{BOOK_NOT_CAPITAL_YEARS} filed years ({years}); the book is not the capital the business needs, so it is valued on the operating route")
+
+
+def numeric_problems(obj, r, rec=None):
+    """The numeric checks of a reply of valid shape: yearly returns inside (-1, roe_ceiling(rec)), the long-run return (and its range ends, which
+    are valued) inside (0, 1), long-run growth below r (the range ends too), low <= input <= high, book growth above -1 in the base, bear and bull paths."""
     inp, rng, p = obj["inputs"], obj["ranges"], []
-    p += [f"roe {x} is outside (-1, 1)" for x in inp["roe"] if not -1 < x < 1]
+    top = roe_ceiling(rec)
+    p += [f"roe {x} is outside (-1, 1)" if top == 1.0 else f"roe {x} is outside (-1, {top:.4f}): above the highest return filed in the last "
+          f"{ROE_CEILING_YEARS} years" for x in inp["roe"] if not -1 < x < top]
     p += [f"long_run_roe {x} is outside (0, 1)" for x in (inp["long_run_roe"], *rng["long_run_roe"]) if not 0 < x < 1]
     base = {"long_run_roe": inp["long_run_roe"], "book_growth_y3": inp["book_growth"][2], "terminal_growth": inp["terminal_growth"]}
     for k in RANGE_KEYS:
@@ -301,7 +336,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
             problems = shape_problems(obj)
             if not problems:
                 verified = verify_quotes(obj, texts)
-                problems = numeric_problems(obj, r) + D.quote_problems(verified)
+                problems = numeric_problems(obj, r, rec) + D.quote_problems(verified)
             if not problems:
                 try:
                     vals, problems, base_v = values(b, r, obj["inputs"], obj["ranges"])
