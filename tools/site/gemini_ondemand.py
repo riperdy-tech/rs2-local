@@ -400,7 +400,9 @@ def gemini_call(body, url, timeout):
             f.write(json.dumps({"at": Q.now_z(), "label": STATE["label"], "attempt": attempt, "status": (res or {}).get("status"),
                                 "seconds": round(time.time() - t0, 1), "prompt_chars": len(line), **u}) + "\n")
         if res and res.get("status") == "SUCCESS" and (res.get("response") or "").strip():
-            return "reply", {"message": {"role": "assistant", "content": res["response"]}, "done": True, "done_reason": "stop",
+            cut = u.get("stop_reason") == "max_tokens"           # Claude's own cut, named the way runner names Ollama's
+            return "reply", {"message": {"role": "assistant", "content": res["response"]}, "done": True,
+                             "done_reason": "length" if cut else "stop",
                              "prompt_eval_count": u.get("input_tokens"), "eval_count": u.get("output_tokens"),
                              "model": GEM_MODEL}, None
         log(f"{STATE['label']} call failed (attempt {attempt}): {detail[:200]}")
@@ -409,9 +411,22 @@ def gemini_call(body, url, timeout):
     return "infra_fatal", None, detail
 
 
+_OLLAMA_REPLY_PROBLEM = runner.reply_problem
+
+
+def cloud_reply_problem(resp, num_ctx):
+    """runner.reply_problem without its num_ctx post-check. That check (ruling 4.2) exists because Ollama silently cuts the front
+    of a prompt that overflows num_ctx; a cloud reader has no num_ctx and cuts nothing silently, so the check only refused good
+    replies: Haiku, 2026-12-18, one reading task with 58,844 prompt and 70,943 output tokens (thinking included) was recorded as
+    context_overflow. The error and empty-reply checks are kept."""
+    resp = resp or {}
+    return _OLLAMA_REPLY_PROBLEM({**resp, "prompt_eval_count": 0, "eval_count": 0}, num_ctx)
+
+
 def swap():
     """Gemini in Qwen's place, in this process only."""
     runner.call = gemini_call
+    runner.reply_problem = cloud_reply_problem
     runner.PROMPT_BYTE_LIMIT = PROMPT_BYTE_LIMIT
     runner.gpu_preflight = lambda url: []
     via = "the Claude Code command line" if ARM in CLAUDE_ARMS else "agy"

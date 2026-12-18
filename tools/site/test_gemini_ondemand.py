@@ -288,3 +288,13 @@ def test_the_claude_meter_reads_the_reset_wherever_it_sits_on_the_line(monkeypat
     assert m["claude-weekly"][1].endswith("T14:59:00Z")
     R.stdout = json.dumps({"result": "Current session: 10% used\nCurrent week (all models): 20% used\n"})
     assert G.meter_claude() == {"claude-5h": (0.9, None), "claude-weekly": (0.8, None)}
+
+
+def test_cloud_replies_skip_the_ollama_context_post_check():
+    """2026-12-18: a cloud reader cuts nothing silently, so prompt + output past num_ctx is not context_overflow."""
+    big = {"message": {"content": "{}"}, "done": True, "prompt_eval_count": 58844, "eval_count": 70943}
+    assert G._OLLAMA_REPLY_PROBLEM(big, 98304)[0] == "context_overflow"
+    assert G.cloud_reply_problem(big, 98304) is None
+    assert G.cloud_reply_problem({**big, "prompt_eval_count": None}, 98304) is None
+    assert G.cloud_reply_problem({"error": "boom"}, 98304)[0] == "infra_retry"
+    assert G.cloud_reply_problem({"message": {}, "done": False}, 98304)[0] == "infra_retry"

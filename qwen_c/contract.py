@@ -194,7 +194,10 @@ def validate(task_id, obj, point_ids=None):
                 continue
             kc = {}
             for f, kind in spec.items():
-                if f not in c:
+                if f not in c and kind in ("list_str", "list_num"):
+                    kc[f] = []                  # an absent list is an empty one; the support checks still run on it (below)
+                    dropped.append(f"claims[{i}].{f} absent, read as []")
+                elif f not in c:
                     errors.append(f"claims[{i}] missing field {f}")
                 elif not _type_ok(kind, c[f]):
                     errors.append(f"claims[{i}].{f} has a wrong type or value")

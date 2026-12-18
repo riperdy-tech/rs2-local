@@ -469,3 +469,26 @@ def test_v3_a_quote_that_is_not_found_covers_nothing():
     text = "the minimum bid price of $1.00 for 30 consecutive trading days"
     r = _chk_v3("Below $1.00 for 30 days.", ["for 30 consecutive calendar days"], [], text)
     assert r["support"] == "quote_not_found" and any(f["check"] == "number_not_listed" for f in r["support_failures"])
+
+
+# ---------------------------------------------------------------- 2026-12-18: an absent list field is an empty list
+
+@pytest.mark.parametrize("field", ["numbers", "quotes", "fact_ids"])
+def test_an_absent_list_field_is_read_as_empty_and_named(field):
+    c = {"claim": "x", "fact_ids": ["P1"], "quotes": [], "numbers": [], "confidence_basis": "x"}
+    del c[field]
+    kept, errors, dropped = contract.validate("business_model", {"task": "business_model", "claims": [c], "unknowns": []})
+    assert errors == [] and kept["claims"][0][field] == [] and dropped == [f"claims[0].{field} absent, read as []"]
+
+
+def test_an_absent_text_field_is_still_a_shape_error():
+    c = {"fact_ids": ["P1"], "quotes": [], "numbers": [], "confidence_basis": "x"}
+    kept, errors, _ = contract.validate("business_model", {"task": "business_model", "claims": [c], "unknowns": []})
+    assert kept is None and errors == ["claims[0] missing field claim"]
+
+
+def test_absent_numbers_still_get_the_support_checks():
+    """A figure in the claim that the absent list does not carry is still caught: [] is not a pass."""
+    c = {"claim": "revenue grew to 987,654 units", "fact_ids": ["P1"], "quotes": [], "confidence_basis": "x"}
+    got = contract.check_task("business_model", {"task": "business_model", "claims": [c], "unknowns": []}, PACKET)
+    assert got["status"] == "ok" and got["claims"][0]["support"] != contract.SUPPORTED
