@@ -1014,6 +1014,19 @@ def fb1_touches(rep):
     return True
 
 
+EMPTY_FIGURE_AT = "2026-12-18T11:30:00Z"      # a since_base_year figure with a null value is read as none (decided_value.zero_events_as_none)
+
+
+def refused_for_an_empty_figure(rep):
+    """Whether a run of the report's own decision time ended on the since_base_year value check, which refused a figure given with a null
+    value until EMPTY_FIGURE_AT."""
+    for r in sorted((ROOT / "cache").glob(f"m3q*/runs/{rep['ticker']}_{runner.t_compact(decision_time(rep))}_*_decided_*/result.json")):
+        last = ((json.loads(r.read_text(encoding="utf-8")).get("attempts") or [{}])[-1].get("problems")) or []
+        if any(m.startswith("since_base_year.") and ".value must be a number above 0" in m for m in last):
+            return True
+    return False
+
+
 def method_stale():
     """Names whose report was valued by the decided method on a version that is no longer the current one (WO_NC10: a change of method re-values
     every name it touched through the worker, never by a hand-run batch), or was left without a value by a cause fixed since (FIXED_REFUSALS).
@@ -1030,6 +1043,9 @@ def method_stale():
         elif (not d.get("valued") and d.get("family") in decided_financial.FAMILIES and str(d.get("date") or "") < FB1_AT
               and str(d.get("no_value_reason") or "").startswith(qwen_site.NO_VALUE["decision_invalid"]) and fb1_touches(d)):
             out.add(d["ticker"])                  # FB1: a financial report refused by the old ROE bound, re-valued once
+        elif (not d.get("valued") and str(d.get("date") or "") < EMPTY_FIGURE_AT
+              and str(d.get("no_value_reason") or "").startswith(qwen_site.NO_VALUE["decision_invalid"]) and refused_for_an_empty_figure(d)):
+            out.add(d["ticker"])                  # a report refused for a since_base_year figure with a null value, re-valued once
         elif not d.get("valued") and str(d.get("date") or "") < next((when for line, when in FIXED_REFUSALS.items() if str(d.get("no_value_reason") or "").startswith(line)), ""):
             out.add(d["ticker"])
     return out

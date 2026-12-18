@@ -466,6 +466,24 @@ def test_a_since_figure_given_with_a_null_value_is_none():
     assert D.zero_events_as_none(bad) == [] and any("buybacks_paid.value" in m for m in D._since_shape(bad))
 
 
+def test_a_report_refused_for_a_null_since_figure_is_due_once(tmp_path, monkeypatch):
+    od, root = tmp_path / "ondemand", tmp_path / "root"
+    od.mkdir()
+    monkeypatch.setattr(G, "ONDEMAND", od)
+    monkeypatch.setattr(G, "ROOT", root)
+    monkeypatch.setattr(G, "VALUE_METHOD", "decided")
+    invalid = qwen_site.NO_VALUE["decision_invalid"] + ", so no value is given"
+    empty = "since_base_year.special_distributions.value must be a number above 0, as printed in the filing"
+    runs = {"EMPTY": [empty], "OTHER": ["reasons.fade_years has no quote found word for word in the item it cites"], "LATER": [empty]}
+    for t, last in runs.items():
+        date = "2026-12-19T00:00:00Z" if t == "LATER" else "2026-12-18T04:00:00Z"
+        (od / f"{t}.json").write_text(json.dumps({"ticker": t, "date": date, "valued": False, "family": "operating", "no_value_reason": invalid}), encoding="utf-8")
+        d = root / "cache" / "m3q_glm" / "runs" / f"{t}_{G.runner.t_compact(date)}_abc_decided_3000"
+        d.mkdir(parents=True)
+        (d / "result.json").write_text(json.dumps({"status": "no_call", "attempts": [{"problems": ["x"]}, {"problems": last}]}), encoding="utf-8")
+    assert G.method_stale() == {"EMPTY"}
+
+
 def test_there_is_no_value_from_one_run_alone_and_no_fallback_to_a_default(tmp_path, monkeypatch):
     bad = reply(**{"inputs.fade_years": 30})
     packet, b, rs = two_runs(tmp_path, monkeypatch, second=None)
