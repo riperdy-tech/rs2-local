@@ -452,6 +452,20 @@ def test_a_cash_event_read_as_0_is_none_and_a_0_share_count_stays_invalid():
     assert D.zero_events_as_none({"since_base_year": None}) == [] and D.zero_events_as_none(None) == []
 
 
+def test_a_since_figure_given_with_a_null_value_is_none():
+    q = [{"id": "e1", "quote": "x"}]
+    obj = {"since_base_year": {"interim_date": "2026-09-30", "buybacks_paid": {"value": 75, "scale": "millions", "quotes": q},
+                               "shares_issued_proceeds": {"value": None, "scale": "millions", "quotes": []},
+                               "special_distributions": {"scale": "millions", "quotes": []},
+                               "shares_outstanding": {"value": None, "scale": "millions", "quotes": []}}}
+    assert D.zero_events_as_none(obj) == ["shares_issued_proceeds", "special_distributions", "shares_outstanding"]
+    sby = obj["since_base_year"]
+    assert sby["shares_issued_proceeds"] is None and sby["shares_outstanding"] is None and sby["buybacks_paid"]["value"] == 75
+    assert D._since_shape(obj) == []
+    bad = {"since_base_year": {"interim_date": "2026-09-30", "buybacks_paid": {"value": "n/a", "scale": "millions", "quotes": q}}}
+    assert D.zero_events_as_none(bad) == [] and any("buybacks_paid.value" in m for m in D._since_shape(bad))
+
+
 def test_there_is_no_value_from_one_run_alone_and_no_fallback_to_a_default(tmp_path, monkeypatch):
     bad = reply(**{"inputs.fade_years": 30})
     packet, b, rs = two_runs(tmp_path, monkeypatch, second=None)

@@ -328,13 +328,19 @@ def _valid_date(x):
 def zero_events_as_none(obj):
     """The cash events of since_base_year read as 0 are set to null, and their names returned. A filing that shows no buyback (a dash or a
     zero) and a filing that does not mention one leave the same event, none, and code adds or subtracts nothing either way: refusing the
-    0 refused whole valuations for it (Haiku, 2026-12-16: 6 of 26 valuation runs). shares_outstanding is not a cash event; a 0 there stays invalid."""
+    0 refused whole valuations for it (Haiku, 2026-12-16: 6 of 26 valuation runs). shares_outstanding is not a cash event; a 0 there stays invalid.
+    A figure of any of the since_base_year keys given as an object whose value is null ({"value": null, ...}) states no number, the same as the
+    null the brief asks for, and is set to null too: refusing it left 2 names without a value (2026-12-18)."""
     sby = obj.get("since_base_year") if isinstance(obj, dict) else None
     if not isinstance(sby, dict):
         return []
     zeroed = []
-    for k in EVENT_KEYS:
-        v = IFF._printed(sby[k].get("value")) if isinstance(sby.get(k), dict) else None
+    for k in SINCE_KEYS:
+        if isinstance(sby.get(k), dict) and sby[k].get("value") is None:
+            sby[k] = None
+            zeroed.append(k)
+            continue
+        v = IFF._printed(sby[k].get("value")) if k in EVENT_KEYS and isinstance(sby.get(k), dict) else None
         if v is not None and v == 0:
             sby[k] = None
             zeroed.append(k)
