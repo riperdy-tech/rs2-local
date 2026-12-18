@@ -168,6 +168,17 @@ def roe_ceiling(rec):
     return max([1.0] + last)
 
 
+UNCHANGED_BY_FB1 = "decided.fin.v1 2026-11-18 WO_NC9b"     # operator 2026-12-18: FB1 changes nothing where no ROE in the last 3 filed years reached 1,
+                                                             # so a v1 report of such a company stays current (touched_by_fb1); re-valuing it buys only seed noise
+
+
+def touched_by_fb1(rec):
+    """Whether FB1 can change a company's financial valuation: an ROE in the last ROE_CEILING_YEARS filed years (`rec`: {"roe": {end: ROE}})
+    reached 1. Both parts act only then: book_not_capital needs ROE >= 1 in the last 2 years, the ceiling moves above 1 only where one did."""
+    roe = rec.get("roe") or {}
+    return any(roe[e] is not None and roe[e] >= BOOK_NOT_CAPITAL_ROE for e in sorted(roe)[-ROE_CEILING_YEARS:])
+
+
 def book_not_capital(b, fam):
     """The reason the financial route's premise fails for this company (FB1), or None: its income to common was at least its whole opening
     common equity, and its book grew by less than half that return, in each of the last BOOK_NOT_CAPITAL_YEARS filed years; never for a company

@@ -526,3 +526,31 @@ def test_the_worker_keeps_the_financial_route_for_a_lender_rebuilding_its_book(t
     seeds, reports, calls, fin = switch(tmp_path, monkeypatch, "financial", record=LENDER_LIKE["record"])
     assert G.analyze("TEST", "list") == "ok"
     assert calls == [] and [k["seed"] for _, k in fin] == [1000, 3000] and set(G._prepared) == {"financial"}
+
+
+def test_only_the_financial_reports_fb1_can_change_are_due_again(tmp_path, monkeypatch):
+    # operator 2026-12-18: a v1 report stays current where no filed ROE of the last 3 years reached 1; a report refused by the old bound is valued again once
+    od, root = tmp_path / "ondemand", tmp_path / "root"
+    od.mkdir()
+    monkeypatch.setattr(G, "ONDEMAND", od)
+    monkeypatch.setattr(G, "ROOT", root)
+    monkeypatch.setattr(G, "VALUE_METHOD", "decided")
+    T = "2026-12-01T00:00:00Z"
+    invalid = qwen_site.NO_VALUE["decision_invalid"] + ", so no value is given"
+    reports = {"KEPT": dict(valued=True, decided={"version": DF.UNCHANGED_BY_FB1}),
+               "HIGH": dict(valued=True, decided={"version": DF.UNCHANGED_BY_FB1}),
+               "LOST": dict(valued=True, decided={"version": DF.UNCHANGED_BY_FB1}),                 # no run on disk: re-valued, not kept
+               "REFUSED": dict(valued=False, family="financial", no_value_reason=invalid),
+               "REFUSED_LOW": dict(valued=False, family="financial", no_value_reason=invalid),
+               "LATER": dict(valued=False, family="financial", no_value_reason=invalid, date="2026-12-19T00:00:00Z")}
+    records = {"KEPT": {"2024-12-31": 0.4, "2025-12-31": 0.6}, "HIGH": {"2023-12-31": 1.2, "2024-12-31": 0.4, "2025-12-31": 0.5},
+               "REFUSED": WARRANTY_LIKE["record"]["roe"], "REFUSED_LOW": {"2025-12-31": 0.2}, "LATER": WARRANTY_LIKE["record"]["roe"]}
+    for t, rep in reports.items():
+        (od / f"{t}.json").write_text(json.dumps(dict({"ticker": t, "date": T}, **rep)), encoding="utf-8")
+    for t, roe in records.items():
+        d = root / "cache" / "m3q_haiku" / "runs" / f"{t}_20261201T000000Z_abc_decided_1000"
+        d.mkdir(parents=True)
+        (d / "result.json").write_text(json.dumps({"base": {"record": {"roe": roe}}}), encoding="utf-8")
+    assert G.method_stale() == {"HIGH", "LOST", "REFUSED"}
+    assert DF.touched_by_fb1({"roe": {"2021-12-31": 5.0, "2023-12-31": 0.3, "2024-12-31": 0.3, "2025-12-31": 0.3}}) is False   # older than 3 years
+    assert DF.touched_by_fb1({"roe": {"2025-12-31": 1.0}}) is True

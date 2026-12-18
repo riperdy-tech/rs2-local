@@ -962,6 +962,20 @@ FIXED_REFUSALS = {
 }
 
 
+FB1_AT = "2026-12-18T08:00:00Z"              # FB1 went live: a financial report refused before it, whose record FB1 touches, is valued again
+
+
+def fb1_touches(rep):
+    """Whether FB1 can change a financial report valued on decided.fin.v1: its runs' filed record (the result.json of the report's own decision
+    time, in any arm's m3q runs folder) shows an ROE of at least 1 in the last 3 years (decided_financial.touched_by_fb1). No run on disk: True,
+    so a report whose record cannot be read is re-valued rather than kept."""
+    for r in sorted((ROOT / "cache").glob(f"m3q*/runs/{rep['ticker']}_{runner.t_compact(decision_time(rep))}_*_decided_*/result.json")):
+        rec = (json.loads(r.read_text(encoding="utf-8")).get("base") or {}).get("record") or {}
+        if rec.get("roe"):
+            return decided_financial.touched_by_fb1(rec)
+    return True
+
+
 def method_stale():
     """Names whose report was valued by the decided method on a version that is no longer the current one (WO_NC10: a change of method re-values
     every name it touched through the worker, never by a hand-run batch), or was left without a value by a cause fixed since (FIXED_REFUSALS).
@@ -973,8 +987,11 @@ def method_stale():
     for p in ONDEMAND.glob("*.json") if ONDEMAND.exists() else []:
         d = json.loads(p.read_text(encoding="utf-8"))
         v = (d.get("decided") or {}).get("version")
-        if d.get("valued") and v is not None and v not in current:
+        if d.get("valued") and v is not None and v not in current and not (v == decided_financial.UNCHANGED_BY_FB1 and not fb1_touches(d)):
             out.add(d["ticker"])
+        elif (not d.get("valued") and d.get("family") in decided_financial.FAMILIES and str(d.get("date") or "") < FB1_AT
+              and str(d.get("no_value_reason") or "").startswith(qwen_site.NO_VALUE["decision_invalid"]) and fb1_touches(d)):
+            out.add(d["ticker"])                  # FB1: a financial report refused by the old ROE bound, re-valued once
         elif not d.get("valued") and str(d.get("date") or "") < next((when for line, when in FIXED_REFUSALS.items() if str(d.get("no_value_reason") or "").startswith(line)), ""):
             out.add(d["ticker"])
     return out
