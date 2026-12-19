@@ -58,8 +58,11 @@ def prepare(packet, cik, sector, market_cap, *, online, family, root=None, allow
     if fy0 is None:
         raise desk.DeskRefusal("history_short", "no filed revenue")
     bill, bill_src = rs2_data.bill_rate_mean(str(date.fromisoformat(fy0) - timedelta(days=365)), fy0)
+    bills = ({e: rs2_data.bill_rate_mean(str(date.fromisoformat(e) - timedelta(days=365)), e)[0]           # G2: each earlier year's cash term at its own rate
+              for e in sorted({v["end"] for c in ("revenue", "pretax_income") for v in (f.get(c) or {}).get("values", []) if v["end"] <= fy0})[-2 * inputs.POOL_YEARS:]}
+             if decided else None)
     b = inputs.base(f, market_cap=market_cap, bill_rate=bill, interest_override=interest_override, **({"real_estate": True} if real_estate else {}),
-                    **({"defer_e0": True} if defer_e0 else {}), **({"decided": True} if decided else {}))
+                    **({"defer_e0": True} if defer_e0 else {}), **({"decided": True, "bill_history": bills} if decided else {}))
     b["bill_source"] = bill_src
     b["stub_days"] = (T.date() - date.fromisoformat(b["fy0"])).days      # ruling 7: rolled forward from the fiscal-year end to T
     if b["stub_days"] > MAX_STUB_DAYS:                                    # CROSS_CHECK_Q2 N12: refused before any model call

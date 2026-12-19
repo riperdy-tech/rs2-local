@@ -33,6 +33,7 @@ records source, figures, before and after. No interim and no filed 10-Q: nothing
 """
 import json
 import math
+import statistics
 import re
 import sys
 import time
@@ -45,7 +46,7 @@ from qwen_c import contract, runner, sec_store, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, facts, inputs, menu, run as vrun, task as vtask  # noqa: E402
 import interest_from_filing as IFF  # noqa: E402                    # WO_NC9a: the digit-in-quote rule and the scales
 
-DECIDED_VERSION = "decided.v3.7 2026-12-19 G1G3G4G5"       # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
+DECIDED_VERSION = "decided.v3.8 2026-12-20 G2"       # v3.8 (G2 and the outside review 2026-12-19): the non-operating items other than interest are the read's non_operating_recurring (zero, itemized or a filed anchor), checked against their filed history; null keeps the base year where no check trips; the record shows the history and its tagged lines; a negative minority share is 0; the preferred charge follows the year-end balance; dilution is added to the year-end count (inputs v24, facts v19).   # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
 # v3.1 2026-11-20 WO_NC10a: a checked read figure above the XBRL one is used (the XBRL concept is narrower);
 # where the XBRL is there, a read figure that fails its check is dropped and stamped, not a repair turn or a no call; a cover page with one
 # count per class of stock keeps the base share count (the read's figure is not used); so does a count only the read gives that moves more
@@ -61,7 +62,24 @@ SCALAR_KEYS = INPUT_KEYS[2:]
 RANGE_KEYS = ("long_run_op_margin", "rev_growth_y3", "terminal_growth")
 TRIPLE = ("yes", "no", "unclear")
 CONFIDENCE = ("low", "medium", "high")
-SIGNS = ("charge", "gain")                # WO_NC9a: a one-off of the base year
+SIGNS = ("charge", "gain")                # WO_NC9a: a one-off of the base year (until v3.7)
+# G2 (v3.8, 2026-12-20; record stocks-workspace docs/RR_non_operating_items_2026-12-19.md): the non-operating items other than interest
+NONOP_MODES = ("zero", "itemized", "historical_anchor")
+NONOP_ANCHORS = ("base_year", "median_5y")
+NONOP_CATEGORIES = ("equity_method", "pension_non_service", "recurring_fee_or_royalty", "other_recurring")
+NONOP_SIGNS = ("cost", "income")
+NONOP_MATERIAL = 0.05        # a change of value this large (of the larger of |value| and the price) is material: SAB 99's 5% rule of thumb
+NONOP_SPIKE_MAD = 2.5        # a base year further from the earlier years' median than 2.5 x their median absolute deviation ...
+NONOP_SPIKE_FLOOR = 0.5      # ... and than half that median is a spike. Measured over 357 runs (181 names): 2 x and 2.5 x differ on one name, whose
+                             # base year continues a small rise (not a spike); 3 x changes nothing further
+NONOP_TREND_STEP = 2.0       # a series moving the same way every year is a trend, not a spike, while its last step is at most 2 x the largest earlier one
+NONOP_FLIPS, NONOP_FLIP_YEARS = 2, 4      # two or more changes of sign over at least four years: a series swinging around zero (with 3 years one one-off looks the same)
+NONOP_NEAR_K0 = 0.05         # an itemized amount within 5% of a swinging base year reproduces it
+NONOP_TAG_TOL = 0.01         # an itemized amount within 1% of a tagged line of the base year is that line
+NONOP_INTEREST_TOL = 0.05    # an itemized amount within 5% of the interest or the minority share code already holds is that claim again
+NONOP_TRANSIENT_TERMS = ("impairment", "write-down", "write down", "writedown", "extinguishment", "gain on sale", "loss on sale", "gain on the sale",
+                         "loss on the sale", "disposal", "mark-to-market", "mark to market", "remeasurement", "foreign currency", "foreign exchange")
+NONOP_ENDED_TERMS = ("terminated", "termination", "ended", "sold", "divested", "discontinued", "exited", "expired", "wound down", "disposed of", "repaid", "settled")
 EVENT_KEYS = ("acquisitions_paid", "buybacks_paid", "shares_issued_proceeds", "special_distributions", "disposals_received")     # WO_NC10a: capital events since the base year
 SINCE_KEYS = EVENT_KEYS + ("shares_outstanding",)
 EVENT_DIFF_TOL = 0.02                     # the read and the filed XBRL figure may differ by this much (of the XBRL figure) before the disagreement is flagged
@@ -91,7 +109,7 @@ TASK = """TASK. Decide the valuation inputs for this company and return ONE JSON
 Use fractions, not percents: 0.05 means 5%, 0.5059 means 50.59%. Operating margin is on the same GAAP basis as the operating margin in the FILED RECORD (operating income / revenue). Year 1 is the fiscal year after the base year in the FILED RECORD; years 1 to 5 are five consecutive fiscal years.
 What each input means: rev_growth = revenue growth of years 1..5 (list of 5); op_margin = operating margin of years 1..5 (list of 5); long_run_op_margin = the operating margin the company fades to over fade_years after year 5 and keeps for ever; terminal_growth = revenue growth for ever after that fade (growth fades linearly from year 5's to this); fade_years = the number of years (a whole number, 1 to 25) of that fade; return_on_new_investment_long_run = the after-tax return on tangible capital earned on new investment in the long run (same basis as the return on tangible capital in the FILED RECORD, which also prints the return at which growth adds no value); capex_to_revenue = all capital spending / revenue, held in years 1..5: purchases of property and equipment, and every other cash outlay the company capitalizes and then depreciates or amortizes inside its operating costs (capitalized software and development costs, capitalized contract, customer-acquisition or subscriber costs, purchased customer accounts), including the spending your revenue growth needs; it leaves out acquisitions of businesses (code takes those from since_base_year). The capital expenditure of the FILED RECORD is usually the property-and-equipment line alone: where the cash flow statement shows other such outlays, add them and quote their lines. Where the depreciation includes right-of-use assets (leases capitalized under IFRS 16, or finance leases), the leases the company takes on in years 1..5 (new and renewed leases, chartered vessels or aircraft, leased stores or networks) count as capital spending too, though no cash leaves on the investing line: the code deducts only the lease liabilities already on the balance sheet, as debt; quote the right-of-use additions where filed. Depreciation in years 1..5 follows this capex.
 Ranges: for long_run_op_margin, rev_growth_y3 (the growth of year 3; code moves all five yearly growths together by the difference between your bound and your year-3 growth) and terminal_growth, give [low, high]: the values you judge have about a 1 in 4 chance of being undershot (low) and about a 1 in 4 chance of being overshot (high). Your own input lies between them.
-Two optional items for the earnings base; each is null where the filings do not say, and you do not estimate either. cash_not_free: cash INSIDE the figure the FILED RECORD counts as excess (its cash line names the filed line it is) that the company cannot spend freely: cash held for customers, a minimum operating cash the company itself states, restricted cash only where the filing says it is part of that line; never cash the company reports on a line outside it (code already leaves that out); code counts all other cash in that figure as excess and adds it to the value at face. value = the amount as printed in the filing, digits only; scale = the unit the filing states for that line. base_year_one_offs: a list of NON-OPERATING items of the base year that will not recur, which sit between operating income and pretax income (for example a gain or loss on an investment, a debt extinguishment cost); code holds the base year's non-operating items for ever and removes these from that. sign = charge or gain; value = the pre-tax amount as printed. Do not list operating items here: your margins already set how they bear on operating income. Each item needs an exact quote that contains its number. since_base_year: the capital events from the end of the base year to the newest interim report in the evidence (a 10-Q, or a 6-K interim report), read from that report; null only where the evidence holds no interim report dated after the base year. interim_date = that report's period end, YYYY-MM-DD. Each figure is {value, scale, quotes} (value = the amount as printed, digits only, a positive number in the currency of the FILED RECORD; null for a figure the filings do not state): acquisitions_paid = cash paid for businesses net of cash acquired, plus debt assumed; buybacks_paid = cash paid to repurchase shares; shares_issued_proceeds = cash received from issuing shares; special_distributions = distributions to shareholders beyond the regular dividend; disposals_received = cash received from selling businesses; shares_outstanding = the shares outstanding at the interim date or on its cover page. Acquired businesses belong in your forecast inputs, and code takes their price off the value from these figures, so you neither leave an acquisition out of your inputs nor lower them for its cost. Likewise a business sold since the base year leaves your forecast inputs (its earnings are gone; code adds the cash received from these figures). Ordinary earnings, capital spending and regular dividends of the period are not events: year 1 already holds them. Two further judgements, flags only (no number moves): tax_rate_representative = whether the tax rate in the FILED RECORD is one the company can keep paying; debt_level_representative = whether the total debt in the FILED RECORD is the level the company will keep relative to its size; each is yes, no or unclear with one sentence.
+Two optional items for the earnings base; each is null where the filings do not say, and you do not estimate either. cash_not_free: cash INSIDE the figure the FILED RECORD counts as excess (its cash line names the filed line it is) that the company cannot spend freely: cash held for customers, a minimum operating cash the company itself states, restricted cash only where the filing says it is part of that line; never cash the company reports on a line outside it (code already leaves that out); code counts all other cash in that figure as excess and adds it to the value at face. value = the amount as printed in the filing, digits only; scale = the unit the filing states for that line. non_operating_recurring: the non-operating items other than interest (the FILED RECORD shows their history: everything between operating income and pretax income except the interest on debt and the interest on cash) that the company will keep bearing every year; code holds that amount flat in dollars for ever. null keeps the base year's amount, and is allowed only where the FILED RECORD says no check tripped. Otherwise choose a mode. "zero": the items are one-offs or swing around zero (foreign-exchange gains and losses, investments or warrants marked to market, gains and losses on disposals, impairments, debt extinguishment); code holds 0. "historical_anchor": the line is a steady recurring stream; anchor = base_year or median_5y, and code takes that figure from the FILED RECORD (you give no number). "itemized": specific recurring streams sit under one-offs; list each recurring item: label, category (equity_method, pension_non_service, recurring_fee_or_royalty or other_recurring), sign (cost or income), value = the pre-tax annual amount as printed, scale, and quotes that contain the number; code sums them. Never list the interest on debt, the minority share or preferred dividends (code holds each apart), a one-off, or an operating item (your margins hold those). base_year_explanation_quote: an exact quote {id, quote} saying what the base year's main non-operating items were; required for zero where they are material and for an amount outside the range of the filed years; a zero for items filed with the same sign every year needs a quote that the business or contract behind them ended or was sold. rationale: one or two sentences. since_base_year: the capital events from the end of the base year to the newest interim report in the evidence (a 10-Q, or a 6-K interim report), read from that report; null only where the evidence holds no interim report dated after the base year. interim_date = that report's period end, YYYY-MM-DD. Each figure is {value, scale, quotes} (value = the amount as printed, digits only, a positive number in the currency of the FILED RECORD; null for a figure the filings do not state): acquisitions_paid = cash paid for businesses net of cash acquired, plus debt assumed; buybacks_paid = cash paid to repurchase shares; shares_issued_proceeds = cash received from issuing shares; special_distributions = distributions to shareholders beyond the regular dividend; disposals_received = cash received from selling businesses; shares_outstanding = the shares outstanding at the interim date or on its cover page. Acquired businesses belong in your forecast inputs, and code takes their price off the value from these figures, so you neither leave an acquisition out of your inputs nor lower them for its cost. Likewise a business sold since the base year leaves your forecast inputs (its earnings are gone; code adds the cash received from these figures). Ordinary earnings, capital spending and regular dividends of the period are not events: year 1 already holds them. Two further judgements, flags only (no number moves): tax_rate_representative = whether the tax rate in the FILED RECORD is one the company can keep paying; debt_level_representative = whether the total debt in the FILED RECORD is the level the company will keep relative to its size; each is yes, no or unclear with one sentence.
 Every reason needs at least one exact quote copied character for character from the evidence item it cites (id = the id in brackets at the head of the item, e.g. F1 or P2; the FILED RECORD has id REC and any reason may cite it). Do not quote the PRIOR READ: it is not evidence. biggest_risks: the largest risks to your inputs; bear_value = the number that input would have if the risk happened.
 Schema:
 {"situation": {"cyclical": "yes|no|unclear", "margin_position": "<plain words: why the margin is where it is>", "base_year_representative": "yes|no|unclear", "why": "<2-4 sentences>",
@@ -99,7 +117,7 @@ Schema:
  "inputs": {"rev_growth": [y1,y2,y3,y4,y5], "op_margin": [y1,y2,y3,y4,y5], "long_run_op_margin": x, "terminal_growth": x, "fade_years": n, "return_on_new_investment_long_run": x, "capex_to_revenue": x},
  "ranges": {"long_run_op_margin": [low, high], "rev_growth_y3": [low, high], "terminal_growth": [low, high]},
  "cash_not_free": null or {"value": <as printed>, "scale": "units|thousands|millions|billions", "what": "<restricted cash, cash held for customers, ...>", "quotes": [{"id": "<evidence id>", "quote": "<exact text>"}]},
- "base_year_one_offs": null or [{"value": <as printed>, "scale": "units|thousands|millions|billions", "sign": "charge|gain", "what": "<the item>", "quotes": [{"id": "<evidence id>", "quote": "<exact text>"}]}],
+ "non_operating_recurring": null or {"mode": "zero|itemized|historical_anchor", "anchor": "base_year|median_5y" or null, "items": [{"label": "<the item>", "category": "equity_method|pension_non_service|recurring_fee_or_royalty|other_recurring", "sign": "cost|income", "value": <as printed>, "scale": "units|thousands|millions|billions", "quotes": [{"id": "<evidence id>", "quote": "<exact text>"}]}], "base_year_explanation_quote": null or {"id": "<evidence id>", "quote": "<exact text>"}, "rationale": "<1-2 sentences>"},
  "since_base_year": null or {"interim_date": "YYYY-MM-DD", "acquisitions_paid": null or {"value": <as printed>, "scale": "units|thousands|millions|billions", "quotes": [{"id": "<evidence id>", "quote": "<exact text>"}]}, "buybacks_paid": <same>, "shares_issued_proceeds": <same>, "special_distributions": <same>, "disposals_received": <same>, "shares_outstanding": <same>},
  "reasons": {"<each key of inputs>": {"why": "<1-3 sentences tied to this company>", "quotes": [{"id": "<evidence id>", "quote": "<exact text>"}]}},
  "biggest_risks": [{"risk": "...", "input_hit": "<key of inputs>", "bear_value": x}],
@@ -152,14 +170,116 @@ def record_text(f, f_all, b, r, prov, no_oi="no operating income being filed"):
                  f"net debt (debt less that cash) {_money(b['debt0'] - b['excess_cash'])}.")
     if b.get("cash_detail"):
         lines.append(cash_line_text(b["cash_detail"]))                                                # G1
-    lines.append(f"Non-operating items that the valuation holds in dollars for ever (K_0 = base-year operating income less pretax income without the interest earned on cash and the minority share; positive = a net cost): "
-                 f"{_money(b['k0'])}, of which interest on debt {_money(b['k0_interest'])}"
-                 + (f" and the minority holders' share {_money(b['k0_nci'])} (these two grow with revenue)" if b.get("k0_nci") else "")
-                 + (f" and preferred dividends {_money(b['preferred']['charge_pretax'])} before tax (held flat)" if (b.get("preferred") or {}).get("charge_pretax") else "")
-                 + ".")             # WO_NC9a: what the one-offs would be taken out of; G3/G4
+    if b.get("nonop_profile"):
+        lines += nonop_lines(b)                                                                     # G2
+    else:
+        lines.append(f"Non-operating items that the valuation holds in dollars for ever (K_0 = base-year operating income less pretax income without the interest earned on cash and the minority share; positive = a net cost): "
+                     f"{_money(b['k0'])}, of which interest on debt {_money(b['k0_interest'])}"
+                     + (f" and the minority holders' share {_money(b['k0_nci'])} (these two grow with revenue)" if b.get("k0_nci") else "")
+                     + (f" and preferred dividends {_money(b['preferred']['charge_pretax'])} before tax (held flat)" if (b.get("preferred") or {}).get("charge_pretax") else "")
+                     + ".")             # WO_NC9a: what the one-offs would be taken out of; G3/G4
     lines.append(f"Return on new investment at which growth adds no value (code, after the company's leverage): {menu.neutral_ronic(b, r):.4f}.")
     lines.append(f"Cost of equity r {r:.4f}; long-run nominal growth anchor g_anchor {_f4(prov.get('g_anchor'))}.")
     return "\n".join(lines), {"margins": margins, "growths": growths}
+
+
+def nonop_lines(b):
+    """G2: the record's lines on the non-operating items other than interest: the filed history, the tagged lines, what code holds apart, and the
+    checks on the history (nonop_profile)."""
+    pf, h = b["nonop_profile"], b["nonop"]
+    lines_tag = [(c, inputs.NONOP_LINES[c]) for c in inputs.NONOP_LINES if c in h["lines"]]
+    out = ["Non-operating items other than interest (code: operating income less pretax income less the interest on debt, plus the interest code "
+           "imputes on cash; positive = a net cost). Code holds the base year's amount flat in dollars for ever unless non_operating_recurring says otherwise.",
+           "fiscal year end | non-operating items other than interest" + "".join(f" | {n} as tagged ({sg})" for _, (n, _k, sg) in lines_tag)]
+    for e, k in h["history"].items():
+        out.append(f"{e} | {_money(k)}" + "".join(f" | {_money(h['lines'][c][e]) if e in h['lines'][c] else 'n/a'}" for c, _ in lines_tag))
+    held = [f"interest on debt {_money(b['k0_interest'])} (grows with revenue)"]
+    if b.get("k0_nci"):
+        held.append(f"the minority holders' share {_money(b['k0_nci'])} before tax (grows with revenue)")
+    if (b.get("preferred") or {}).get("charge_pretax"):
+        held.append(f"preferred dividends {_money(b['preferred']['charge_pretax'])} before tax (held flat)")
+    out.append("Held by code apart, never to be included in non_operating_recurring: " + "; ".join(held) + ".")
+    if h["years_left_out"]:
+        out.append(f"Years left out of the history (interest or the bill rate not filed): {', '.join(h['years_left_out'])}.")
+    med_p = "n/a" if pf["median_prior"] is None else _money(pf["median_prior"])
+    out.append(f"Over these years: lowest {_money(pf['low'])}, highest {_money(pf['high'])}, median {_money(pf['median'])}, median of the years before the "
+               f"base year {med_p}; changes of sign {pf['sign_changes']}.")
+    tripped = [t for t, on in (("the base year is far from the earlier years' median (a one-year spike)", pf["spike"]),
+                               ("the series changes sign repeatedly (it swings around zero)", pf["flips"])) if on]
+    out.append("Checks on this history: " + ("; ".join(tripped) + ". non_operating_recurring is required (null is refused)." if tripped else
+                                             "none tripped; null keeps the base year's amount.")
+               + (" Fewer than three years are filed, so the history cannot be tested." if pf["short"] else ""))
+    return out
+
+
+def _sign_changes(xs):
+    sg = [1 if x > 0 else -1 for x in xs if x != 0]
+    return sum(1 for a, c in zip(sg, sg[1:]) if a != c)
+
+
+def _mad(xs):
+    m = statistics.median(xs)
+    return statistics.median([abs(x - m) for x in xs])
+
+
+def _trend(xs):
+    """A series that moves the same way every year, its last step at most NONOP_TREND_STEP x the largest earlier step (3 years at least)."""
+    st = [c - a for a, c in zip(xs, xs[1:])]
+    if len(xs) < 3 or not (all(x > 0 for x in st) or all(x < 0 for x in st)):
+        return False
+    return abs(st[-1]) <= NONOP_TREND_STEP * max(abs(x) for x in st[:-1])
+
+
+def _spike_far(prior, k):
+    """Whether `k` is far from the earlier years `prior` (at least 2): further from their median than NONOP_SPIKE_MAD x their MAD and than
+    NONOP_SPIKE_FLOOR x |median|, and not the continuation of a trend."""
+    if len(prior) < 2 or _trend(list(prior) + [k]):
+        return False
+    m = statistics.median(prior)
+    return abs(k - m) > max(NONOP_SPIKE_MAD * _mad(prior), NONOP_SPIKE_FLOOR * abs(m))
+
+
+def nonop_impact(vf, price, k1, k2):
+    """|V(k1) - V(k2)| / max(|V(K_0)|, price): the share of value a change of the held non-operating amount moves. `vf(k)` values the run with k
+    held (None where it cannot); None where any value is missing. `vf(None)` is V at the base year's amount."""
+    v0, v1, v2 = vf(None), vf(k1), vf(k2)
+    if v0 is None or v1 is None or v2 is None:
+        return None
+    den = max(abs(v0), price or 0.0)
+    return abs(v1 - v2) / den if den > 0 else None
+
+
+def _material(i):
+    """A missing impact counts as material: the check then rests on the history alone (the reader must judge)."""
+    return i is None or i >= NONOP_MATERIAL
+
+
+def nonop_profile(b, bar, r, price):
+    """G2, before any call: the history's statistics and the checks the record states. The impacts here use the record-neutral reply (code's own
+    inputs, checks._neutral_op), the only forecast that exists before the read; where it cannot be valued the checks rest on the history alone.
+    spike: the base year far from the earlier years (_spike_far) and material against their median; flips: NONOP_FLIPS changes of sign over at
+    least NONOP_FLIP_YEARS years and the base year material against 0; short: fewer than 2 earlier years and the base year material against 0."""
+    h = b["nonop"]
+    series, k0 = list(h["history"].values()), h["k_other0"]
+    prior = series[:-1]
+
+    def vf(k):
+        try:
+            return checks._neutral_op(dict(b, k0=b["k0"] + ((k0 if k is None else k) - k0)), bar, r)[0]
+        except (KeyError, TypeError, ValueError, ArithmeticError, AssertionError, desk.DeskRefusal):
+            return None
+    med_p = statistics.median(prior) if len(prior) >= 2 else None
+    i_zero = nonop_impact(vf, price, k0, 0.0)
+    i_med = nonop_impact(vf, price, k0, med_p) if med_p is not None else None
+    n_sign = _sign_changes(series)
+    spike = med_p is not None and _spike_far(prior, k0) and _material(i_med)
+    flips = len(series) >= NONOP_FLIP_YEARS and n_sign >= NONOP_FLIPS and _material(i_zero)
+    short = len(prior) < 2 and _material(i_zero)
+    return {"k_other0": k0, "years": len(series), "low": min(series), "high": max(series), "median": statistics.median(series), "median_prior": med_p,
+            "mad_prior": _mad(prior) if med_p is not None else None, "sign_changes": n_sign, "trend": _trend(series),
+            "same_sign": all(x > 0 for x in series) or all(x < 0 for x in series), "impact_zero": i_zero, "impact_median_prior": i_med,
+            "value_basis": "record_neutral" if vf(None) is not None else "unavailable", "price": price,
+            "spike": spike, "flips": flips, "short": short, "flagged": spike or flips}
 
 
 def cash_line_text(cd):
@@ -343,12 +463,43 @@ def _adjustment_shape(obj):
         p.append("cash_not_free is missing (null where the filings do not say)")
     elif obj["cash_not_free"] is not None:
         p += _item_shape(obj["cash_not_free"], "cash_not_free", False)
-    if "base_year_one_offs" not in obj:
-        p.append("base_year_one_offs is missing (null where the filings do not say)")
-    elif isinstance(obj["base_year_one_offs"], list):
-        p += [m for i, it in enumerate(obj["base_year_one_offs"]) for m in _item_shape(it, f"base_year_one_offs[{i}]", True)]
-    elif obj["base_year_one_offs"] is not None:
-        p.append("base_year_one_offs must be null or a list")
+    if "non_operating_recurring" not in obj:
+        p.append("non_operating_recurring is missing (null keeps the base year's amount where no check tripped)")
+    elif obj["non_operating_recurring"] is not None:
+        p += _nonop_shape(obj["non_operating_recurring"])
+    return p
+
+
+def _nonop_shape(nr):
+    """G2: the form of non_operating_recurring."""
+    L = "non_operating_recurring"
+    if not isinstance(nr, dict):
+        return [f"{L} must be null or an object"]
+    p = []
+    if nr.get("mode") not in NONOP_MODES:
+        p.append(f"{L}.mode must be one of {', '.join(NONOP_MODES)}")
+    if nr.get("mode") == "historical_anchor" and nr.get("anchor") not in NONOP_ANCHORS:
+        p.append(f"{L}.anchor must be one of {', '.join(NONOP_ANCHORS)} for mode historical_anchor")
+    if nr.get("mode") == "itemized":
+        items = nr.get("items")
+        if not (isinstance(items, list) and items):
+            p.append(f"{L}.items must be a list of at least one item for mode itemized")
+        else:
+            for i, it in enumerate(items):
+                lab = f"{L}.items[{i}]"
+                if not isinstance(it, dict):
+                    p.append(f"{lab} must be an object")
+                    continue
+                p += _item_shape(dict(it, what=it.get("label")), lab, False)
+                if it.get("category") not in NONOP_CATEGORIES:
+                    p.append(f"{lab}.category must be one of {', '.join(NONOP_CATEGORIES)}")
+                if it.get("sign") not in NONOP_SIGNS:
+                    p.append(f"{lab}.sign must be one of {', '.join(NONOP_SIGNS)}")
+    q = nr.get("base_year_explanation_quote")
+    if q is not None and not (isinstance(q, dict) and isinstance(q.get("id"), str) and isinstance(q.get("quote"), str)):
+        p.append(f"{L}.base_year_explanation_quote must be null or {{id, quote}}")
+    if not (isinstance(nr.get("rationale"), str) and nr["rationale"].strip()):
+        p.append(f"{L}.rationale is missing")
     return p
 
 
@@ -510,11 +661,12 @@ def _checked_item(it, label, texts):
                 "quotes": carrying + [k for k in kept if k not in carrying], "quotes_given": len(it["quotes"])}
 
 
-def adjust_base(b, cash, one_offs, events=None):
-    """(a copy of the base with the two adjustments, the record of them). cash = the checked cash_not_free record or None; one_offs = the checked
-    items (each with "sign"). With N the cash that is not free and bill the base's bill rate, inputs.base built excess_cash = C, i_pre = C x bill,
-    pt_ex = PT_0 - i_pre - NCI/(1 - tau), x0 = (pt_ex + A_0)(1 - tau), k0 = OI_0 - pt_ex. The earnings base before tax is higher by
-    d = N x bill + (charges - gains), so, OI_0 and every other part of the base being untouched:
+def adjust_base(b, cash, nonop_d=0.0, events=None):
+    """(a copy of the base with the two adjustments, the record of them). cash = the checked cash_not_free record or None; nonop_d (G2, v3.8) = the
+    base year's non-operating items other than interest less the amount the read holds (read_nonop: K_other_0 - K_recur; negative where the read
+    holds more than the base year, a base-year gain masking a recurring cost). With N the cash that is not free and bill the base's bill rate,
+    inputs.base built excess_cash = C, i_pre = C x bill, pt_ex = PT_0 - i_pre - NCI/(1 - tau), x0 = (pt_ex + A_0)(1 - tau), k0 = OI_0 - pt_ex. The
+    earnings base before tax is higher by d = N x bill + nonop_d, so, OI_0 and every other part of the base being untouched:
         excess_cash' = C - N      (the desk adds it at face)       cash_interest_pretax' = i_pre - N x bill
         k0' = k0 - d              (k0_interest is not touched)     x0' = x0 + d (1 - tau)     m0' = x0' / R0
         w' = w + N / R0           (2026-11-27: inputs.base leaves ALL cash out of working capital because the desk adds it at face; cash that is not
@@ -529,9 +681,7 @@ def adjust_base(b, cash, one_offs, events=None):
     The record of them is `capital_events` (before and after, each figure's source, the flags)."""
     n = cash["amount"] if cash is not None else 0.0
     back = n * b["bill_rate"] if cash is not None else 0.0                 # a cash amount above 0 exists only where the base has a bill rate (excess_cash > 0)
-    charge = sum(o["amount"] for o in one_offs if o["sign"] == "charge")
-    gain = sum(o["amount"] for o in one_offs if o["sign"] == "gain")
-    d = back + (charge - gain)
+    d = back + nonop_d
     a = dict(b, excess_cash=b["excess_cash"] - n, k0=b["k0"] - d, x0=b["x0"] + d * (1 - b["tau"]), cash_interest_pretax=b["cash_interest_pretax"] - back,
              w=b["w"] + n / b["R0"])
     a["m0"] = a["x0"] / b["R0"]
@@ -543,11 +693,11 @@ def adjust_base(b, cash, one_offs, events=None):
         raise desk.DeskRefusal("e0_not_positive", f"X_0 = {a['x0']:.6g} after the adjustments: no earnings base")
     stamps = (["cash_not_free_taken_out_of_excess_cash", "interest_on_cash_not_free_returned_to_the_earnings_base",
                "cash_not_free_counted_in_working_capital"] if cash is not None else []) \
-        + (["base_year_one_offs_taken_out_of_k0"] if one_offs else []) + (["ronic0_not_readjusted"] if cash is not None or one_offs else [])         + (ce["stamps"] if ce else [])
-    return a, {"cash_not_free": cash, "base_year_one_offs": list(one_offs), "excess_cash_before": b["excess_cash"], "excess_cash_after": a["excess_cash"],
+        + (["non_operating_held_from_read"] if nonop_d else []) + (["ronic0_not_readjusted"] if cash is not None or nonop_d else []) + (ce["stamps"] if ce else [])
+    return a, {"cash_not_free": cash, "nonop_taken_out": nonop_d, "excess_cash_before": b["excess_cash"], "excess_cash_after": a["excess_cash"],
                "k0_before": b["k0"], "k0_after": a["k0"], "k0_interest": b["k0_interest"], "x0_before": b["x0"], "x0_after": a["x0"],
                "w_before": b["w"], "w_after": a["w"],
-               "cash_interest_returned": back, "one_offs_charge": charge, "one_offs_gain": gain, "capital_events": ce, "stamps": stamps}
+               "cash_interest_returned": back, "capital_events": ce, "stamps": stamps}
 
 
 def apply_events(b, a, ev):
@@ -587,10 +737,11 @@ def apply_events(b, a, ev):
             "excess_cash_before": before, "excess_cash_after": a["excess_cash"], "shares": sh_rec, "flags": flags, "stamps": stamps}
 
 
-def read_adjustments(obj, b, texts, events=None):
-    """(problems, the adjusted base, its record, the checked cash, the checked one-offs): the quotes and digits of both objects checked, the cash
-    above 0 and at most the cash counted as excess, the adjusted earnings base above 0. A null or an empty list leaves the base as it is."""
-    problems, cash, offs = [], None, []
+def read_adjustments(obj, b, texts, events=None, *, r=None, inp=None, price=None, attempt=1):
+    """(problems, the adjusted base, its record, the checked cash, the held non-operating change nonop_d): the quotes and digits of cash_not_free
+    checked, the cash above 0 and at most the cash counted as excess; non_operating_recurring checked by read_nonop (G2, where the base carries
+    nonop_profile; else it holds the base year); the adjusted earnings base above 0. The record carries read_nonop's under "non_operating"."""
+    problems, cash, nonop_d, nrec = [], None, 0.0, None
     if obj["cash_not_free"] is not None:
         pr, cash = _checked_item(obj["cash_not_free"], "cash_not_free", texts)
         problems += pr
@@ -600,18 +751,139 @@ def read_adjustments(obj, b, texts, events=None):
                             "so code already leaves it out; name only cash inside the counted line, or null")
         elif cash is not None and not 0 < cash["amount"] <= b["excess_cash"]:
             problems.append(f"cash_not_free {cash['amount']:,.0f} is not above 0 and at most the cash and short-term investments counted as excess ({b['excess_cash']:,.0f})")
-    for i, it in enumerate(obj["base_year_one_offs"] if obj["base_year_one_offs"] is not None else []):
-        pr, rec = _checked_item(it, f"base_year_one_offs[{i}]", texts)
+        elif cash is not None and (b.get("cash_detail") or {}).get("restricted_outside") and \
+                "restricted cash" in (cash["what"] + " " + " ".join(q["quote"] for q in cash["quotes"])).lower():
+            # G1 (outside review 2026-12-19): part of the restricted cash already outside the counted line, named again, is not caught by the exact match
+            if attempt == 1:
+                problems.append(f"cash_not_free {cash['amount']:,.0f} is described as restricted cash, and the company's restricted cash "
+                                f"({b['cash_detail']['restricted_outside']:,.0f}) is already outside the line counted as excess: confirm with a quote that this "
+                                "amount sits INSIDE the counted cash (a minimum balance the company states, cash held for customers), or null")
+            else:
+                cash = dict(cash, near_restricted=True)
+    if b.get("nonop_profile") and not problems:
+        def vf(k):                                                       # the run valued with k held, at the read's own inputs (None: the base year)
+            try:
+                kk = b["nonop_profile"]["k_other0"] if k is None else k
+                return value_inputs(adjust_base(b, cash, b["nonop_profile"]["k_other0"] - kk, events)[0], r, inp)[0]
+            except (KeyError, TypeError, ValueError, ArithmeticError, AssertionError, desk.DeskRefusal):
+                return None
+        pr, nonop_d, nrec = read_nonop(obj.get("non_operating_recurring"), b, texts, vf, price, attempt)
         problems += pr
-        if rec is not None:
-            offs.append(dict(rec, sign=it["sign"]))
     if problems:
-        return problems, b, None, None, []
+        return problems, b, None, None, 0.0
     try:
-        a, adj = adjust_base(b, cash, offs, events)
+        a, adj = adjust_base(b, cash, nonop_d, events)
     except desk.DeskRefusal as e:
-        return [f"the adjustments leave no earnings base: {e}"], b, None, None, []
-    return [], a, adj, cash, offs
+        return [f"the adjustments leave no earnings base: {e}"], b, None, None, 0.0
+    if nrec is not None:
+        try:                                                             # how the value moves with the held amount: the seeds' disagreement on it (combine_runs)
+            step = max(abs(nrec["k_recur"]) * 0.01, 1e5)
+            v0 = value_inputs(a, r, inp)[0]
+            up, dn = value_inputs(dict(a, k0=a["k0"] + step), r, inp)[0], value_inputs(dict(a, k0=a["k0"] - step), r, inp)[0]
+            nrec["value_slope"] = (up - dn) / (2 * step)
+            nrec["value_affine"] = abs((up - v0) - (v0 - dn)) <= 0.01 * max(abs(up - v0), 1e-12)
+        except (KeyError, TypeError, ValueError, ArithmeticError, AssertionError, desk.DeskRefusal):
+            nrec["value_slope"] = None
+    adj["non_operating"] = nrec
+    return [], a, adj, cash, nonop_d
+
+
+def _found_quote(q, texts):
+    """The {id, quote} `q` when its quote is found word for word in the item it cites, else None."""
+    if isinstance(q, dict) and isinstance(q.get("id"), str) and isinstance(q.get("quote"), str) and q["id"] in texts \
+            and contract.quote_found(q["quote"], [texts[q["id"]]]):
+        return {"id": q["id"], "quote": q["quote"]}
+    return None
+
+
+def read_nonop(nr, b, texts, vf, price, attempt):
+    """G2 (v3.8): (problems, nonop_d = K_other_0 - K_recur, record). `nr` the read's non_operating_recurring; `vf(k)` the run valued at the read's own
+    inputs with k held; the record's checks (b["nonop_profile"]) decide whether the history is flagged. Rules (refusals go to the one repair turn):
+    null: the base year, refused where the history is flagged. zero: 0; a material zero needs base_year_explanation_quote; a zero of items filed
+    with the same sign every year, where even the smallest year is material, needs that quote to say the business or contract ended or was sold.
+    historical_anchor: base_year refused on a spike, any anchor refused on a swinging series; median_5y is the filed median. itemized: each item's
+    quote found and carrying its number; a transient term in its label or quote, an amount equal to a transient tagged line, or the interest or
+    minority share again, refused; the sum outside [min(0, lowest), max(0, highest)] refused unless base_year_explanation_quote is given (then
+    flagged); the sum far from the earlier years (_spike_far, material) refused once, flagged at the second attempt; on a swinging series a sum
+    within NONOP_NEAR_K0 of the base year with no item matched to a recurring tagged line refused."""
+    pf, h = b["nonop_profile"], b["nonop"]
+    series, k0, e0 = list(h["history"].values()), pf["k_other0"], b["fy0"]
+    prior, flags, problems, items, L = series[:-1], [], [], [], "non_operating_recurring"
+    which = ", ".join(t for t, on in (("a one-year spike", pf["spike"]), ("a series swinging around zero", pf["flips"])) if on)
+    if pf["short"]:
+        flags.append("short_non_operating_history")
+    if nr is None:
+        if pf["flagged"]:
+            return [f"{L} is null, but the FILED RECORD's checks on the non-operating history tripped ({which}): choose zero, itemized or "
+                    "historical_anchor"], 0.0, None
+        return [], 0.0, {"mode": "base_year_default", "k_recur": k0, "k_other0": k0, "items": [], "flags": flags, "profile": pf}
+    mode, eq = nr["mode"], None
+    if nr.get("base_year_explanation_quote") is not None:
+        eq = _found_quote(nr["base_year_explanation_quote"], texts)
+        if eq is None:
+            problems.append(f"{L}.base_year_explanation_quote is not found word for word in the item it cites")
+    if mode == "zero":
+        k = 0.0
+        if _material(nonop_impact(vf, price, k0, 0.0)):
+            if nr.get("base_year_explanation_quote") is None:
+                problems.append(f"{L}: zero moves the value materially (the base year holds {k0:,.0f}); give base_year_explanation_quote")
+            flags.append(f"non_operating_material_zeroed: {k0:,.0f}")
+        if pf["same_sign"] and _material(nonop_impact(vf, price, min(series, key=abs), 0.0)) and \
+                not (eq and any(t in eq["quote"].lower() for t in NONOP_ENDED_TERMS)):
+            problems.append(f"{L}: zero for items filed with the same sign in every year ({', '.join(f'{x:,.0f}' for x in series)}) needs a "
+                            "base_year_explanation_quote saying the business or contract behind them ended or was sold")
+    elif mode == "historical_anchor":
+        k = k0 if nr["anchor"] == "base_year" else statistics.median(series)
+        if nr["anchor"] == "base_year" and pf["spike"]:
+            problems.append(f"{L}: anchor base_year holds a one-year spike ({k0:,.0f} against an earlier median of {pf['median_prior']:,.0f}); "
+                            "choose median_5y, zero or itemized")
+        if pf["flips"]:
+            problems.append(f"{L}: the history swings around zero ({pf['sign_changes']} changes of sign), so no filed figure is a lasting amount; "
+                            "choose zero or itemized")
+    else:
+        lines0 = {c: v.get(e0) for c, v in h["lines"].items() if v.get(e0)}
+        held = [x for x in (b.get("k0_interest"), b.get("k0_nci")) if x]
+        recurring_tag = False
+        for i, it in enumerate(nr["items"]):
+            lab = f"{L}.items[{i}]"
+            pr, rec = _checked_item(dict(it, what=it["label"]), lab, texts)
+            problems += pr
+            if rec is None:
+                continue
+            amt, text = rec["amount"], (it["label"] + " " + " ".join(q["quote"] for q in rec["quotes"])).lower()
+            hit = next((t for t in NONOP_TRANSIENT_TERMS if t in text), None)
+            if hit:
+                problems.append(f"{lab} reads as a one-off ('{hit}'): list only items that recur every year")
+            tag = next((c for c, v in lines0.items() if abs(amt - abs(v)) <= NONOP_TAG_TOL * abs(v)), None)
+            if tag and inputs.NONOP_LINES[tag][1] == "transient":
+                problems.append(f"{lab} equals the base year's {inputs.NONOP_LINES[tag][0]} as tagged, a one-off line: leave it out")
+            elif tag and inputs.NONOP_LINES[tag][1] == "recurring":
+                recurring_tag = True
+                rec["tag"] = tag
+            if any(abs(amt - x) <= NONOP_INTEREST_TOL * abs(x) for x in held) and any(w in text for w in ("interest", "noncontrolling", "minority")):
+                problems.append(f"{lab} is the interest or the minority share code already holds: leave it out")
+            items.append(dict(rec, category=it["category"], sign=it["sign"]))
+        k = sum(x["amount"] if x["sign"] == "cost" else -x["amount"] for x in items)
+        lo, hi = min(0.0, min(series)), max(0.0, max(series))
+        if not lo <= k <= hi:
+            if nr.get("base_year_explanation_quote") is None:
+                problems.append(f"{L}: the itemized amount {k:,.0f} is outside the filed years' range [{lo:,.0f}, {hi:,.0f}]; give base_year_explanation_quote "
+                                "naming the base-year one-off that hides the recurring amount, or correct the items")
+            else:
+                flags.append(f"non_operating_outside_history: {k:,.0f} against [{lo:,.0f}, {hi:,.0f}]")
+        if pf["median_prior"] is not None and _spike_far(prior, k) and _material(nonop_impact(vf, price, k, pf["median_prior"])):
+            if attempt == 1:
+                problems.append(f"{L}: the itemized amount {k:,.0f} is near a one-year spike, far from the earlier years' median {pf['median_prior']:,.0f}; "
+                                "confirm every item recurs (not an impairment, a disposal or a market swing) and quote why the amount rose for good")
+            else:
+                flags.append(f"non_operating_above_history_trend: {k:,.0f} against an earlier median of {pf['median_prior']:,.0f}")
+        if pf["flips"] and abs(k - k0) <= NONOP_NEAR_K0 * abs(k0) and not recurring_tag:
+            problems.append(f"{L}: the itemized amount {k:,.0f} reproduces the swinging base year ({k0:,.0f}) with no item matched to a recurring tagged "
+                            "line; list only the recurring streams")
+    if problems:
+        return problems, 0.0, None
+    return [], k0 - k, {"mode": mode, "anchor": nr.get("anchor"), "k_recur": k, "k_other0": k0, "items": items, "explanation": eq,
+                        "rationale": nr["rationale"].strip(), "flags": flags, "profile": pf}
 
 
 # ---------------------------------------------------------------- the capital events since the base year (WO_NC10a)
@@ -805,13 +1077,13 @@ def flags_of(obj, b, rec, verified, vals):
     return out
 
 
-def _tax_range(f, b, market_cap, inp, rng, r, vals, cash=None, offs=(), events=None):
+def _tax_range(f, b, market_cap, inp, rng, r, vals, cash=None, nonop_d=0.0, events=None):
     """The same read valued at the second rate of a statutory tax fallback, in the shape of run._tax_range. The first values are never touched.
-    The same checked adjustments (cash, one-offs, capital events) are made on the second rate's base (WO_NC9a, WO_NC10a)."""
+    The same checked adjustments (cash, the held non-operating amount, capital events) are made on the second rate's base (WO_NC9a, WO_NC10a, G2)."""
     tf = b["tax_fallback"]
     tr = {"rate": tf["rate"], "rate_alt": tf["rate_alt"], "values": vals, "values_alt": None, "status_alt": None}
     try:
-        alt, problems, _ = values(adjust_base(vrun.alt_tax_base(f, b, market_cap), cash, offs, events)[0], r, inp, rng)
+        alt, problems, _ = values(adjust_base(vrun.alt_tax_base(f, b, market_cap), cash, nonop_d, events)[0], r, inp, rng)
     except desk.DeskRefusal as e:
         return dict(tr, status_alt=f"no_call: {e.code}: {e}")
     except AssertionError as e:
@@ -861,9 +1133,11 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     except desk.DeskRefusal as e:
         result.update(status="no_call", reason=e.code, detail=str(e))
         return _write(run_dir, result)
-    result.update(family=family, base=b, bar=bar, cost_of_equity=r, coe=prov, facts_provenance=f.get("_provenance"), stamps=b["stamps"] + prov.get("stamps", []))
     old_value, old_how = old_defaults(b, bar, r)                       # code only: before any call
     interim, price = interim_in_packet(packet, b["fy0"]), packet_price(packet)          # WO_NC10a
+    if b.get("nonop"):
+        b = dict(b, nonop_profile=nonop_profile(b, bar, r, price))     # G2: the history's checks, before any call (the record states them)
+    result.update(family=family, base=b, bar=bar, cost_of_equity=r, coe=prov, facts_provenance=f.get("_provenance"), stamps=b["stamps"] + prov.get("stamps", []))
     code_ev = code_capital_events(cik, runner._parse_t(packet["decision_time_utc"]), b["fy0"], root)
     f_all = facts.build(cik, runner._parse_t(packet["decision_time_utc"]), online=False, root=root, years=ALL_YEARS, substitute_revenue=True, substitute_items=True)
     rec_text, rec = (V.record_text if V else record_text)(f, f_all, b, r, prov)
@@ -887,7 +1161,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
         obj, perr = runner.parse_reply(content)
         att = {"attempt": n, "seconds": secs, **{k: (resp or {}).get(k) for k in ("prompt_eval_count", "eval_count", "done_reason")},
                **({"prior_notes_left_out": left_out} if left_out else {})}
-        verified = vals = base_v = adj = cash = offs = ev = None
+        verified = vals = base_v = adj = cash = nonop_d = ev = None
         if perr:
             problems = [f"not valid JSON: {perr}"]
         else:
@@ -907,7 +1181,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
                 problems = numeric_problems(obj, r) + quote_problems(verified)
                 ep, read_ev = read_events(obj, b, texts, interim, xbrl=bool(code_ev and code_ev.get("found")))  # WO_NC10a
                 ev = None if ep else resolve_events(code_ev, read_ev, market_cap, price)
-                ap, b_adj, adj, cash, offs = read_adjustments(obj, b, texts, ev)       # WO_NC9a
+                ap, b_adj, adj, cash, nonop_d = read_adjustments(obj, b, texts, ev, r=r, inp=obj["inputs"], price=price, attempt=n)       # WO_NC9a, G2
                 problems += ep + ap
                 if V:
                     vp, extra = V.check(obj, texts, f, b)                 # WO_NC9c: the variant's own fields; its problems go to the repair turn with the others
@@ -925,16 +1199,20 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
         attempts.append(att)
         runner._write_json(run_dir / "raw" / f"attempt_{n}.json", {"messages": msgs, "response": content, "problems": problems})
         if not problems:
-            out = (n, obj, verified, vals, base_v, adj, cash, offs, ev)
+            out = (n, obj, verified, vals, base_v, adj, cash, nonop_d, ev)
             break
         retry = (content or "", problems)
     result["attempts"] = attempts
     if out is None:
         result.update(status="no_call", reason="decision_invalid", detail="; ".join(attempts[-1]["problems"]))
         return _write(run_dir, result)
-    n, obj, verified, vals, base_v, adj, cash, offs, ev = out
+    n, obj, verified, vals, base_v, adj, cash, nonop_d, ev = out
     inp, rng = obj["inputs"], obj["ranges"]
     flags = flags_of(obj, b, rec, verified, vals) + (extra["flags"] if V else [])
+    if adj.get("non_operating"):                                                 # G2
+        flags += adj["non_operating"]["flags"]
+    if (adj.get("cash_not_free") or {}).get("near_restricted"):                  # G1: accepted at the second attempt
+        flags.append("non_free_cash_near_restricted")
     if adj["capital_events"]:                                                    # WO_NC10a: what was taken from the interim, and what is doubtful in it
         flags += adj["capital_events"]["flags"] + adj["capital_events"]["stamps"]
     if interim and not (code_ev or {}).get("found") and not interim_cash_flow_in_packet(packet, b["fy0"]):         # a figure absent because its statement is absent is not a zero
@@ -961,7 +1239,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
             dec["flags"] = dec["flags"] + [f"press_reports_left_out_for_length: {', '.join(news_out)}"]
     result.update(status="ok", values=vals, checks={"prob": dict(checks.PROB), "version": DECIDED_VERSION}, inputs=obj, checked_attempt=n, decided=dec)
     if b.get("tax_fallback"):
-        result["tax_range"] = _tax_range(f, b, market_cap, inp, rng, r, vals, cash, offs, ev)
+        result["tax_range"] = _tax_range(f, b, market_cap, inp, rng, r, vals, cash, nonop_d, ev)
     return _write(run_dir, result)
 
 
@@ -1079,11 +1357,30 @@ def combine_runs(results):
     return True, {"shares": shares, "equity_value": equity,
                   "values": {k: (a["values"][k] + c["values"][k]) / 2 for k in ("bear", "base", "bull")},
                   "annotations": ([f"seeds_disagree: situation.cyclical ({', '.join(f'{s} {y}' for s, y in cyc.items())})"] if unclear else [])
-                                 + gap_annotations(a["values"]["base"], c["values"]["base"]),
+                                 + gap_annotations(a["values"]["base"], c["values"]["base"]) + nonop_gap_annotations(a, c, base),
                   "decided": {"version": DECIDED_VERSION, "method": METHOD, "runs": {s: dict(x["decided"], values=x["values"]) for s, x in ok.items()},
                               "run_gap": run_gap(a["values"]["base"], c["values"]["base"]), "situation_unclear": unclear, "flags": flags,
                               "value_at_old_defaults": d1["value_at_old_defaults"], "old_defaults_inputs": d1["old_defaults_inputs"],
                               "rate": d1.get("rate"), "rate_band": band_of_runs(a, c)}}
+
+
+def nonop_gap(a, c, base):
+    """G2: the share of value by which the two runs differ through the non-operating amount each holds alone: run a's value moved by the
+    difference of the held amounts (a's measured slope, read_adjustments), over max(|mean base value|, price). None where either run lacks it."""
+    na, nc = (((x["decided"].get("adjustments") or {}).get("non_operating")) for x in (a, c))
+    if not na or not nc or na.get("value_slope") is None:
+        return None
+    den = max(abs(base), (na.get("profile") or {}).get("price") or 0.0)
+    return abs(na["value_slope"] * (nc["k_recur"] - na["k_recur"])) / den if den > 0 else None
+
+
+def nonop_gap_annotations(a, c, base):
+    """G2: non_operating_seed_disagreement where the runs' held amounts alone move the value by NONOP_MATERIAL or more (annotation only)."""
+    g = nonop_gap(a, c, base)
+    if g is None or g < NONOP_MATERIAL:
+        return []
+    na, nc = (x["decided"]["adjustments"]["non_operating"] for x in (a, c))
+    return [f"non_operating_seed_disagreement: {g:.1%} of value (run {a['seed']}: {na['mode']} {na['k_recur']:,.0f}; run {c['seed']}: {nc['mode']} {nc['k_recur']:,.0f})"]
 
 
 def band_of_runs(a, c):

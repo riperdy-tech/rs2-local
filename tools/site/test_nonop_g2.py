@@ -1,0 +1,208 @@
+"""G2 (decided.v3.8, inputs v24): the non-operating items other than interest. The history's checks (spike, a series swinging around zero, a
+trend), the read's non_operating_recurring (null, zero, historical_anchor, itemized) and its refusals and flags, the held amount applied through
+adjust_base, the per-year history inputs.nonop_history builds, and the seeds' disagreement on it. Generic names only."""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import decided_value as D  # noqa: E402
+from qwen_c.tests import test_value_checks as C  # noqa: E402
+from qwen_c.value import desk, inputs  # noqa: E402
+
+M = 1e6
+E0 = "2025-12-31"
+YEARS = ["2021-12-31", "2022-12-31", "2023-12-31", "2024-12-31", E0]
+SPIKE_LIKE = [208, 123, 205, 472, 486]          # two impairment years at the end
+SWING_LIKE = [-30, 118, 1230, -1107, -198]      # gains and losses swinging around zero
+TREND_LIKE = [12, 42, 76, 167, 185]             # a stream growing every year
+STEADY_LIKE = [100, 104, 98, 101, 103]
+SAME_SIGN_LIKE = [114, 1905, 686, 208, 520]     # a cost filed every year, volatile in size
+PRICE = 50.0
+
+
+def _neutral(b, bar, r):
+    return 100.0 - b["k0"] / M, "linear test value"   # each $1 million held lowers the value by $1 a share
+
+
+def _b(series, lines=None, k0_interest=5 * M, k0_nci=0.0, monkeypatch=None, neutral=_neutral):
+    hist = dict(zip(YEARS[-len(series):], [x * M for x in series]))
+    k0 = series[-1] * M
+    b = {"fy0": E0, "k0": k0 + k0_interest, "k0_interest": k0_interest, "k0_nci": k0_nci,
+         "nonop": {"history": hist, "k_other0": k0, "lines": lines or {}, "years_left_out": []}}
+    monkeypatch.setattr(D.checks, "_neutral_op", neutral)
+    b["nonop_profile"] = D.nonop_profile(b, {}, 0.09, PRICE)
+    return b
+
+
+def _vf(b):
+    k0 = b["nonop_profile"]["k_other0"]
+    return lambda k: 100.0 - (k0 if k is None else k) / M
+
+
+def _nr(mode, **kw):
+    return {"mode": mode, "anchor": kw.pop("anchor", None), "items": kw.pop("items", []), "base_year_explanation_quote": kw.pop("eq", None),
+            "rationale": "test", **kw}
+
+
+def _item(value, label="royalty income from a licence", sign="income", category="recurring_fee_or_royalty", quote=None):
+    return {"label": label, "category": category, "sign": sign, "value": value, "scale": "millions",
+            "quotes": [{"id": "F1", "quote": quote or f"royalties of ${value} million"}]}
+
+
+TEXTS = {"F1": "The company earned royalties of $40 million and royalties of $150 million and royalties of $470 million and royalties of $5 million "
+               "and royalties of $3000 million under licences. An impairment of $290 million was recorded. Interest expense of $5 million was paid. "
+               "The supply contract was terminated in the year. Other expense in the year was mainly a one-time loss."}
+EQ = {"id": "F1", "quote": "Other expense in the year was mainly a one-time loss."}
+ENDED = {"id": "F1", "quote": "The supply contract was terminated in the year."}
+
+
+def run(b, nr, attempt=1):
+    return D.read_nonop(nr, b, TEXTS, _vf(b), PRICE, attempt)
+
+
+# ---- the history's statistics ----
+
+def test_sign_changes_trend_and_spike_rules():
+    assert D._sign_changes([x * M for x in SWING_LIKE]) == 2 and D._sign_changes([1, 0, -1, 0, 1]) == 2
+    assert D._trend(TREND_LIKE) and not D._trend(SPIKE_LIKE)
+    assert not D._trend([10, 12, 14, 16, 80])                                       # the last step far above the earlier ones: not a trend
+    assert D._spike_far(SPIKE_LIKE[:-1], SPIKE_LIKE[-1]) and D._spike_far([10, 12, 14, 16], 80)
+    assert not D._spike_far(TREND_LIKE[:-1], TREND_LIKE[-1]) and not D._spike_far(STEADY_LIKE[:-1], STEADY_LIKE[-1])
+    assert not D._spike_far([5], 500)                                               # one earlier year cannot be tested
+
+
+def test_the_profile_flags_a_spike_a_swinging_series_and_a_short_history(monkeypatch):
+    sp, sw, tr = (_b(s, monkeypatch=monkeypatch)["nonop_profile"] for s in (SPIKE_LIKE, SWING_LIKE, TREND_LIKE))
+    assert sp["spike"] and not sp["flips"] and sp["flagged"]
+    assert sw["flips"] and sw["flagged"]
+    assert not tr["flagged"] and tr["trend"]
+    short = _b([50, 400], monkeypatch=monkeypatch)["nonop_profile"]
+    assert short["short"] and not short["flagged"]
+    three = _b([10, -10, 10], monkeypatch=monkeypatch)["nonop_profile"]
+    assert not three["flips"]                                                       # two changes of sign over three years are not enough
+
+
+def test_an_immaterial_history_is_not_flagged_and_a_missing_value_leaves_the_history_to_decide(monkeypatch):
+    tiny = _b([0.2, 0.1, 0.2, 0.4, 2.0], monkeypatch=monkeypatch)["nonop_profile"]     # a spike worth under 5% of value
+    assert not tiny["spike"] and tiny["value_basis"] == "record_neutral"
+    blind = _b(SPIKE_LIKE, monkeypatch=monkeypatch, neutral=lambda b, bar, r: (None, "unavailable"))["nonop_profile"]
+    assert blind["spike"] and blind["value_basis"] == "unavailable"
+
+
+# ---- the read's answer ----
+
+def test_null_keeps_the_base_year_where_nothing_tripped_and_is_refused_where_it_did(monkeypatch):
+    p, d, rec = run(_b(TREND_LIKE, monkeypatch=monkeypatch), None)
+    assert p == [] and d == 0.0 and rec["mode"] == "base_year_default"
+    p, _, _ = run(_b(SPIKE_LIKE, monkeypatch=monkeypatch), None)
+    assert len(p) == 1 and "a one-year spike" in p[0]
+
+
+def test_zero_needs_an_explanation_when_material_and_a_reason_when_filed_every_year(monkeypatch):
+    sw = _b(SWING_LIKE, monkeypatch=monkeypatch)
+    assert "give base_year_explanation_quote" in run(sw, _nr("zero"))[0][0]
+    p, d, rec = run(sw, _nr("zero", eq=EQ))
+    assert p == [] and d == pytest.approx(-198 * M) and rec["k_recur"] == 0.0 and rec["flags"][0].startswith("non_operating_material_zeroed")
+    same = _b(SAME_SIGN_LIKE, monkeypatch=monkeypatch)
+    assert any("ended or was sold" in x for x in run(same, _nr("zero", eq=EQ))[0])
+    assert run(same, _nr("zero", eq=ENDED))[0] == []
+
+
+def test_anchors_refused_on_a_spike_or_a_swinging_series(monkeypatch):
+    sp = _b(SPIKE_LIKE, monkeypatch=monkeypatch)
+    assert "anchor base_year holds a one-year spike" in run(sp, _nr("historical_anchor", anchor="base_year"))[0][0]
+    p, d, rec = run(sp, _nr("historical_anchor", anchor="median_5y"))
+    assert p == [] and rec["k_recur"] == pytest.approx(208 * M) and d == pytest.approx((486 - 208) * M)
+    sw = _b(SWING_LIKE, monkeypatch=monkeypatch)
+    assert any("swings around zero" in x for x in run(sw, _nr("historical_anchor", anchor="median_5y"))[0])
+
+
+def test_itemized_refuses_one_offs_tagged_transient_lines_and_the_interest_again(monkeypatch):
+    sp = _b(SPIKE_LIKE, monkeypatch=monkeypatch, lines={"nonop_investments": {E0: -290 * M}})
+    one_off = _item(290, label="impairment of an investment", sign="cost", category="other_recurring", quote="An impairment of $290 million")
+    assert any("reads as a one-off" in x for x in run(sp, _nr("itemized", items=[one_off]))[0])
+    tagged = _item(290, label="other cost", sign="cost", category="other_recurring", quote="An impairment of $290 million")
+    assert any("as tagged, a one-off line" in x for x in run(sp, _nr("itemized", items=[dict(tagged, label="other cost")]))[0])
+    again = _item(5, label="interest expense", sign="cost", category="other_recurring", quote="Interest expense of $5 million")
+    assert any("interest or the minority share" in x for x in run(sp, _nr("itemized", items=[again]))[0])
+    assert any("does not appear" in x for x in run(sp, _nr("itemized", items=[_item(41, quote="royalties of $40 million")]))[0])
+
+
+def test_itemized_range_spike_and_swing_rules(monkeypatch):
+    sp = _b(SPIKE_LIKE, monkeypatch=monkeypatch)
+    p, d, rec = run(sp, _nr("itemized", items=[_item(150, sign="cost")]))
+    assert p == [] and rec["k_recur"] == pytest.approx(150 * M) and d == pytest.approx((486 - 150) * M)
+    near = _nr("itemized", items=[_item(470, sign="cost")])
+    assert any("near a one-year spike" in x for x in run(sp, near)[0])                # first attempt: a repair
+    p, _, rec = run(sp, near, attempt=2)
+    assert p == [] and any(f.startswith("non_operating_above_history_trend") for f in rec["flags"])
+    big = _nr("itemized", items=[_item(3000, sign="cost")])
+    assert any("outside the filed years' range" in x for x in run(sp, big)[0])
+    p, _, rec = run(sp, dict(big, base_year_explanation_quote=EQ), attempt=2)
+    assert p == [] and any(f.startswith("non_operating_outside_history") for f in rec["flags"])
+    sw = _b([-30, 118, 1230, -1107, 5], monkeypatch=monkeypatch)
+    assert any("reproduces the swinging base year" in x for x in run(sw, _nr("itemized", items=[_item(5, sign="cost")]))[0])
+    sw_tag = _b([-30, 118, 1230, -1107, 5], monkeypatch=monkeypatch, lines={"nonop_equity_method": {E0: -5 * M}})
+    p, _, rec = run(sw_tag, _nr("itemized", items=[_item(5, label="share of an affiliate's results", sign="cost", category="equity_method")]))
+    assert p == [] and rec["items"][0]["tag"] == "nonop_equity_method"
+
+
+def test_the_shape_of_the_answer():
+    assert D._nonop_shape(_nr("sideways"))[0].startswith("non_operating_recurring.mode must be one of")
+    assert any("anchor must be one of" in x for x in D._nonop_shape(_nr("historical_anchor")))
+    assert any("items must be a list" in x for x in D._nonop_shape(_nr("itemized")))
+    assert any("category must be one of" in x for x in D._nonop_shape(_nr("itemized", items=[dict(_item(5), category="fees")])))
+    assert D._nonop_shape(_nr("zero")) == [] and D._adjustment_shape({"cash_not_free": None})[0].startswith("non_operating_recurring is missing")
+    assert "non_operating_recurring" in D.TASK and "base_year_one_offs" not in D.TASK
+
+
+# ---- applying it, and the history ----
+
+def _canned():
+    return inputs.base({**C.facts(), "eps_diluted": C.series([1.0] * 5)}, market_cap=180 * M, bill_rate=0.04, decided=True,
+                       bill_history={e: 0.03 for e in C.ENDS})
+
+
+def test_a_negative_change_raises_k0_and_lowers_x0_and_no_earnings_base_is_refused():
+    b = _canned()
+    a, adj = D.adjust_base(b, None, -1 * M)
+    assert a["k0"] == pytest.approx(b["k0"] + 1 * M) and a["x0"] == pytest.approx(b["x0"] - 1 * M * (1 - b["tau"]))
+    assert adj["nonop_taken_out"] == -1 * M and "non_operating_held_from_read" in adj["stamps"]
+    with pytest.raises(desk.DeskRefusal):
+        D.adjust_base(b, None, -b["x0"] / (1 - b["tau"]) - 1 * M)
+
+
+def test_the_history_matches_the_base_year_and_prices_each_year_at_its_own_rate():
+    b = _canned()
+    h = b["nonop"]
+    assert h["k_other0"] == pytest.approx(b["k0"] - b["k0_interest"] - b["k0_nci"] - ((b.get("preferred") or {}).get("charge_pretax") or 0.0))
+    assert list(h["history"])[-1] == C.ENDS[-1] and h["history"][C.ENDS[-1]] == h["k_other0"]
+    assert len(h["history"]) >= 3 and h["years_left_out"] == []
+    gone = inputs.base({**C.facts(), "eps_diluted": C.series([1.0] * 5)}, market_cap=180 * M, bill_rate=0.04, decided=True, bill_history={})
+    assert len(gone["nonop"]["history"]) == 1 and any(s.startswith("nonop_history_years_left_out:") for s in gone["stamps"])
+    assert "nonop" not in inputs.base({**C.facts(), "eps_diluted": C.series([1.0] * 5)}, market_cap=180 * M, bill_rate=0.04) or \
+        inputs.base({**C.facts(), "eps_diluted": C.series([1.0] * 5)}, market_cap=180 * M, bill_rate=0.04).get("nonop") is None
+
+
+def test_the_record_shows_the_history_and_says_when_an_answer_is_required(monkeypatch):
+    b = _b(SPIKE_LIKE, monkeypatch=monkeypatch, lines={"nonop_equity_method": {E0: 3 * M}})
+    b["preferred"] = None
+    txt = "\n".join(D.nonop_lines(b))
+    assert "equity-method income as tagged (positive = income)" in txt and "non_operating_recurring is required" in txt
+    assert "interest on debt $5.0 million" in txt
+    quiet = _b(TREND_LIKE, monkeypatch=monkeypatch)
+    assert "none tripped; null keeps the base year's amount" in "\n".join(D.nonop_lines(quiet))
+
+
+def test_the_seeds_disagreeing_on_the_held_amount_is_annotated():
+    def res(seed, k, slope=-1e-6):
+        return {"seed": seed, "decided": {"adjustments": {"non_operating": {"mode": "itemized", "k_recur": k, "value_slope": slope,
+                                                                            "profile": {"price": PRICE}}}}}
+    a, c = res(1000, 100 * M), res(3000, 110 * M)
+    assert D.nonop_gap(a, c, 100.0) == pytest.approx(0.10)
+    assert D.nonop_gap_annotations(a, c, 100.0)[0].startswith("non_operating_seed_disagreement: 10.0%")
+    assert D.nonop_gap_annotations(a, res(3000, 102 * M), 100.0) == []
+    assert D.nonop_gap({"seed": 1, "decided": {"adjustments": {}}}, c, 100.0) is None

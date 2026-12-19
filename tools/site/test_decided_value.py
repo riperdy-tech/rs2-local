@@ -25,8 +25,7 @@ QUOTE = "Revenue grew steadily over the last five years"
 F2_TEXT = ("Cash held for customers was 2,500 thousand at year end. Restricted cash was $9.0 million. A loss on the sale of an investment of $1.2 million "
            "was recorded outside operating income. A gain on a legal settlement of 0.4 million was recorded outside operating income. "
            "A gain on the sale of a building of $50.0 million was recorded outside operating income.")
-Q_CASH, Q_RESTRICTED, Q_LOSS, Q_GAIN, Q_BIG = ("Cash held for customers was 2,500 thousand", "Restricted cash was $9.0 million", "A loss on the sale of an investment of $1.2 million",
-                                              "A gain on a legal settlement of 0.4 million", "A gain on the sale of a building of $50.0 million")
+Q_CASH, Q_RESTRICTED = ("Cash held for customers was 2,500 thousand", "Restricted cash was $9.0 million")
 PK = {"contract": runner.PACKET_CONTRACT, "ticker": "TEST", "cik": "1", "decision_time_utc": "2026-11-18T00:00:00Z",
       "screener": {"commit": "abc"},
       "evidence": [{"fact_id": "F1", "kind": "annual_section", "title": "t", "form": "10-K", "period": "2025", "effective_at": "2026-01-01T00:00:00Z",
@@ -55,7 +54,7 @@ def reply(**over):
          "inputs": {"rev_growth": [0.05, 0.05, 0.04, 0.04, 0.03], "op_margin": [0.14, 0.14, 0.14, 0.14, 0.14], "long_run_op_margin": 0.13,
                     "terminal_growth": 0.03, "fade_years": 10, "return_on_new_investment_long_run": 0.15, "capex_to_revenue": 0.06},
          "ranges": {"long_run_op_margin": [0.10, 0.16], "rev_growth_y3": [0.02, 0.07], "terminal_growth": [0.02, 0.035]},
-         "cash_not_free": None, "base_year_one_offs": None,
+         "cash_not_free": None, "non_operating_recurring": None,
          "reasons": {k: {"why": f"Because of {k}.", "quotes": [{"id": "F1", "quote": QUOTE}]} for k in D.INPUT_KEYS},
          "biggest_risks": [{"risk": "Demand softens.", "input_hit": "op_margin", "bear_value": 0.12}], "confidence": "medium"}
     for path, v in over.items():                       # "inputs.fade_years": 30
@@ -69,10 +68,6 @@ def reply(**over):
 
 def cash(value=2500, scale="thousands", quote=Q_CASH, what="cash held for customers"):
     return {"value": value, "scale": scale, "what": what, "quotes": [{"id": "F2", "quote": quote}]}
-
-
-def one_off(value, sign, quote, scale="millions", what="an item"):
-    return {"value": value, "scale": scale, "sign": sign, "what": what, "quotes": [{"id": "F2", "quote": quote}]}
 
 
 def stub(monkeypatch, replies):
@@ -89,9 +84,11 @@ def stub(monkeypatch, replies):
     return sent
 
 
-def arrange(tmp_path, monkeypatch, replies=(), facts=None, pk=PK):
+def arrange(tmp_path, monkeypatch, replies=(), facts=None, pk=PK, nonop=None):
     f = facts or dict(C.facts(), eps_diluted=C.series([1.0] * 5))              # WO_UV2: with a filed EPS the share count is proven, so no stamp of an unproven count rides in the flags
     b = dict(inputs.base(f, market_cap=180e6, bill_rate=0.04), stub_days=0, g_anchor=0.03, bill_source="test")
+    if nonop is not None:                                                        # G2: a filed non-operating history ending at the base year's k0 - k0_interest
+        b["nonop"] = {"history": dict(zip(C.ENDS[-len(nonop):], nonop)), "k_other0": nonop[-1], "lines": {}, "years_left_out": []}
     bar = forecast.record_bar(b["record"]["op_margin"])
     packet = tmp_path / "packet.json"
     packet.write_text(json.dumps(pk), encoding="utf-8")
@@ -110,10 +107,10 @@ def run(tmp_path, packet, seed=1000, family="operating", **k):
 
 def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
-    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "0d88ad76a505f89c3cfa90dbac73b8d43204a9f38994243841473b5badafe625"
+    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "ca685f426de8e68830ee79be7326008b4136f3384d1c01c1e13fc35a67a5e8f7"
     assert "1 in 4 chance of being undershot" in D.TASK and "1 in 4 chance of being overshot" in D.TASK and "Do not quote the PRIOR READ" in D.TASK
     assert D.METHOD == "decided.v1" and D.DECIDED_VERSION.startswith("decided.v3")        # WO_NC10a: the label stays, the prompt version moves
-    assert "cash_not_free" in D.TASK and "base_year_one_offs" in D.TASK and "tax_rate_representative" in D.TASK and "debt_level_representative" in D.TASK
+    assert "cash_not_free" in D.TASK and "non_operating_recurring" in D.TASK and "tax_rate_representative" in D.TASK and "debt_level_representative" in D.TASK
     assert "since_base_year" in D.TASK and "you neither leave an acquisition out of your inputs nor lower them for its cost" in D.TASK        # WO_NC10a
 
 
@@ -233,11 +230,12 @@ PROBLEMS = [
     ("cash scale unknown", {"cash_not_free": cash(scale="lakhs")}, "cash_not_free.scale must be one of"),
     ("cash value zero", {"cash_not_free": cash(value=0)}, "cash_not_free.value must be a number above 0"),
     ("cash with no what", {"cash_not_free": dict(cash(), what="")}, "cash_not_free.what is missing"),
-    ("one-off sign unknown", {"base_year_one_offs": [one_off(1.2, "loss", Q_LOSS)]}, "base_year_one_offs[0].sign must be one of charge, gain"),
-    ("second one-off digits not in the quote", {"base_year_one_offs": [one_off(1.2, "charge", Q_LOSS), one_off(0.5, "gain", Q_GAIN)]}, "base_year_one_offs[1]: the number 0.5 does not appear"),
-    ("one-off quote not found", {"base_year_one_offs": [one_off(1.2, "charge", "A loss of $1.2 million that is not there")]}, "base_year_one_offs[0] has no quote found word for word"),
-    ("one-offs that leave no earnings base", {"base_year_one_offs": [one_off(50.0, "gain", Q_BIG)]}, "the adjustments leave no earnings base"),
-    ("one-offs not a list", {"base_year_one_offs": {"value": 1}}, "base_year_one_offs must be null or a list"),
+    # G2 (v3.8): the form of non_operating_recurring (its rules on a filed history: test_nonop_g2.py)
+    ("non-operating mode unknown", {"non_operating_recurring": {"mode": "sideways", "rationale": "x"}}, "non_operating_recurring.mode must be one of zero, itemized, historical_anchor"),
+    ("non-operating anchor missing", {"non_operating_recurring": {"mode": "historical_anchor", "rationale": "x"}}, "non_operating_recurring.anchor must be one of"),
+    ("non-operating items empty", {"non_operating_recurring": {"mode": "itemized", "items": [], "rationale": "x"}}, "non_operating_recurring.items must be a list"),
+    ("non-operating without a rationale", {"non_operating_recurring": {"mode": "zero"}}, "non_operating_recurring.rationale is missing"),
+    ("non-operating not an object", {"non_operating_recurring": [1]}, "non_operating_recurring must be null or an object"),
 ]
 
 
@@ -668,7 +666,7 @@ def test_cash_not_free_reduces_excess_cash_and_returns_its_interest_to_the_earni
     assert a["excess_cash_before"] == 7.0e6 and a["excess_cash_after"] == pytest.approx(4.5e6)
     assert a["k0_before"] == 3.28e6 and a["k0_after"] == pytest.approx(3.18e6) and a["k0_interest"] == b["k0_interest"] == 1.0e6
     assert a["x0_before"] == 10.176e6 and a["x0_after"] == pytest.approx(10.256e6) and a["cash_interest_returned"] == pytest.approx(1.0e5)
-    assert a["cash_not_free"]["amount"] == 2.5e6 and a["cash_not_free"]["quotes"] == [{"id": "F2", "quote": Q_CASH}] and a["base_year_one_offs"] == []
+    assert a["cash_not_free"]["amount"] == 2.5e6 and a["cash_not_free"]["quotes"] == [{"id": "F2", "quote": Q_CASH}] and a["nonop_taken_out"] == 0.0
     assert a["stamps"] == ["cash_not_free_taken_out_of_excess_cash", "interest_on_cash_not_free_returned_to_the_earnings_base",
                            "cash_not_free_counted_in_working_capital", "ronic0_not_readjusted"]
     # the cash that is not free is an operating asset: it enters the working capital the base left all cash out of (2026-11-27)
@@ -683,9 +681,9 @@ def test_cash_not_free_reduces_excess_cash_and_returns_its_interest_to_the_earni
     # the pinned base is stored unchanged, the reference value is on the unadjusted base
     assert res["base"] == b and res["decided"]["value_at_old_defaults"] == D.old_defaults(b, bar, C.R)[0]
     # the bridge stays exact: the base-year operating margin bridges to the adjusted x0
-    ab, adj = D.adjust_base(b, a["cash_not_free"], [])
+    ab, adj = D.adjust_base(b, a["cash_not_free"], 0.0)
     assert inputs.bridge_x_margin(ab, [b["op_margin0"]], [b["R0"]])[0] * b["R0"] == pytest.approx(ab["x0"], rel=1e-12) and ab["m0"] == pytest.approx(ab["x0"] / b["R0"])
-    assert ab["cash_interest_pretax"] == pytest.approx(b["cash_interest_pretax"] - 1.0e5) and adj == a
+    assert ab["cash_interest_pretax"] == pytest.approx(b["cash_interest_pretax"] - 1.0e5) and adj == {k: v for k, v in a.items() if k != "non_operating"}
 
 
 def test_the_desk_value_moves_by_the_cash_taken_out_at_face_plus_the_earnings_change(tmp_path, monkeypatch):
@@ -697,60 +695,65 @@ def test_the_desk_value_moves_by_the_cash_taken_out_at_face_plus_the_earnings_ch
     assert res["values"]["base"] > only_cash                      # the interest on that cash is now earned in the operating base, not dropped
 
 
-def test_base_year_one_offs_are_taken_out_of_the_held_constant_and_not_its_interest_part(tmp_path, monkeypatch):
-    offs = [one_off(1.2, "charge", Q_LOSS), one_off(0.4, "gain", Q_GAIN)]
-    res, b, bar, sent = adj_run(tmp_path, monkeypatch, {"base_year_one_offs": offs})
+# G2 (v3.8): the fixture's base year holds k0 - k0_interest = 2.28 million of other non-operating items; HIGH_LIKE: that year 0.8 million above the
+# earlier years (median of the five years 1.48 million), LOW_LIKE: 0.32 million below them (median 2.60 million)
+HIGH_LIKE = [1.40e6, 1.45e6, 1.48e6, 1.50e6, 2.28e6]
+LOW_LIKE = [2.50e6, 2.60e6, 2.68e6, 2.70e6, 2.28e6]
+MEDIAN = {"mode": "historical_anchor", "anchor": "median_5y", "items": [], "base_year_explanation_quote": None, "rationale": "The earlier years are the lasting level."}
+
+
+def test_the_held_non_operating_amount_is_taken_out_of_the_held_constant_and_not_its_interest_part(tmp_path, monkeypatch):
+    res, b, bar, sent = adj_run(tmp_path, monkeypatch, {"non_operating_recurring": MEDIAN}, nonop=HIGH_LIKE)
     a = res["decided"]["adjustments"]
-    # charges 1.2e6 less gains 0.4e6 = 0.8e6 of pretax earnings put back: k0 3.28e6 - 0.8e6; x0 10.176e6 + 0.8e6 x 0.8; excess cash untouched
+    # 2.28e6 held in the base year less 1.48e6 read as lasting = 0.8e6 of pretax earnings put back: k0 3.28e6 - 0.8e6; x0 10.176e6 + 0.8e6 x 0.8
     assert res["status"] == "ok" and a["k0_before"] == 3.28e6 and a["k0_after"] == pytest.approx(2.48e6) and a["k0_interest"] == 1.0e6
     assert a["x0_after"] == pytest.approx(10.816e6) and a["excess_cash_after"] == a["excess_cash_before"] == 7.0e6 and a["cash_interest_returned"] == 0.0
-    assert (a["one_offs_charge"], a["one_offs_gain"]) == (pytest.approx(1.2e6), pytest.approx(0.4e6)) and a["cash_not_free"] is None
-    assert a["w_after"] == a["w_before"] == b["w"]                                         # no cash declared: the working capital is as filed
-    assert [(o["sign"], o["amount"]) for o in a["base_year_one_offs"]] == [("charge", pytest.approx(1.2e6)), ("gain", pytest.approx(0.4e6))]
-    assert a["stamps"] == ["base_year_one_offs_taken_out_of_k0", "ronic0_not_readjusted"]
+    assert a["nonop_taken_out"] == pytest.approx(0.8e6) and a["cash_not_free"] is None and a["w_after"] == a["w_before"] == b["w"]
+    assert a["non_operating"]["mode"] == "historical_anchor" and a["non_operating"]["k_recur"] == pytest.approx(1.48e6)
+    assert a["stamps"] == ["non_operating_held_from_read", "ronic0_not_readjusted"]
     hb = hand_base(b, k0=2.48e6, x0=10.816e6)
     assert res["values"]["base"] == pytest.approx(D.value_inputs(hb, C.R, reply()["inputs"])[0], rel=1e-12)
-    ab, _ = D.adjust_base(b, None, [dict(o, sign=s) for o, s in zip(a["base_year_one_offs"], ("charge", "gain"))])
+    ab, _ = D.adjust_base(b, None, a["nonop_taken_out"])
     assert inputs.bridge_x_margin(ab, [b["op_margin0"]], [b["R0"]])[0] * b["R0"] == pytest.approx(ab["x0"], rel=1e-12)
 
 
-def test_removing_a_charge_raises_the_value_and_removing_a_gain_lowers_it(tmp_path, monkeypatch):
+def test_holding_less_than_the_base_year_raises_the_value_and_holding_more_lowers_it(tmp_path, monkeypatch):
     base = D.value_inputs(arrange(tmp_path, monkeypatch)[1], C.R, reply()["inputs"])[0]
-    up = adj_run(tmp_path, monkeypatch, {"base_year_one_offs": [one_off(1.2, "charge", Q_LOSS)]})[0]["values"]["base"]
-    down = adj_run(tmp_path, monkeypatch, {"base_year_one_offs": [one_off(0.4, "gain", Q_GAIN)]})[0]["values"]["base"]
-    assert up > base > down
+    up = adj_run(tmp_path, monkeypatch, {"non_operating_recurring": MEDIAN}, nonop=HIGH_LIKE)[0]
+    down = adj_run(tmp_path, monkeypatch, {"non_operating_recurring": MEDIAN}, nonop=LOW_LIKE)[0]
+    assert down["decided"]["adjustments"]["nonop_taken_out"] == pytest.approx(-0.32e6)                # a negative change: k0 rises, x0 falls
+    assert up["values"]["base"] > base > down["values"]["base"]
 
 
 def test_both_adjustments_together_add_up_on_the_one_copy(tmp_path, monkeypatch):
-    offs = [one_off(1.2, "charge", Q_LOSS), one_off(0.4, "gain", Q_GAIN)]
-    res, b, bar, sent = adj_run(tmp_path, monkeypatch, {"cash_not_free": cash(), "base_year_one_offs": offs})
+    res, b, bar, sent = adj_run(tmp_path, monkeypatch, {"cash_not_free": cash(), "non_operating_recurring": MEDIAN}, nonop=HIGH_LIKE)
     a = res["decided"]["adjustments"]
     assert a["k0_after"] == pytest.approx(3.28e6 - 1.0e5 - 0.8e6) and a["x0_after"] == pytest.approx(10.176e6 + 0.9e6 * 0.8) and a["excess_cash_after"] == pytest.approx(4.5e6)
     assert a["stamps"] == ["cash_not_free_taken_out_of_excess_cash", "interest_on_cash_not_free_returned_to_the_earnings_base",
-                           "cash_not_free_counted_in_working_capital", "base_year_one_offs_taken_out_of_k0", "ronic0_not_readjusted"]
+                           "cash_not_free_counted_in_working_capital", "non_operating_held_from_read", "ronic0_not_readjusted"]
     hb = hand_base(b, excess_cash=4.5e6, k0=2.38e6, x0=10.896e6, w=b["w"] + 2.5e6 / b["R0"])
     assert res["values"]["base"] == pytest.approx(D.value_inputs(hb, C.R, reply()["inputs"])[0], rel=1e-12)
 
 
-def test_null_and_empty_adjustments_leave_the_base_and_the_values_exactly_as_they_were(tmp_path, monkeypatch):
+def test_null_adjustments_leave_the_base_and_the_values_exactly_as_they_were(tmp_path, monkeypatch):
     res, b, bar, sent = adj_run(tmp_path, monkeypatch, {})
     a = res["decided"]["adjustments"]
-    assert a["cash_not_free"] is None and a["base_year_one_offs"] == [] and a["stamps"] == [] and a["k0_after"] == a["k0_before"] and a["excess_cash_after"] == a["excess_cash_before"]
+    assert a["cash_not_free"] is None and a["nonop_taken_out"] == 0.0 and a["stamps"] == [] and a["k0_after"] == a["k0_before"] and a["excess_cash_after"] == a["excess_cash_before"]
     assert res["values"]["base"] == D.value_inputs(b, C.R, reply()["inputs"])[0]
-    empty = adj_run(tmp_path, monkeypatch, {"base_year_one_offs": []})[0]
-    assert empty["status"] == "ok" and empty["values"] == res["values"]
+    held = adj_run(tmp_path, monkeypatch, {}, nonop=LOW_LIKE)[0]                       # a history no check trips: null holds the base year
+    assert held["status"] == "ok" and held["values"] == res["values"] and held["decided"]["adjustments"]["non_operating"]["mode"] == "base_year_default"
 
 
 def test_a_reply_of_the_v1_shape_without_the_new_keys_is_invalid_then_repaired(tmp_path, monkeypatch):
     v1 = reply()
-    for k in ("cash_not_free", "base_year_one_offs"):
+    for k in ("cash_not_free", "non_operating_recurring"):
         del v1[k]
     del v1["situation"]["tax_rate_representative"], v1["situation"]["debt_level_representative"]
     packet, b, bar, sent, _ = arrange(tmp_path, monkeypatch, [v1, reply()])
     res = run(tmp_path, packet)
     msg = sent[1][3]["content"]
     assert res["status"] == "ok" and res["checked_attempt"] == 2
-    assert all(x in msg for x in ("cash_not_free is missing", "base_year_one_offs is missing", "situation.tax_rate_representative must be", "situation.debt_level_representative must be"))
+    assert all(x in msg for x in ("cash_not_free is missing", "non_operating_recurring is missing", "situation.tax_rate_representative must be", "situation.debt_level_representative must be"))
     packet, b, bar, sent, _ = arrange(tmp_path, monkeypatch, [v1, v1])
     assert run(tmp_path, packet)["reason"] == "decision_invalid"
 
@@ -774,13 +777,12 @@ def test_the_tax_and_debt_flags_are_flags_and_move_no_number(tmp_path, monkeypat
 
 
 def test_the_second_tax_rate_uses_the_same_adjustments_on_its_own_base(tmp_path, monkeypatch):
-    offs = [one_off(1.2, "charge", Q_LOSS)]
-    res, b, bar, sent = adj_run(tmp_path, monkeypatch, {"cash_not_free": cash(), "base_year_one_offs": offs}, facts=TS.fb_facts())
+    res, b, bar, sent = adj_run(tmp_path, monkeypatch, {"cash_not_free": cash(), "non_operating_recurring": MEDIAN}, facts=TS.fb_facts(), nonop=HIGH_LIKE)
     tr, a = res["tax_range"], res["decided"]["adjustments"]
     alt_b = D.vrun.alt_tax_base(TS.fb_facts(), b, 180e6)
-    alt_adj, _ = D.adjust_base(alt_b, a["cash_not_free"], [dict(a["base_year_one_offs"][0])])
+    alt_adj, _ = D.adjust_base(alt_b, a["cash_not_free"], a["nonop_taken_out"])
     assert tr["status_alt"] == "ok" and tr["values"] == res["values"] and tr["values_alt"]["base"] == D.value_inputs(alt_adj, C.R, reply()["inputs"])[0]
-    assert alt_adj["tau"] == b["tax_fallback"]["rate_alt"] and alt_adj["k0"] == pytest.approx(alt_b["k0"] - 1.0e5 - 1.2e6)
+    assert alt_adj["tau"] == b["tax_fallback"]["rate_alt"] and alt_adj["k0"] == pytest.approx(alt_b["k0"] - 1.0e5 - a["nonop_taken_out"])
     assert tr["values_alt"]["base"] != D.value_inputs(alt_b, C.R, reply()["inputs"])[0]
 
 
@@ -1043,7 +1045,7 @@ def test_a_disposal_is_the_other_sign_and_a_negative_filed_figure_is_stamped_not
 
 
 def test_the_events_apply_on_the_same_copy_after_the_cash_not_free_step_and_with_the_one_offs(tmp_path, monkeypatch):
-    res, b, *_ = ev_run(tmp_path, monkeypatch, [reply(cash_not_free=cash(), base_year_one_offs=[one_off(1.2, "charge", Q_LOSS)], since_base_year=since(**FULL))],
+    res, b, *_ = ev_run(tmp_path, monkeypatch, [reply(cash_not_free=cash(), non_operating_recurring=dict(MEDIAN), since_base_year=since(**FULL))], nonop=[1.0e6, 1.05e6, 1.08e6, 1.10e6, 2.28e6],
                         pk=dict(PKQ, evidence=[PKQ["evidence"][0], PKQ["evidence"][1], PKQ["evidence"][2], PKQ["evidence"][3]]))
     a = res["decided"]["adjustments"]
     # 7.0 - 2.5 (cash not free) - 3.0 - 0.5 - 0.4 + 0.1 + 0.2 = 0.9 million; k0 and x0 as in v2 for the cash and the charge; the read's 10.5 million
@@ -1060,7 +1062,7 @@ def test_the_second_tax_rate_carries_the_events(tmp_path, monkeypatch):
     tr = res["tax_range"]
     ev = D.resolve_events({"found": False}, D.read_events(res["inputs"], b, {"F3": F3_TEXT}, Q3END)[1], 180e6, 12.5)
     alt_b = D.vrun.alt_tax_base(TS.fb_facts(), b, 180e6)
-    alt, _ = D.adjust_base(alt_b, None, [], ev)
+    alt, _ = D.adjust_base(alt_b, None, 0.0, ev)
     assert tr["status_alt"] == "ok" and tr["values_alt"]["base"] == D.value_inputs(alt, C.R, reply()["inputs"])[0]
     assert alt["excess_cash"] == pytest.approx(alt_b["excess_cash"] - 3.6e6) and alt["shares"] == alt_b["shares"]       # v3.1: the read-only count is unexplained
     assert tr["values_alt"]["base"] != D.value_inputs(alt_b, C.R, reply()["inputs"])[0]
@@ -1236,8 +1238,8 @@ def test_the_decided_method_asks_for_the_deferred_base_and_values_it_on_the_read
     with pytest.raises(desk.DeskRefusal):
         D.value_inputs(dict(b, stub_days=0, stamps=[]), C.R, reply()["inputs"])          # without the stamp a return at or below zero is refused, as before
     with pytest.raises(desk.DeskRefusal) as e:                                           # a filed pretax profit: the adjustments must give an earnings base
-        D.adjust_base(dict(b, stamps=[inputs.E0_DEFERRED, inputs.E0_PRETAX_POSITIVE]), None, [])
-    assert e.value.code == "e0_not_positive" and D.adjust_base(b, None, [])[0]["x0"] == -1.0
+        D.adjust_base(dict(b, stamps=[inputs.E0_DEFERRED, inputs.E0_PRETAX_POSITIVE]), None, 0.0)
+    assert e.value.code == "e0_not_positive" and D.adjust_base(b, None, 0.0)[0]["x0"] == -1.0
 
 
 # ---- the decided method's base: a missing operating-income series is derived, the share scale is proven at a wider band (2026-11-27) ----
@@ -1251,10 +1253,10 @@ def test_decided_changes_nothing_for_a_company_that_files_everything():
     dec = inputs.base(_f(), market_cap=180e6, bill_rate=0.04, decided=True)
     # DA1 (2026-12-08): the decided method chooses its plant rule by inputs.plant_rule, so its depreciation fields and da_ stamps may
     # differ; everything else is unchanged. v3.7 (G1, G3-G5): the decided base also carries the minority share, the preferred record, the weighted
-    # count and the cash detail, and stamps whether the year-end count was checked
+    # count and the cash detail, and stamps whether the year-end count was checked; v3.8 (G2): the non-operating history and its stamps
     def strip(x):
-        x = {k: v for k, v in x.items() if k not in ("k0_nci", "preferred", "shares_weighted", "cash_detail")}
-        return dict(x, ppe=None, da_rule=None, stamps=[s for s in x["stamps"] if not s.startswith(("da_", "shares_year_end_"))])
+        x = {k: v for k, v in x.items() if k not in ("k0_nci", "preferred", "shares_weighted", "cash_detail", "nonop")}
+        return dict(x, ppe=None, da_rule=None, stamps=[s for s in x["stamps"] if not s.startswith(("da_", "shares_year_end_", "nonop_history_"))])
     assert dec.pop("options") == {"decided": True} and strip(dec) == strip(plain)
 
 

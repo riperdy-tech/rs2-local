@@ -83,9 +83,11 @@ def test_the_minority_share_scales_with_revenue_and_the_base_year_is_unchanged()
     assert "k0_nci" not in _base(f, decided=False)
 
 
-def test_a_minority_that_absorbs_losses_stays_flat():
+def test_a_minority_that_absorbs_losses_is_zero_in_the_base_year_and_the_bridge():
+    plain = _base(_f())
     b = _base(_f(nci_income=C.series([-0.5 * M] * 5)))
-    assert b["k0_nci"] == 0.0 and "nci_negative_held_flat" in b["stamps"]
+    assert b["k0_nci"] == 0.0 and "nci_negative_zeroed" in b["stamps"]
+    assert b["x0"] == pytest.approx(plain["x0"]) and b["k0"] == pytest.approx(plain["k0"])        # no credit in X_0, none in K_0 or any X_t
 
 
 # ---- G5: the year-end share count (BUYBACK_LIKE) ----
@@ -99,13 +101,13 @@ def test_a_buyback_during_the_year_uses_the_year_end_count():
 
 def test_the_year_end_count_carries_the_dilution_of_the_year():
     f = _f(shares_period_end=_one(9 * M), basic_shares=_one(9.5 * M))           # diluted 10 against basic 9.5
-    assert _base(f)["shares"] == pytest.approx(9 * M * 10 / 9.5)
+    assert _base(f)["shares"] == pytest.approx(9 * M + 0.5 * M)                    # v24: the dilution is added, not multiplied
 
 
 def test_a_small_change_another_class_or_a_missing_part_keeps_the_weighted_count():
     assert _base(_f(shares_period_end=_one(9.95 * M), basic_shares=_one(10 * M)))["shares"] == pytest.approx(10 * M)
     other = _base(_f(shares_period_end=_one(3 * M), basic_shares=_one(10 * M)))
-    assert other["shares"] == pytest.approx(10 * M) and "shares_year_end_not_comparable:0.30" in other["stamps"]
+    assert other["shares"] == pytest.approx(10 * M) and "share_count_yearend_outside_band:0.30" in other["stamps"]
     none = _base(_f(shares_period_end=_one(9 * M)))
     assert none["shares"] == pytest.approx(10 * M) and "shares_year_end_not_checked" in none["stamps"]
     assert _base(_f(shares_period_end=_one(9 * M), basic_shares=_one(10 * M)), decided=False)["shares"] == pytest.approx(10 * M)
@@ -136,10 +138,10 @@ def test_a_named_amount_equal_to_the_restricted_cash_outside_the_line_is_refused
     assert D.restricted_outside_match(2.01 * M, b["cash_detail"])[1] == pytest.approx(2 * M)
     assert D.restricted_outside_match(1.5 * M, b["cash_detail"]) is None          # cash inside the line stays nameable
     obj = {"cash_not_free": {"value": "2,000", "scale": "thousands", "what": "restricted cash",
-                             "quotes": [{"id": "F1", "quote": "restricted cash of $2,000"}]}, "base_year_one_offs": None}
+                             "quotes": [{"id": "F1", "quote": "restricted cash of $2,000"}]}, "non_operating_recurring": None}
     problems = D.read_adjustments(obj, b, {"F1": "The company held restricted cash of $2,000 thousand at year end."})[0]
     assert len(problems) == 1 and "already leaves it out" in problems[0]
-    obj["cash_not_free"].update(value="1,500", quotes=[{"id": "F1", "quote": "a minimum cash balance of $1,500"}])
+    obj["cash_not_free"].update(value="1,500", what="minimum cash", quotes=[{"id": "F1", "quote": "a minimum cash balance of $1,500"}])
     assert D.read_adjustments(obj, b, {"F1": "Loan covenants require a minimum cash balance of $1,500 thousand."})[0] == []
 
 
@@ -147,3 +149,32 @@ def test_no_restricted_cash_known_outside_means_no_refusal():
     for cd in (_base(_cash_f(cash_tag="CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", total=None))["cash_detail"],
                _base(_cash_f(total=None))["cash_detail"], None):
         assert D.restricted_outside_match(2 * M, cd) is None
+
+
+def test_part_of_the_restricted_cash_named_again_gets_one_repair_then_a_flag():
+    b = _base(_cash_f(restricted_cash_current=_one(2 * M)))
+    obj = {"cash_not_free": {"value": "1,500", "scale": "thousands", "what": "restricted cash",
+                             "quotes": [{"id": "F1", "quote": "restricted cash of $1,500"}]}, "non_operating_recurring": None}
+    texts = {"F1": "Of it, restricted cash of $1,500 thousand secures letters of credit."}
+    first = D.read_adjustments(obj, b, texts)[0]
+    assert len(first) == 1 and "INSIDE the counted cash" in first[0]
+    second = D.read_adjustments(obj, b, texts, attempt=2)
+    assert second[0] == [] and second[3]["near_restricted"]
+
+
+def test_the_preferred_charge_follows_the_year_end_balance_and_a_par_balance_is_not_the_claim():
+    two = lambda a, c: {"values": [{"end": e, "value": v, "tag": "T", "form": "10-K", "accn": "a"} for e, v in ((C.ENDS[-2], a), (E0, c))]}   # noqa: E731
+    half = _base(_f(preferred_dividends=_one(1 * M), eps_diluted=C.series([0.9] * 5), preferred_equity=two(20 * M, 10 * M)))
+    assert half["preferred"]["charge_pretax"] == pytest.approx(1 * M * 10 / 15 / (1 - half["tau"])) and "pdiv_scaled_to_yearend_balance" in half["stamps"]
+    par = _base(_f(preferred_dividends=_one(1 * M), eps_diluted=C.series([0.9] * 5), preferred_equity=two(0.01 * M, 0.01 * M)))
+    assert par["preferred"]["charge_pretax"] == pytest.approx(1 * M / (1 - par["tau"])) and "pdiv_par_value_only" in par["stamps"]
+
+
+def test_a_loss_year_with_no_dilution_is_stamped():
+    f = _f(shares_period_end=_one(9 * M), basic_shares=_one(10 * M), diluted_shares=_one(10 * M))
+    stamps = []
+    assert inputs.year_end_shares(f, E0, 10 * M, stamps, ni0=-1 * M) == pytest.approx(9 * M)
+    assert "dilution_masked_by_loss" in stamps
+    stamps = []
+    inputs.year_end_shares(f, E0, 10 * M, stamps, ni0=1 * M)
+    assert "dilution_masked_by_loss" not in stamps

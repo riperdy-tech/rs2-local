@@ -23,10 +23,12 @@ from qwen_c.value.facts import (DA_EXCLUDES_AMORTIZATION, ITEM_SUBSTITUTES, PRET
                                   has_stamp, taxonomy_of)
 from qwen_c.value.ix_figures import SHARES_STAMP, STAMP as IX_STAMP
 
-INPUTS_VERSION = "m3q.inputs.v23"   # v23 2026-12-19 base audit (decided method only): G3 preferred dividends held as a fixed pretax charge pdiv/(1-tau) unless the diluted EPS counts the preferred as converted; G4 the minority share (k0_nci) scales with revenue beside interest where it is a share of profits (a negative one stays flat, stamped); G5 the year-end outstanding count (times the diluted/basic ratio) where it differs from the weighted-average count by more than 1%; G1 base["cash_detail"], the counted cash line and the restricted cash filed outside it   # v22 2026-12-15 DA2 (decided method only): the plant rule uses the gross-plant vintages only where they fit the filed capex, else net plant (gross plant keeps fully depreciated assets), and holds the base year's amortization flat where no amortization schedule is filed   # v21 v21 2026-11-19 a filed finance-lease liability is the debt wherever no debt tag resolves, also where cash would cover any debt the interest allows (it was taken as no debt: 0); where no short-term investment tag is filed, the available-for-sale debt securities maturing within one year (fair value, at most the filed total) are the short-term investments of the base and opening years (stamped st_investments_from_afs_debt_maturing_within_one_year); a name with a short-term investment tag, or with no such maturity figure for the base year, is unchanged   # v20 2026-11-19 finance-lease liabilities are the debt where no debt tag resolves and the base would be refused (the filed total, or the present value of the filed payments; parts reconciled; stamped debt_from_finance_lease_liability); names that passed before are unchanged   # v19 2026-11-19 WO_UV5: where the IFRS finance-cost bundle gives a cost of debt outside the band, ifrs-full:InterestExpense of the same year is used if it gives one inside the band (stamped interest_ifrs_expense_for_finance_costs, base["interest_ifrs_expense"]); a pooled capex or D&A series read from the filing holds the filing's years only (an assertion refusal ix_series_mixed replaces the old flag; history_short names the filing's columns); names that passed before are unchanged   # v18 2026-11-19 WO_UV3: diluted shares from class-of-stock members (proven against the member EPS by check_shares, no rescaling) where no other count resolves; every ix_read stamp of a figure the base uses reaches base["stamps"]; names that passed before are unchanged   # v17 2026-11-19 WO_UV2: senior-notes debt tags where no debt tag resolves (parts reconciled), cash interest also supplies the base year's interest where operating income is derived, an unclassified balance sheet gives working capital 0 for every family (flag working_capital_unclassified_balance_sheet), partnership units with per-unit EPS as the diluted count, a filed 0.0 preferred balance is a value and preferred dividends are taken as 0 where EPS x shares reconciles (financial route), derived-pretax and redeemable-NCI flags; names that passed before are unchanged   # v16 2026-11-19 WO_NC9c: base() takes real_estate (the decided method's real-estate family: an unclassified balance sheet gives working capital 0, a stale operating-income tag gives pretax plus interest, each stamped; False is byte-identical)   # v15 2026-11-18 WO_NC8: base() takes interest_override (the interest on borrowings stated from the filing text) where the tagged figure gives a cost of debt outside the band; stamped interest_from_filing_text, base["interest_from_filing"], the lease and financing-interest additions are not made for it, a kd_out_of_band refusal carries .figures   # v14 2026-11-18 WO_NC3: tax_rate's last rung is the statutory rate the company files for the base year (stamped tax_rate_statutory_fallback), base() carries it with a second rate (tax_fallback) and takes tau_override for the value at that rate   # v13 2026-11-18 WO_NC2: base["stamps"] also carry the substitute labels and scope stamps of equity, capex, D&A, current items and pretax income   # v12 2026-11-17 WO_NC1: labelled substitutes (period-end share count, cash interest paid) only where the exact figure is absent; base["substitutes"] only when one is used   # v11 2026-11-07 coverage A: check_shares accepts a diluted share count filed in thousands where the rescaled count reconciles with filed diluted EPS   # v10 2026-11-03 F_SPEC_valuation_menu v1.3 (F11): base["ytd"], the facts' year-to-date pair of year 1 (menu option ytd)   # v9 2026-11-03 F_SPEC_valuation_menu F6: tau = 0 where no income tax is filed; IFRS 16 lease liabilities in debt where lease interest is in the interest; kd with the financing interest outside nonoperating interest   # v8 2026-11-03 F_SPEC_valuation_menu §2.1, §6: record.rev_growth; stamps for zero and outside-band tax, kd unused at delta 0, OI from pretax plus interest, ADS share scale   # v7 2026-10-31 CROSS_CHECK_Q3 5/6 and Q3b N4/N5/N8: the financial base's data rules, common equity   # v6 2026-10-30 WO_Q6: base_financial record book_growth_max; v5 2026-10-30 B12b bounds: delta cap, negative equity at the cap, interest-only K_0 scaling   # v4 2026-10-30 B12: K_0 scales with revenue, delta at the book ratio   # v3 2026-10-30 CROSS_CHECK_Q2: net-debt delta, NCI bounds, vintages bounds, stamps
+INPUTS_VERSION = "m3q.inputs.v24"   # v24 2026-12-20 G2 and the outside review (decided method only): base["nonop"], the per-year non-operating items other than interest (K_other_e = OI_e - PT_e - IE_e + C_e x bill_e, the year's own bill rate from bill_history) and the tagged lines below operating income; G4 a negative minority share is 0 in pt_ex, k0 and the bridge alike (nci_negative_zeroed); G3 the preferred charge scales to the year-end balance where it moved over 20% (both balances at least 5 x the dividends) and a balance under 2 x the dividends is par only; G5 dilution carried additively (year-end basic + max(0, diluted - basic)), stamps for a count outside the band and dilution masked by a loss   # v23 2026-12-19 base audit (decided method only): G3 preferred dividends held as a fixed pretax charge pdiv/(1-tau) unless the diluted EPS counts the preferred as converted; G4 the minority share (k0_nci) scales with revenue beside interest where it is a share of profits (a negative one stays flat, stamped); G5 the year-end outstanding count (times the diluted/basic ratio) where it differs from the weighted-average count by more than 1%; G1 base["cash_detail"], the counted cash line and the restricted cash filed outside it   # v22 2026-12-15 DA2 (decided method only): the plant rule uses the gross-plant vintages only where they fit the filed capex, else net plant (gross plant keeps fully depreciated assets), and holds the base year's amortization flat where no amortization schedule is filed   # v21 v21 2026-11-19 a filed finance-lease liability is the debt wherever no debt tag resolves, also where cash would cover any debt the interest allows (it was taken as no debt: 0); where no short-term investment tag is filed, the available-for-sale debt securities maturing within one year (fair value, at most the filed total) are the short-term investments of the base and opening years (stamped st_investments_from_afs_debt_maturing_within_one_year); a name with a short-term investment tag, or with no such maturity figure for the base year, is unchanged   # v20 2026-11-19 finance-lease liabilities are the debt where no debt tag resolves and the base would be refused (the filed total, or the present value of the filed payments; parts reconciled; stamped debt_from_finance_lease_liability); names that passed before are unchanged   # v19 2026-11-19 WO_UV5: where the IFRS finance-cost bundle gives a cost of debt outside the band, ifrs-full:InterestExpense of the same year is used if it gives one inside the band (stamped interest_ifrs_expense_for_finance_costs, base["interest_ifrs_expense"]); a pooled capex or D&A series read from the filing holds the filing's years only (an assertion refusal ix_series_mixed replaces the old flag; history_short names the filing's columns); names that passed before are unchanged   # v18 2026-11-19 WO_UV3: diluted shares from class-of-stock members (proven against the member EPS by check_shares, no rescaling) where no other count resolves; every ix_read stamp of a figure the base uses reaches base["stamps"]; names that passed before are unchanged   # v17 2026-11-19 WO_UV2: senior-notes debt tags where no debt tag resolves (parts reconciled), cash interest also supplies the base year's interest where operating income is derived, an unclassified balance sheet gives working capital 0 for every family (flag working_capital_unclassified_balance_sheet), partnership units with per-unit EPS as the diluted count, a filed 0.0 preferred balance is a value and preferred dividends are taken as 0 where EPS x shares reconciles (financial route), derived-pretax and redeemable-NCI flags; names that passed before are unchanged   # v16 2026-11-19 WO_NC9c: base() takes real_estate (the decided method's real-estate family: an unclassified balance sheet gives working capital 0, a stale operating-income tag gives pretax plus interest, each stamped; False is byte-identical)   # v15 2026-11-18 WO_NC8: base() takes interest_override (the interest on borrowings stated from the filing text) where the tagged figure gives a cost of debt outside the band; stamped interest_from_filing_text, base["interest_from_filing"], the lease and financing-interest additions are not made for it, a kd_out_of_band refusal carries .figures   # v14 2026-11-18 WO_NC3: tax_rate's last rung is the statutory rate the company files for the base year (stamped tax_rate_statutory_fallback), base() carries it with a second rate (tax_fallback) and takes tau_override for the value at that rate   # v13 2026-11-18 WO_NC2: base["stamps"] also carry the substitute labels and scope stamps of equity, capex, D&A, current items and pretax income   # v12 2026-11-17 WO_NC1: labelled substitutes (period-end share count, cash interest paid) only where the exact figure is absent; base["substitutes"] only when one is used   # v11 2026-11-07 coverage A: check_shares accepts a diluted share count filed in thousands where the rescaled count reconciles with filed diluted EPS   # v10 2026-11-03 F_SPEC_valuation_menu v1.3 (F11): base["ytd"], the facts' year-to-date pair of year 1 (menu option ytd)   # v9 2026-11-03 F_SPEC_valuation_menu F6: tau = 0 where no income tax is filed; IFRS 16 lease liabilities in debt where lease interest is in the interest; kd with the financing interest outside nonoperating interest   # v8 2026-11-03 F_SPEC_valuation_menu §2.1, §6: record.rev_growth; stamps for zero and outside-band tax, kd unused at delta 0, OI from pretax plus interest, ADS share scale   # v7 2026-10-31 CROSS_CHECK_Q3 5/6 and Q3b N4/N5/N8: the financial base's data rules, common equity   # v6 2026-10-30 WO_Q6: base_financial record book_growth_max; v5 2026-10-30 B12b bounds: delta cap, negative equity at the cap, interest-only K_0 scaling   # v4 2026-10-30 B12: K_0 scales with revenue, delta at the book ratio   # v3 2026-10-30 CROSS_CHECK_Q2: net-debt delta, NCI bounds, vintages bounds, stamps
 POOL_YEARS = 5
 SHARES_YEAR_END_TOL = 0.01          # G5 (decided only): the year-end count replaces the weighted-average count when they differ by more than this
 SHARES_YEAR_END_BAND = (0.75, 1.33) # G5: a year-end count outside this ratio to the basic weighted count is another class or scale: not used
+PREF_PAR_MULT, PREF_CARRY_MULT, PREF_MOVE = 2.0, 5.0, 0.20   # G3 (outside review 2026-12-19): a balance under 2 x the year's dividends is a par value (a yield
+                                                              # over 50%); balances of at least 5 x (a yield of at most 20%) that moved over 20% scale the charge
 MIN_POOL_YEARS = 3
 TAX_BAND = (0.0, 0.35)
 PERSISTENT_SPREAD = 0.05
@@ -366,9 +368,11 @@ E0_DEFERRED = "earnings_base_not_positive_in_base_year"     # the stamp of base(
 E0_PRETAX_POSITIVE = "base_year_pretax_income_positive"     # with it: the filed pretax income is above 0, and X_0 is not only by the cash interest and minority share code takes out
 
 
-def base(f, *, market_cap, bill_rate, tau_override=None, interest_override=None, real_estate=False, interest_swap=None, defer_e0=False, decided=False):
+def base(f, *, market_cap, bill_rate, tau_override=None, interest_override=None, real_estate=False, interest_swap=None, defer_e0=False, decided=False,
+         bill_history=None):
     """The measured base for value_operating. `market_cap` (USD, from the formation's price row) sets delta at market weights (O5);
-    `bill_rate` (a fraction, or None) is the 3-month bill rate over the base fiscal year (the cash term). `tau_override` (WO_NC3):
+    `bill_rate` (a fraction, or None) is the 3-month bill rate over the base fiscal year (the cash term). `bill_history` (the decided method only;
+    {fiscal year end: that year's bill rate or None}) prices the cash term of the earlier years in base["nonop"]; None: no earlier year is priced. `tau_override` (WO_NC3):
     replaces the rate tax_rate returns in the base, RONIC and the NCI term, nothing else (the value at a statutory fallback's second rate).
     `interest_override` (WO_NC8, a number in the filing's currency): replaces the tagged interest expense of the base year where it is read, in the
     cost of debt, the interest scaled with revenue (k0_interest) and the interest added back in RONIC; the IFRS 16 lease and financing-interest
@@ -488,9 +492,10 @@ def base(f, *, market_cap, bill_rate, tau_override=None, interest_override=None,
     elif pt[e0] > 0 and abs(nci) / pt[e0] > NCI_MATERIAL:
         stamps.append("nci_material")
     pref_charge, preferred = (_preferred_charge(f, e0, ends[-2], ni.get(e0), tau, stamps) if decided else (0.0, None))       # G3
-    pt_ex = pt[e0] - i_pre - nci / (1 - tau) - pref_charge
+    nci_eff = max(nci, 0.0) if decided else nci      # G4 (outside review 2026-12-19): losses allocated to a minority (tax-equity allocations) are no lasting credit
     if decided and nci < 0:
-        stamps.append("nci_negative_held_flat")                                  # G4: losses allocated to the minority are not a share that grows
+        stamps.append("nci_negative_zeroed")
+    pt_ex = pt[e0] - i_pre - nci_eff / (1 - tau) - pref_charge
     x0 = (pt_ex + a0) * (1 - tau)
     if not x0 > 0:
         if not defer_e0:
@@ -500,6 +505,8 @@ def base(f, *, market_cap, bill_rate, tau_override=None, interest_override=None,
             stamps.append(E0_PRETAX_POSITIVE)
     k0 = oi[e0] - pt_ex
     k0_int = (_by_end(f, "interest_expense").get(e0) or 0.0) if interest_override is None else interest_override                  # B12b: only interest scales with revenue (debt grows with it)
+    nonop = (nonop_history(f, ends, oi, pt, e0, oi[e0] - pt[e0] + i_pre - k0_int, cash, sti, bill_history or {}, stamps)
+             if decided else None)                                                                                                   # G2
     stamps.append("bridge_constant_from_base_year")
     r_sum = sum(rev[e] for e in pool)
     da_tag = {v["end"]: v["tag"] for v in f["da"]["values"]}
@@ -585,7 +592,8 @@ def base(f, *, market_cap, bill_rate, tau_override=None, interest_override=None,
         if interest_override is None and _tag(f, "interest_expense", e0) == "FinanceCosts" and alt is not None and alt > 0:
             try:
                 return base(f, market_cap=market_cap, bill_rate=bill_rate, tau_override=tau_override, interest_override=alt, real_estate=real_estate,
-                            interest_swap=("ifrs-full:FinanceCosts", "ifrs-full:InterestExpense"), defer_e0=defer_e0, decided=decided)
+                            interest_swap=("ifrs-full:FinanceCosts", "ifrs-full:InterestExpense"), defer_e0=defer_e0, decided=decided,
+                            bill_history=bill_history)
             except DeskRefusal as second:
                 if second.code != "kd_out_of_band":
                     raise
@@ -643,7 +651,7 @@ def base(f, *, market_cap, bill_rate, tau_override=None, interest_override=None,
     stamps.append("shares_period_end_not_weighted_average" if shares_sub else "shares_weighted_average_diluted")
     shares_weighted = shares
     if decided and not shares_sub:
-        shares = year_end_shares(f, e0, shares, stamps)                   # G5
+        shares = year_end_shares(f, e0, shares, stamps, ni.get(e0))       # G5
     # ruling 4: the vintages D&A rule from filed PP&E (prior gross, gross, net, D&A_org of the base year); else pooled, stamped
     gross, net = _by_end(f, "ppe_gross"), _by_end(f, "ppe_net")
     da_org0 = da[e0] - (am.get(e0, 0.0) if da_tag[e0] not in DA_EXCLUDES_AMORTIZATION else 0.0)   # N8: always without amortization
@@ -673,8 +681,8 @@ def base(f, *, market_cap, bill_rate, tau_override=None, interest_override=None,
             **({"interest_ifrs_expense": {"value": interest_override, "refused_tag": interest_swap[0], "used_tag": interest_swap[1],
                                           "tagged_value": ie.get(e0), "kd_used": kd}} if interest_swap is not None else {}),
             **({"real_estate": True} if real_estate else {}),
-            # G4: a share of profits scales; a minority absorbing losses (tax-equity allocations) stays flat
-            **({"k0_nci": max(nci, 0.0) / (1 - tau), "preferred": preferred, "shares_weighted": shares_weighted,
+            # G4: a share of profits scales with revenue; a minority absorbing losses is 0 (above)
+            **({"k0_nci": nci_eff / (1 - tau), "preferred": preferred, "shares_weighted": shares_weighted, "nonop": nonop,
                 "cash_detail": cash_detail(f, e0, cash[e0], sti.get(e0, 0.0))} if decided else {}),     # G1, G3, G4, G5
             "da_rule": (ppe.get("rule") or "vintages") if ppe else "pooled",
             "ytd": _ytd(f, e0),
@@ -703,6 +711,14 @@ def _preferred_charge(f, e0, prev, ni0, tau, stamps):
         stamps.append("preferred_gone_at_year_end_not_charged")
         return 0.0, {"dividends": pdiv, "balance": 0.0, "charge_pretax": 0.0, "if_converted": False, "gone": True}
     eps, sh = _by_end(f, "eps_diluted").get(e0), _by_end(f, "diluted_shares").get(e0)
+    run_rate, scaled = pdiv, None
+    bal_prev = max(before, default=None)
+    if bal is not None and 0 < bal < PREF_PAR_MULT * pdiv:            # outside review 2026-12-19: a balance under 2 x the dividends is a par value, not the claim
+        stamps.append("pdiv_par_value_only")
+    elif bal is not None and bal_prev is not None and min(bal, bal_prev) >= PREF_CARRY_MULT * pdiv and abs(bal / bal_prev - 1) > PREF_MOVE:
+        run_rate = pdiv * bal / ((bal_prev + bal) / 2)                # a partial redemption or an issue during the year: the year-end balance's dividends
+        scaled = {"balance_prev": bal_prev, "balance": bal, "dividends_filed": pdiv}
+        stamps.append("pdiv_scaled_to_yearend_balance")
     if eps and sh and ni0 is not None:
         err = lambda n: min(abs(n / (sh * k) - eps) for k in (1.0, 1e3))           # noqa: E731
         if err(ni0) < err(ni0 - pdiv):
@@ -711,12 +727,13 @@ def _preferred_charge(f, e0, prev, ni0, tau, stamps):
     else:
         stamps.append("preferred_charge_eps_not_checked")
     stamps.append("preferred_dividends_held_as_fixed_charge")
-    return pdiv / (1 - tau), {"dividends": pdiv, "balance": bal, "charge_pretax": pdiv / (1 - tau), "if_converted": False}
+    return run_rate / (1 - tau), {"dividends": pdiv, "balance": bal, "charge_pretax": run_rate / (1 - tau), "if_converted": False,
+                                  **({"scaled_to_yearend": scaled} if scaled else {})}
 
 
-def year_end_shares(f, e0, shares, stamps):
+def year_end_shares(f, e0, shares, stamps, ni0=None):
     """G5 (decided only): the share count at the base year's end. The filed year-end outstanding count, times the year's diluted/basic weighted ratio
-    (at least 1) and at the scale check_shares proved for the diluted count, replaces the weighted-average count `shares` where the two differ by more
+    (from v24: plus the year's dilution, diluted less basic weighted, at least 0) at the scale check_shares proved for the diluted count, replaces the weighted-average count `shares` where the two differ by more
     than SHARES_YEAR_END_TOL (a buyback or an issue during the year). Not used, stamped, where a part is not filed or the year-end count is not
     within SHARES_YEAR_END_BAND of the basic weighted count (another class of stock, or another scale)."""
     pe, basic, dil = (_by_end(f, "shares_period_end").get(e0), _by_end(f, "basic_shares").get(e0) or _by_end(f, "basic_shares_ifrs").get(e0),
@@ -725,9 +742,12 @@ def year_end_shares(f, e0, shares, stamps):
         stamps.append("shares_year_end_not_checked")
         return shares
     if not SHARES_YEAR_END_BAND[0] <= pe / basic <= SHARES_YEAR_END_BAND[1]:
-        stamps.append(f"shares_year_end_not_comparable:{pe / basic:.2f}")
+        stamps.append(f"share_count_yearend_outside_band:{pe / basic:.2f}")
         return shares
-    cand = pe * max(1.0, dil / basic) * (shares / dil)
+    if ni0 is not None and ni0 < 0 and dil == basic:
+        stamps.append("dilution_masked_by_loss")                          # a loss year's diluted count leaves out anti-dilutive options and units
+    scale = shares / dil                                                  # the scale check_shares proved for the diluted count
+    cand = (pe + max(0.0, dil - basic)) * scale                            # outside review 2026-12-19: dilution is added, not multiplied (a buyback does not shrink the options)
     if abs(cand / shares - 1) <= SHARES_YEAR_END_TOL:
         return shares
     stamps.append(f"shares_year_end_outstanding_used:{cand / shares - 1:+.1%}")
@@ -747,6 +767,37 @@ def cash_detail(f, e0, cash0, sti0):
              for v in [_by_end(f, k).get(e0)] if v is not None and v > 0}
     return {"line": tag, "cash": cash0, "st_investments": sti0, "includes_restricted": incl, "ifrs": tag == "CashAndCashEquivalents",           # the ifrs-full tag (us-gaap files ...AtCarryingValue)
             "restricted_outside": outside, "restricted_filed": filed}
+
+
+NONOP_LINES = {"nonop_equity_method": ("equity-method income", "recurring", "positive = income"),
+               "nonop_pension": ("pension cost other than service cost", "recurring", "positive = a cost"),
+               "nonop_fx": ("foreign-exchange gains and losses", "transient", "positive = a gain"),
+               "nonop_extinguishment": ("gains and losses on extinguishing debt", "transient", "positive = a gain"),
+               "nonop_investments": ("gains and losses on investments", "transient", "positive = a gain"),
+               "nonop_other": ("other non-operating income and expense", "mixed", "positive = income")}
+
+
+def nonop_history(f, ends, oi, pt, e0, k_other0, cash, sti, bills, stamps):
+    """G2 (decided only): {"history": {end: K_other}, "k_other0", "lines": {concept: {end: value}}, "years_left_out": [...]}. K_other is every item
+    between operating income and pretax income other than the interest on debt and the interest code imputes on cash:
+    K_other_e = OI_e - PT_e - IE_e + C_e x bill_e, each year at its own bill rate (`bills`); the base year is code's own k_other0, so the series and
+    the bridge agree exactly. An earlier year enters only where its interest and its bill rate are known (else it would mix interest in): years left
+    out are named; a company that files no interest in any year has 0 in every year (as k0_int). The years are the last POOL_YEARS with operating and
+    pretax income, whether or not revenue is filed for them. The minority share and preferred dividends are outside it (both are held by code apart)."""
+    ie_all, hist, out = _by_end(f, "interest_expense"), {e0: k_other0}, []
+    for e in sorted(x for x in pt if x in oi and x < e0)[-(POOL_YEARS - 1):]:
+        ie_e = ie_all.get(e) if ie_all else 0.0            # no interest filed in any year: 0 in every year, as the base year's k0_int
+        if ie_e is None:
+            sub = interest_substitute(f, e)
+            ie_e = sub[0] if sub is not None and oi[e] == pt[e] + sub[0] else None
+        if ie_e is None or bills.get(e) is None:
+            out.append(e)
+            continue
+        hist[e] = oi[e] - pt[e] - ie_e + (cash.get(e, 0.0) + sti.get(e, 0.0)) * bills[e]
+    if out:
+        stamps.append(f"nonop_history_years_left_out:{len(out)}")
+    lines = {c: {e: v for e, v in _by_end(f, c).items() if e in hist} for c in NONOP_LINES}
+    return {"history": dict(sorted(hist.items())), "k_other0": k_other0, "lines": {c: v for c, v in lines.items() if v}, "years_left_out": out}
 
 
 def _single_source_note(f):
