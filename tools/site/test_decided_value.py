@@ -110,7 +110,7 @@ def run(tmp_path, packet, seed=1000, family="operating", **k):
 
 def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
-    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "06d32df7135379171944e1f224080b228c7cc1dd21c79ba11f13dd602655b012"
+    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "0d88ad76a505f89c3cfa90dbac73b8d43204a9f38994243841473b5badafe625"
     assert "1 in 4 chance of being undershot" in D.TASK and "1 in 4 chance of being overshot" in D.TASK and "Do not quote the PRIOR READ" in D.TASK
     assert D.METHOD == "decided.v1" and D.DECIDED_VERSION.startswith("decided.v3")        # WO_NC10a: the label stays, the prompt version moves
     assert "cash_not_free" in D.TASK and "base_year_one_offs" in D.TASK and "tax_rate_representative" in D.TASK and "debt_level_representative" in D.TASK
@@ -1250,9 +1250,11 @@ def test_decided_changes_nothing_for_a_company_that_files_everything():
     plain = inputs.base(_f(), market_cap=180e6, bill_rate=0.04)
     dec = inputs.base(_f(), market_cap=180e6, bill_rate=0.04, decided=True)
     # DA1 (2026-12-08): the decided method chooses its plant rule by inputs.plant_rule, so its depreciation fields and da_ stamps may
-    # differ; everything else is unchanged
+    # differ; everything else is unchanged. v3.7 (G1, G3-G5): the decided base also carries the minority share, the preferred record, the weighted
+    # count and the cash detail, and stamps whether the year-end count was checked
     def strip(x):
-        return dict(x, ppe=None, da_rule=None, stamps=[s for s in x["stamps"] if not s.startswith("da_")])
+        x = {k: v for k, v in x.items() if k not in ("k0_nci", "preferred", "shares_weighted", "cash_detail")}
+        return dict(x, ppe=None, da_rule=None, stamps=[s for s in x["stamps"] if not s.startswith(("da_", "shares_year_end_"))])
     assert dec.pop("options") == {"decided": True} and strip(dec) == strip(plain)
 
 
