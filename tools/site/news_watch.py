@@ -563,11 +563,12 @@ def ask_cloud(arm, text, label):
 
 def cloud_reader():
     """(name, ask(text, label)) of the first cloud reader whose allowance is above the worker's floors: Gemini, then Claude Sonnet (operator
-    2026-11-21: the two are interchanged, never waited for); None when both are low, or when NEWS_CLOUD is "off" (operator 2026-12-19:
-    cloud reads paused; Qwen's answer stands)."""
-    if os.environ.get("NEWS_CLOUD", "on").strip().lower() == "off":
+    2026-11-21: the two are interchanged, never waited for); None when both are low. NEWS_CLOUD (operator 2026-12-19) narrows it: "off"
+    reads nothing in the cloud (Qwen's answer stands); "sonnet" or "gemini" uses that reader alone (Sonnet main, Gemini reserved)."""
+    pick = os.environ.get("NEWS_CLOUD", "").strip().lower()
+    if pick == "off":
         return None
-    for arm in CLOUD_READERS:
+    for arm in ((pick,) if pick in CLOUD_READERS else CLOUD_READERS):
         G.set_arm(arm)
         if not G.quota_low():
             return arm, (lambda text, label, arm=arm: ask_cloud(arm, text, label))
