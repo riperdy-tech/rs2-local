@@ -46,7 +46,7 @@ from qwen_c import contract, runner, sec_store, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, facts, inputs, menu, run as vrun, task as vtask  # noqa: E402
 import interest_from_filing as IFF  # noqa: E402                    # WO_NC9a: the digit-in-quote rule and the scales
 
-DECIDED_VERSION = "decided.v3.8.1 2026-12-20 G2"     # v3.8.1 (GLM trial 2026-12-20): where a history of 3+ years trips no check the base year is held whatever the read answers (a shorter history keeps the read's checked answer); an answer still refused at the last attempt falls back to code's figure (0 on a swinging series, else the earlier years' median), flagged; wider ended and transient terms.   # v3.8 (G2 and the outside review 2026-12-19): the non-operating items other than interest are the read's non_operating_recurring (zero, itemized or a filed anchor), checked against their filed history; null keeps the base year where no check trips; the record shows the history and its tagged lines; a negative minority share is 0; the preferred charge follows the year-end balance; dilution is added to the year-end count (inputs v24, facts v19).   # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
+DECIDED_VERSION = "decided.v3.8.2 2026-12-20 G2"     # v3.8.2 (operator 2026-12-20): where the two runs' non-operating amounts alone move the value 5% or more apart, both are valued at code's own amount (nonop_tiebreak), the reads' kept and stamped.   # v3.8.1 (GLM trial 2026-12-20): where a history of 3+ years trips no check the base year is held whatever the read answers (a shorter history keeps the read's checked answer); an answer still refused at the last attempt falls back to code's figure (0 on a swinging series, else the earlier years' median), flagged; wider ended and transient terms.   # v3.8 (G2 and the outside review 2026-12-19): the non-operating items other than interest are the read's non_operating_recurring (zero, itemized or a filed anchor), checked against their filed history; null keeps the base year where no check trips; the record shows the history and its tagged lines; a negative minority share is 0; the preferred charge follows the year-end balance; dilution is added to the year-end count (inputs v24, facts v19).   # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
 # v3.1 2026-11-20 WO_NC10a: a checked read figure above the XBRL one is used (the XBRL concept is narrower);
 # where the XBRL is there, a read figure that fails its check is dropped and stamped, not a repair turn or a no call; a cover page with one
 # count per class of stock keeps the base share count (the read's figure is not used); so does a count only the read gives that moves more
@@ -892,13 +892,19 @@ def read_nonop(nr, b, texts, vf, price, attempt):
                         "rationale": nr["rationale"].strip(), "flags": flags, "profile": pf}
 
 
+def nonop_code_figure(pf):
+    """(k, rule): code's own non-operating amount for a history: 0 on a series swinging around zero, the earlier years' median on a spike, else the
+    base year. Used where the read's answer is refused at the last attempt (_nonop_fallback) and where the two runs' answers split (nonop_tiebreak)."""
+    return ((0.0, "zero: the series swings around zero") if pf["flips"] else (pf["median_prior"], "the earlier years' median") if pf["spike"]
+            else (pf["k_other0"], "the base year: the history is too short to test"))
+
+
 def _nonop_fallback(pf, flags, problems):
     """G2 (trial 2026-12-20): (nonop_d, record) for a flagged history whose answer is still refused at the second attempt. Code holds its own figure,
     flagged, so one refused field never voids the valuation: 0 on a series swinging around zero, the earlier years' median on a spike, the base
     year on a history too short to test (where the read may answer although nothing is flagged)."""
     k0 = pf["k_other0"]
-    k, rule = ((0.0, "zero: the series swings around zero") if pf["flips"] else (pf["median_prior"], "the earlier years' median") if pf["spike"]
-               else (k0, "the base year: the history is too short to test"))
+    k, rule = nonop_code_figure(pf)
     return k0 - k, {"mode": "fallback", "anchor": None, "k_recur": k, "k_other0": k0, "items": [], "explanation": None, "rationale": "", "profile": pf,
                     "refused": problems, "flags": flags + [f"non_operating_fallback_after_refusal: held {k:,.0f} ({rule}); the read's answer was refused at the last attempt"]}
 
@@ -1257,7 +1263,25 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     result.update(status="ok", values=vals, checks={"prob": dict(checks.PROB), "version": DECIDED_VERSION}, inputs=obj, checked_attempt=n, decided=dec)
     if b.get("tax_fallback"):
         result["tax_range"] = _tax_range(f, b, market_cap, inp, rng, r, vals, cash, nonop_d, ev)
+    if adj.get("non_operating") and adj["non_operating"]["mode"] != "base_year_default":
+        adj["non_operating"]["at_code_figure"] = at_code_figure(f, b, market_cap, inp, rng, r, prov, cash, ev, adj["non_operating"]["profile"])
     return _write(run_dir, result)
+
+
+def at_code_figure(f, b, market_cap, inp, rng, r, prov, cash, ev, pf):
+    """v3.8.2: the same checked read valued with code's own non-operating amount (nonop_code_figure) in place of the read's: {k_recur, rule, values,
+    rate_band, values_alt (the tax fallback's second rate, or None)}, kept for nonop_tiebreak; None where the desk refuses that amount."""
+    k, rule = nonop_code_figure(pf)
+    d = pf["k_other0"] - k
+    try:
+        bk = adjust_base(b, cash, d, ev)[0]
+        vals, problems, _ = values(bk, r, inp, rng)
+    except (desk.DeskRefusal, AssertionError):
+        return None
+    if problems:
+        return None
+    alt = _tax_range(f, b, market_cap, inp, rng, r, vals, cash, d, ev)["values_alt"] if b.get("tax_fallback") else None
+    return {"k_recur": k, "rule": rule, "values": vals, "rate_band": rate_band(bk, r, inp, rng, prov["closure_erp"]), "values_alt": alt}
 
 
 # ---------------------------------------------------------------- B1 and DA1 (2026-12-08)
@@ -1391,12 +1415,46 @@ def nonop_gap(a, c, base):
     return abs(na["value_slope"] * (nc["k_recur"] - na["k_recur"])) / den if den > 0 else None
 
 
+def nonop_tiebreak(results):
+    """v3.8.2 (operator 2026-12-20, after the trial: GLM split two flagged names, Sonnet did not): where the two runs' held non-operating amounts alone
+    move the value by NONOP_MATERIAL or more (nonop_gap), both runs are valued with code's own amount (at_code_figure) instead of the reads': the
+    values, the rate band and the second tax rate's values are replaced, the reads' amounts kept in the record and stamped. {seed: result}, new
+    dicts; unchanged where the gap is under the level, where either run is not valued, or where either lacks the code-figure valuation."""
+    ok = {s: x for s, x in sorted(results.items()) if str(x.get("status", "")).startswith("ok")}
+    if len(ok) != 2 or len(results) != 2:
+        return results
+    alts = {s: (((x.get("decided") or {}).get("adjustments") or {}).get("non_operating") or {}).get("at_code_figure") for s, x in ok.items()}
+    if not all(alts.values()):
+        return results
+    (_, a), (_, c) = ok.items()
+    g = nonop_gap(a, c, (a["values"]["base"] + c["values"]["base"]) / 2)
+    if g is None or g < NONOP_MATERIAL:
+        return results
+    reads = {s: (x["decided"]["adjustments"]["non_operating"]["mode"], x["decided"]["adjustments"]["non_operating"]["k_recur"]) for s, x in ok.items()}
+    out = dict(results)
+    for s, x in ok.items():
+        al, nr = alts[s], x["decided"]["adjustments"]["non_operating"]
+        note = (f"non_operating_tiebreak_code_figure: the runs' non-operating amounts moved the value {g:.1%} apart "
+                f"({'; '.join(f'run {t}: {m} {k:,.0f}' for t, (m, k) in reads.items())}); both valued at code's {al['k_recur']:,.0f} ({al['rule']})")
+        nr2 = dict(nr, k_recur=al["k_recur"], read_mode=nr["mode"], read_k_recur=nr["k_recur"], mode="tiebreak_code_figure", read_values=x["values"])
+        dec = dict(x["decided"], adjustments=dict(x["decided"]["adjustments"], non_operating=nr2), rate_band=al["rate_band"], flags=x["decided"]["flags"] + [note])
+        y = dict(x, values=al["values"], decided=dec)
+        if x.get("tax_range"):
+            y["tax_range"] = dict(x["tax_range"], values=al["values"], values_alt=al["values_alt"],
+                                  status_alt="ok" if al["values_alt"] else x["tax_range"].get("status_alt"))
+        out[s] = y
+    return out
+
+
 def nonop_gap_annotations(a, c, base):
     """G2: non_operating_seed_disagreement where the runs' held amounts alone move the value by NONOP_MATERIAL or more (annotation only)."""
+    na, nc = (((x["decided"].get("adjustments") or {}).get("non_operating")) or {} for x in (a, c))
+    if na.get("mode") == "tiebreak_code_figure" and nc.get("mode") == "tiebreak_code_figure":                # v3.8.2: resolved by nonop_tiebreak
+        return [f"non_operating_seed_disagreement: resolved to code's figure {na['k_recur']:,.0f} (run {a['seed']} read {na['read_mode']} "
+                f"{na['read_k_recur']:,.0f}; run {c['seed']} read {nc['read_mode']} {nc['read_k_recur']:,.0f})"]
     g = nonop_gap(a, c, base)
     if g is None or g < NONOP_MATERIAL:
         return []
-    na, nc = (x["decided"]["adjustments"]["non_operating"] for x in (a, c))
     return [f"non_operating_seed_disagreement: {g:.1%} of value (run {a['seed']}: {na['mode']} {na['k_recur']:,.0f}; run {c['seed']}: {nc['mode']} {nc['k_recur']:,.0f})"]
 
 

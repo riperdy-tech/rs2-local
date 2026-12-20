@@ -253,3 +253,48 @@ def test_a_history_too_short_to_test_keeps_the_reads_checked_answer(monkeypatch)
     p, d, rec = run(short, _nr("zero"), attempt=2)                                      # refused twice: the base year, flagged
     assert p == [] and rec["mode"] == "fallback" and rec["k_recur"] == 470 * M and d == 0.0
     assert "fewer than three years are filed" in "\n".join(D.nonop_lines(short))
+
+
+# ---- v3.8.2 (operator 2026-12-20): split reads valued at code's own amount ----
+
+def test_codes_own_figure_follows_the_check_that_tripped():
+    assert D.nonop_code_figure({"flips": True, "spike": True, "median_prior": 5.0, "k_other0": 9.0})[0] == 0.0
+    assert D.nonop_code_figure({"flips": False, "spike": True, "median_prior": 5.0, "k_other0": 9.0})[0] == 5.0
+    assert D.nonop_code_figure({"flips": False, "spike": False, "median_prior": 5.0, "k_other0": 9.0})[0] == 9.0
+
+
+def _run(seed, k, base, code_base=40.0, alt=True):
+    vals = {"bear": base - 10, "base": base, "bull": base + 10}
+    cvals = {"bear": code_base - 10, "base": code_base, "bull": code_base + 10}
+    nr = {"mode": "itemized", "k_recur": k, "value_slope": -1e-6, "profile": {"price": PRICE},
+          "at_code_figure": {"k_recur": 0.0, "rule": "zero: the series swings around zero", "values": cvals,
+                             "rate_band": {"ke_low": 0.08, "ke_high": 0.12, "half_width": 0.02, "values_low": cvals, "values_high": cvals},
+                             "values_alt": cvals} if alt else None}
+    return {"status": "ok", "seed": seed, "values": vals, "tax_range": {"values": vals, "values_alt": vals, "status_alt": "ok"},
+            "decided": {"situation": {"cyclical": "no"}, "flags": [], "adjustments": {"non_operating": nr, "capital_events": None},
+                        "value_at_old_defaults": 1.0, "old_defaults_inputs": {}, "rate": {},
+                        "rate_band": {"ke_low": 0.08, "ke_high": 0.12, "half_width": 0.02, "values_low": vals, "values_high": vals}},
+            "base": {"shares": 10.0}}
+
+
+def test_runs_split_on_the_held_amount_are_valued_at_codes_figure():
+    res = {1000: _run(1000, 100 * M, 60.0), 3000: _run(3000, 110 * M, 50.0)}        # 10 a share apart through the held amount, over a mean value of 55
+    out = D.nonop_tiebreak(res)
+    assert res[1000]["values"]["base"] == 60.0                                          # the input is not changed
+    for s in (1000, 3000):
+        x, nr = out[s], out[s]["decided"]["adjustments"]["non_operating"]
+        assert x["values"]["base"] == 40.0 and x["tax_range"]["values_alt"]["base"] == 40.0 and x["decided"]["rate_band"]["values_low"]["base"] == 40.0
+        assert nr["mode"] == "tiebreak_code_figure" and nr["k_recur"] == 0.0 and nr["read_k_recur"] == res[s]["decided"]["adjustments"]["non_operating"]["k_recur"]
+        assert x["decided"]["flags"][-1].startswith("non_operating_tiebreak_code_figure: the runs' non-operating amounts moved the value 18.2% apart")
+    valued, v = D.combine_runs(out)
+    assert valued and v["values"]["base"] == 40.0
+    assert [a for a in v["annotations"] if a.startswith("non_operating_seed_disagreement: resolved to code's figure 0")]
+
+
+def test_runs_close_on_the_held_amount_or_without_codes_figure_are_unchanged():
+    close = {1000: _run(1000, 100 * M, 60.0), 3000: _run(3000, 102 * M, 50.0)}         # 2%: under the level
+    assert D.nonop_tiebreak(close) is close
+    no_alt = {1000: _run(1000, 100 * M, 60.0), 3000: _run(3000, 110 * M, 50.0, alt=False)}
+    assert D.nonop_tiebreak(no_alt) is no_alt
+    one = {1000: _run(1000, 100 * M, 60.0), 3000: {"status": "no_call"}}
+    assert D.nonop_tiebreak(one) is one

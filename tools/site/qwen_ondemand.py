@@ -232,6 +232,9 @@ def report(t, source, T, q1, n, results, commit, interest_override=None):
     dec = bool(results) and all((x.get("versions") or {}).get("method") == decided_value.METHOD for x in results.values())
     if dec:
         import decided_financial                                              # WO_NC9b
+        if n["family"] not in decided_financial.FAMILIES:                     # v3.8.2: split non-operating reads valued at code's amount
+            results = decided_value.nonop_tiebreak(results)
+            ok = {k: v for k, v in results.items() if str(v.get("status", "")).startswith("ok")}
         valued, v = (decided_financial if n["family"] in decided_financial.FAMILIES else decided_value).combine_runs(results)
         seed0 = next(iter(ok.values()), {}).get("base") or {}
         if valued and seed0.get("tax_fallback"):
