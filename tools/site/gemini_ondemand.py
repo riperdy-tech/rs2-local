@@ -86,7 +86,12 @@ ARMS = {"gemini": {"model": "gemini-4-hydrogen-high", "floors": {"gemini-5h": 0.
         # glm: operator 2026-12-18, "Run GLM for the 112": GLM-5.3-Flash on Z.ai's pay-as-you-go API (paid by the token, no allowance to
         # pace on, so no floors), thinking at the API's highest effort; trial of 5 names 12-18: reading 88.9% of claims supported (Sonnet
         # 89.5%), values within 1-8% of Sonnet's, every valuation passing at its first attempt
-        "glm": {"model": "glm-5.3-flash", "floors": {}}}
+        "glm": {"model": "glm-5.3-flash", "floors": {}},
+        # helium: operator 2026-12-20, "share some usage with gemini's ... use gemini's new model - Helium on medium effort": Gemini
+        # Helium through agy at medium effort, on the Gemini allowance, beside the GLM worker on the method-stale re-review (its own lock
+        # and runs, from the top of the list while GLM takes the bottom)
+        "helium": {"model": "gemini-helium-medium", "effort": "medium", "floors": {"gemini-5h": 0.08, "gemini-weekly": 0.025}}}
+TOP_ARMS = ("gemini", "helium")                 # take due names from the top of the list; any other arm from the bottom
 CLAUDE_ARMS = ("opus", "sonnet", "haiku")      # answered through the Claude Code command line, paced on the Claude subscription's meter
 API_ARMS = ("glm",)                             # answered through a paid API: no allowance meter
 GLM_URL = "https://api.z.ai/api/paas/v4/chat/completions"
@@ -141,8 +146,9 @@ def agy_exe():
 
 def set_arm(arm):
     """Selects the arm for this process: its model, its floors, and (not gemini) its own lock and usage file."""
-    global ARM, GEM_MODEL, FLOORS, LOCK, USAGE
+    global ARM, GEM_MODEL, FLOORS, LOCK, USAGE, EFFORT
     ARM, GEM_MODEL, FLOORS = arm, ARMS[arm]["model"], ARMS[arm]["floors"]
+    EFFORT = ARMS[arm].get("effort", "high")
     if arm != "gemini":
         LOCK, USAGE = SITE / f"worker_{arm}.lock", SITE / f"usage_{arm}.jsonl"
     else:
@@ -1115,7 +1121,7 @@ def next_name():
     STALE_ONLY: the method-stale names only; requests, filings and list refreshes are left to the other workers."""
     if STALE_ONLY:
         names, stale = Q.list_names(), method_stale()
-        for t in [t for t in (names if ARM == "gemini" else reversed(names)) if t in stale] + sorted(stale - set(names) - set(Q.book_paths.operator_excluded())):
+        for t in [t for t in (names if ARM in TOP_ARMS else reversed(names)) if t in stale] + sorted(stale - set(names) - set(Q.book_paths.operator_excluded())):
             if claim(t):
                 return t, "method_changed", False
         return None
@@ -1132,7 +1138,7 @@ def next_name():
     seen = last_analysed()
     names = Q.list_names()
     stale = method_stale()
-    for t in names if ARM == "gemini" else reversed(names):
+    for t in names if ARM in TOP_ARMS else reversed(names):
         if t in stale and claim(t):
             return t, "method_changed", False
         if seen.get(t, "") < cutoff and claim(t):
