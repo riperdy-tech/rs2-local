@@ -554,3 +554,30 @@ def test_only_the_financial_reports_fb1_can_change_are_due_again(tmp_path, monke
     assert G.method_stale() == {"HIGH", "LOST", "REFUSED"}
     assert DF.touched_by_fb1({"roe": {"2021-12-31": 5.0, "2023-12-31": 0.3, "2024-12-31": 0.3, "2025-12-31": 0.3}}) is False   # older than 3 years
     assert DF.touched_by_fb1({"roe": {"2025-12-31": 1.0}}) is True
+
+
+def test_only_the_reports_the_operating_income_check_trips_are_due_again(tmp_path, monkeypatch):
+    # operator 2026-12-20: v3.8.3 re-values a v3.8.2 report only where the check trips; the rest stay current
+    import decided_value as DV
+    od, root = tmp_path / "ondemand", tmp_path / "root"
+    od.mkdir()
+    monkeypatch.setattr(G, "ONDEMAND", od)
+    monkeypatch.setattr(G, "ROOT", root)
+    monkeypatch.setattr(G, "VALUE_METHOD", "decided")
+    monkeypatch.setattr(G, "_OP_TOUCH", {})
+    T, e0, M = "2026-12-01T00:00:00Z", "2025-12-31", 1e6
+    def facts(oi):
+        v = lambda x: {"values": [{"end": e0, "value": x * M}]}       # noqa: E731
+        return {"operating_income": v(oi), "op_gross_profit": v(462), "op_sga": v(171), "revenue": v(1400)}
+    filed = {"1": facts(419), "2": facts(290)}                           # 1: above gross profit less SG&A; 2: under it
+    monkeypatch.setattr(G.vfacts, "build", lambda cik, t, **kw: filed[str(int(cik))])
+    for t, cik in (("TRIPS", "1"), ("QUIET", "2"), ("NORUN", None)):
+        (od / f"{t}.json").write_text(json.dumps({"ticker": t, "date": T, "valued": True, "decided": {"version": DV.UNCHANGED_BY_OP_CHECK}}), encoding="utf-8")
+        if cik:
+            d = root / "cache" / "m3q_glm" / "runs" / f"{t}_20261201T000000Z_abc_decided_1000"
+            d.mkdir(parents=True)
+            (d / "result.json").write_text(json.dumps({"T": T, "base": {"fy0": e0},
+                                                      "facts_provenance": {"companyfacts": {"url": f"https://data.sec.gov/api/xbrl/companyfacts/CIK000000000{cik}.json"}}}),
+                                           encoding="utf-8")
+    (od / "OLDER.json").write_text(json.dumps({"ticker": "OLDER", "date": T, "valued": True, "decided": {"version": "decided.v3.6 2026-12-17 DA3"}}), encoding="utf-8")
+    assert G.method_stale() == {"TRIPS", "NORUN", "OLDER"}                # no run on disk: re-valued rather than kept

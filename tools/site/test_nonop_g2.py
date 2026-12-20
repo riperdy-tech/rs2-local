@@ -298,3 +298,72 @@ def test_runs_close_on_the_held_amount_or_without_codes_figure_are_unchanged():
     assert D.nonop_tiebreak(no_alt) is no_alt
     one = {1000: _run(1000, 100 * M, 60.0), 3000: {"status": "no_call"}}
     assert D.nonop_tiebreak(one) is one
+
+
+# ---- v3.8.3 (operator 2026-12-20): the operating-income check ----
+
+def _facts(oi, gp, sga, rev, years=YEARS):
+    s = lambda xs: {"values": [{"end": e, "value": x * M} for e, x in zip(years[-len(xs):], xs) if x is not None]}     # noqa: E731
+    return {"operating_income": s(oi), "op_gross_profit": s(gp), "op_sga": s(sga), "revenue": s(rev)}
+
+
+LEAK_OI = [300, 290, 350, 330, 419]            # filed operating income above gross profit less SG&A every year
+LEAK_GP, LEAK_SGA, LEAK_REV = [380, 380, 380, 380, 462], [170, 170, 170, 170, 171], [1400] * 5
+
+
+def test_the_check_tests_a_filed_operating_income_against_gross_profit_less_sga():
+    oc = inputs.op_check(_facts(LEAK_OI, LEAK_GP, LEAK_SGA, LEAK_REV), E0)
+    assert oc[E0]["excess"] == pytest.approx((419 - (462 - 171)) * M) and all(y["material"] for y in oc.values())
+    no_sga = _facts(LEAK_OI, LEAK_GP, [None] * 5, LEAK_REV)
+    assert inputs.op_check(no_sga, E0) == {}                                                       # the base year cannot be tested
+    parts = dict(no_sga, op_ga={"values": [{"end": E0, "value": 100 * M}]}, op_selling={"values": [{"end": E0, "value": 71 * M}]})
+    assert inputs.op_check(parts, E0)[E0]["sga"] == 171 * M                                           # G&A plus selling expense
+    from_cost = {"operating_income": _facts(LEAK_OI, LEAK_GP, LEAK_SGA, LEAK_REV)["operating_income"], "revenue": _facts([], [], [], LEAK_REV)["revenue"],
+                 "op_cost_of_revenue": {"values": [{"end": E0, "value": 938 * M}]}, "op_sga": {"values": [{"end": E0, "value": 171 * M}]}}
+    assert inputs.op_check(from_cost, E0)[E0]["gp"] == 462 * M                                        # revenue less cost of revenue
+    small = inputs.op_check(_facts([292] * 5, [462] * 5, [171] * 5, [1400] * 5), E0)                 # 1 above: under 1% of revenue
+    assert not small[E0]["material"]
+
+
+def _op_b(series, oi, gp, sga, rev, monkeypatch):
+    b = _b(series, monkeypatch=monkeypatch)
+    b["nonop"]["op_check"] = inputs.op_check(_facts(oi, gp, sga, rev), E0)
+    b["nonop_profile"] = D.nonop_profile(b, {}, 0.09, PRICE)
+    return b
+
+
+def test_the_profile_tells_a_leak_a_base_year_gain_and_the_guarded_cases_apart(monkeypatch):
+    leak = _op_b(SPIKE_LIKE, LEAK_OI, LEAK_GP, LEAK_SGA, LEAK_REV, monkeypatch)["nonop_profile"]["op"]
+    assert leak["tripped"] and leak["leak"] and not leak["base_only"]
+    one = _op_b(STEADY_LIKE, [210, 210, 210, 210, 553], [380] * 5, [170] * 5, [1500] * 5, monkeypatch)["nonop_profile"]["op"]
+    assert one["tripped"] and one["base_only"] and not one["leak"]
+    gain_k = _op_b([-25, -5, -4, 1, -186], [263, 220, 210, 296, 390], [380] * 5, [170] * 5, [1500] * 5, monkeypatch)["nonop_profile"]["op"]
+    assert gain_k["tripped"] and not gain_k["leak"] and not gain_k["k_cost"]                        # items a net gain: no leak
+    tag = _op_b(SPIKE_LIKE, [65] * 5, [352] * 5, [926] * 5, [1100] * 5, monkeypatch)["nonop_profile"]["op"]
+    assert not tag["tripped"] and not tag["gp_above_sga"]                                          # gross profit under SG&A: another meaning
+    assert D.op_lines(tag) == [] and D.op_lines(None) == []
+
+
+def test_the_record_states_the_check_only_where_it_trips(monkeypatch):
+    leak = _op_b(SPIKE_LIKE, LEAK_OI, LEAK_GP, LEAK_SGA, LEAK_REV, monkeypatch)
+    txt = "\n".join(D.nonop_lines(leak))
+    assert "the operating-income tag likely leaves out recurring operating costs" in txt and "mode zero is refused here" in txt
+    one = _op_b(STEADY_LIKE, [210, 210, 210, 210, 553], [380] * 5, [170] * 5, [1500] * 5, monkeypatch)
+    assert "likely one-off gain inside operating income: do not anchor the forecast operating margins to this spike" in "\n".join(D.nonop_lines(one))
+    quiet = _op_b(STEADY_LIKE, [200] * 5, [380] * 5, [170] * 5, [1500] * 5, monkeypatch)
+    assert "Operating income check" not in "\n".join(D.nonop_lines(quiet))
+    assert "Operating income check" not in "\n".join(D.nonop_lines(_b(SPIKE_LIKE, monkeypatch=monkeypatch)))     # no check run: as before
+
+
+def test_zero_is_refused_on_a_leak_and_codes_figure_is_never_zero_there(monkeypatch):
+    leak = _op_b(SPIKE_LIKE, LEAK_OI, LEAK_GP, LEAK_SGA, LEAK_REV, monkeypatch)
+    p, _, _ = run(leak, _nr("zero", eq=SELL))                                                       # even with a quote that something was sold
+    assert any("zero is refused: the filed operating income exceeds gross profit less SG&A" in x for x in p)
+    p, d, rec = run(leak, _nr("zero", eq=SELL), attempt=2)                                          # refused at the last attempt: the median
+    assert p == [] and rec["mode"] == "fallback" and rec["k_recur"] == pytest.approx(206.5 * M)
+    assert any(f.startswith("operating_income_above_gross_less_sga:") and "likely recurring costs below operating income" in f for f in rec["flags"])
+    pf = dict(leak["nonop_profile"], flips=True, spike=False)
+    assert D.nonop_code_figure(pf)[0] == pytest.approx(206.5 * M)                                    # a swinging leak: the median, not 0
+    one = _op_b(STEADY_LIKE, [210, 210, 210, 210, 553], [380] * 5, [170] * 5, [1500] * 5, monkeypatch)
+    p, _, rec = run(one, None)                                                                       # base-year gain, items unflagged: held, stamped
+    assert p == [] and rec["mode"] == "base_year_default" and any("base year only" in f for f in rec["flags"])
