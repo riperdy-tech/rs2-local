@@ -192,6 +192,26 @@ def waiting_rows():
     return news_watch.Q._jsonl(G.queue_file()) + news_watch.Q._jsonl(G.filing_queue_file())
 
 
+def upc_lines(names):
+    """The problem line for upc_names: listed every day while any name carries the flag."""
+    return [f"Up-C share classes unresolved, value per share may be overstated (build the minority-share split): {', '.join(names)}"] if names else []
+
+
+def upc_names(ondemand=None):
+    """The names whose current report carries the flag upc_share_classes_unresolved (outside review 2026-12-20): an Up-C whose whole-company
+    earnings are divided by one class of shares; the cue to build the read's split of the minority share against that filing."""
+    d = ondemand or G.ONDEMAND
+    out = []
+    for p in sorted(d.glob("*.json")) if d.exists() else []:
+        try:
+            rep = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue                                                  # a report being written: read again tomorrow
+        if any("upc_share_classes_unresolved" in fl for fl in (rep.get("decided") or {}).get("flags") or []):
+            out.append(rep.get("ticker") or p.stem)
+    return out
+
+
 # ---------------------------------------------------------------- quota
 
 def read_quota():
@@ -355,7 +375,8 @@ def main(send):
                              rereads=reread_lines(now, (ov_now or {}).get("tickers") if ov_now else None,
                                                   (ov_before or {}).get("tickers") if ov_before else None, waiting),
                              quota=quota_lines(meters, why), more_problems=[f"{n} quota meter not read, {n} is out of use: {w}" for n, w in why.items()]
-                             + [f"{p} (since {s[5:16].replace('T', ' ')} UTC)" for s, p in alerts.open_problems(skip=("meter:",))])
+                             + [f"{p} (since {s[5:16].replace('T', ' ')} UTC)" for s, p in alerts.open_problems(skip=("meter:",))]
+                             + upc_lines(upc_names()))
     print(render(parts, False), flush=True)
     if send:
         ok = news_watch.notify_telegram(render(parts, True), html=True) or news_watch.notify_telegram(render(parts, False))

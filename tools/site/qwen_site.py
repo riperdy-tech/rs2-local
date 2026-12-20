@@ -52,6 +52,7 @@ NO_VALUE = {
     "base_year_not_latest_annual": "the latest annual report's figures are not in SEC's company facts yet",
     "profitloss_basis_unverified": "net income basis does not reconcile with filed EPS",
     "nci_dominant": "minority interests take too large a share of income",
+    "nci_negative_loss_dominant": "pretax income is negative in most years and dominated by negative non-controlling interest allocations (such as tax-equity structures), so a GAAP residual-earnings valuation is not reliable",
     "coe_unavailable": "cost of equity unavailable for the sector",
     "bridge_unavailable": "operating income for the latest year is not filed under a standard tag",
     "base_year_too_old": "the latest annual report is more than two years old",

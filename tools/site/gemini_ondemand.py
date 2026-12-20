@@ -1062,6 +1062,35 @@ def short_leak_touches(rep):
     return False
 
 
+_NCI_TOUCH = {}
+
+
+def nci_loss_touches(rep):
+    """Whether v3.8.5 changes a report kept on v3.8.4 or earlier: on the facts of the report's own decision time, the base year's negative
+    minority share dominates with pretax income at or below 0 in most filed years (inputs.nci_loss_dominant: now no call), or the all-class
+    count is far above the report's share count with a material minority share (inputs.upc_unresolved: now flagged). Read offline from the SEC
+    store through the result.json of that time; nothing readable: True, so the report is re-valued rather than kept. Kept per process."""
+    key = (rep.get("ticker"), str(rep.get("date")))
+    if key in _NCI_TOUCH:
+        return _NCI_TOUCH[key]
+    hit = True
+    for r in sorted((ROOT / "cache").glob(f"m3q*/runs/{rep['ticker']}_{runner.t_compact(decision_time(rep))}_*_decided_*/result.json")):
+        res = json.loads(r.read_text(encoding="utf-8"))
+        b = res.get("base") or {}
+        url, e0 = ((res.get("facts_provenance") or {}).get("companyfacts") or {}).get("url") or "", b.get("fy0")
+        m = re.search(r"CIK(\d+)", url)
+        if not m or not e0:
+            continue
+        try:
+            f = vfacts.build(m.group(1), datetime.fromisoformat(res["T"].replace("Z", "+00:00")), online=False, ix=False)
+            hit = vinputs.nci_loss_dominant(f, e0) or (b.get("shares") is not None and vinputs.upc_unresolved(f, e0, b["shares"]) is not None)
+        except Exception:  # noqa: BLE001
+            pass
+        break
+    _NCI_TOUCH[key] = hit
+    return hit
+
+
 EMPTY_FIGURE_AT = "2026-12-18T11:30:00Z"      # a since_base_year figure with a null value is read as none (decided_value.zero_events_as_none)
 
 
@@ -1086,9 +1115,10 @@ def method_stale():
     for p in ONDEMAND.glob("*.json") if ONDEMAND.exists() else []:
         d = json.loads(p.read_text(encoding="utf-8"))
         v = (d.get("decided") or {}).get("version")
+        kept = ((v == decided_value.UNCHANGED_BY_OP_CHECK and not op_check_touches(d))
+                or (v == decided_value.UNCHANGED_BY_SHORT_LEAK and not short_leak_touches(d)) or v == decided_value.UNCHANGED_BY_NCI_LOSS)
         if d.get("valued") and v is not None and v not in current and not (v == decided_financial.UNCHANGED_BY_FB1 and not fb1_touches(d)) \
-                and not (v == decided_value.UNCHANGED_BY_OP_CHECK and not op_check_touches(d)) \
-                and not (v == decided_value.UNCHANGED_BY_SHORT_LEAK and not short_leak_touches(d)):
+                and not (kept and not nci_loss_touches(d)):
             out.add(d["ticker"])
         elif (not d.get("valued") and d.get("family") in decided_financial.FAMILIES and str(d.get("date") or "") < FB1_AT
               and str(d.get("no_value_reason") or "").startswith(qwen_site.NO_VALUE["decision_invalid"]) and fb1_touches(d)):
