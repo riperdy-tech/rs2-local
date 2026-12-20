@@ -356,7 +356,7 @@ def test_the_helium_arm_asks_gemini_helium_at_medium_effort_under_its_own_lock_a
     try:
         G.set_arm("helium")
         assert (G.GEM_MODEL, G.EFFORT, G.LOCK.name, G.USAGE.name) == ("gemini-helium-medium", "medium", "worker_helium.lock", "usage_helium.jsonl")
-        assert G.FLOORS == G.ARMS["gemini"]["floors"] and "helium" in G.TOP_ARMS and G.ARM not in G.CLAUDE_ARMS + G.API_ARMS
+        assert G.FLOORS == {"gemini-5h": 0.08, "gemini-weekly": 0.50} and "helium" in G.TOP_ARMS and G.ARM not in G.CLAUDE_ARMS + G.API_ARMS
         G.set_arm("gemini")
         assert G.EFFORT == "high"                                       # every other arm keeps high effort
         G.set_arm("glm")
