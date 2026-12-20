@@ -54,9 +54,11 @@ def _item(value, label="royalty income from a licence", sign="income", category=
 
 TEXTS = {"F1": "The company earned royalties of $40 million and royalties of $150 million and royalties of $470 million and royalties of $5 million "
                "and royalties of $3000 million under licences. An impairment of $290 million was recorded. Interest expense of $5 million was paid. "
-               "The supply contract was terminated in the year. Other expense in the year was mainly a one-time loss."}
+               "The supply contract was terminated in the year. The company signed an agreement to sell the unit. "
+               "A trust fund gain (loss) of $150 million was recorded. Other expense in the year was mainly a one-time loss."}
 EQ = {"id": "F1", "quote": "Other expense in the year was mainly a one-time loss."}
 ENDED = {"id": "F1", "quote": "The supply contract was terminated in the year."}
+SELL = {"id": "F1", "quote": "The company signed an agreement to sell the unit."}
 
 
 def run(b, nr, attempt=1):
@@ -106,9 +108,10 @@ def test_zero_needs_an_explanation_when_material_and_a_reason_when_filed_every_y
     assert "give base_year_explanation_quote" in run(sw, _nr("zero"))[0][0]
     p, d, rec = run(sw, _nr("zero", eq=EQ))
     assert p == [] and d == pytest.approx(-198 * M) and rec["k_recur"] == 0.0 and rec["flags"][0].startswith("non_operating_material_zeroed")
-    same = _b(SAME_SIGN_LIKE, monkeypatch=monkeypatch)
+    same = _b(SPIKE_LIKE, monkeypatch=monkeypatch)                                   # a flagged series filed with the same sign every year
     assert any("ended or was sold" in x for x in run(same, _nr("zero", eq=EQ))[0])
     assert run(same, _nr("zero", eq=ENDED))[0] == []
+    assert run(same, _nr("zero", eq=SELL))[0] == []                                  # v3.8.1: "agreement to sell" says it ended
 
 
 def test_anchors_refused_on_a_spike_or_a_swinging_series(monkeypatch):
@@ -194,7 +197,7 @@ def test_the_record_shows_the_history_and_says_when_an_answer_is_required(monkey
     assert "equity-method income as tagged (positive = income)" in txt and "non_operating_recurring is required" in txt
     assert "interest on debt $5.0 million" in txt
     quiet = _b(TREND_LIKE, monkeypatch=monkeypatch)
-    assert "none tripped; null keeps the base year's amount" in "\n".join(D.nonop_lines(quiet))
+    assert "none tripped; code holds the base year's amount (answer null)" in "\n".join(D.nonop_lines(quiet))
 
 
 def test_the_seeds_disagreeing_on_the_held_amount_is_annotated():
@@ -206,3 +209,47 @@ def test_the_seeds_disagreeing_on_the_held_amount_is_annotated():
     assert D.nonop_gap_annotations(a, c, 100.0)[0].startswith("non_operating_seed_disagreement: 10.0%")
     assert D.nonop_gap_annotations(a, res(3000, 102 * M), 100.0) == []
     assert D.nonop_gap({"seed": 1, "decided": {"adjustments": {}}}, c, 100.0) is None
+
+
+# ---- v3.8.1 (the reader trial 2026-12-20) ----
+
+def test_an_unflagged_history_holds_the_base_year_whatever_the_answer(monkeypatch):
+    for series in (TREND_LIKE, STEADY_LIKE, SAME_SIGN_LIKE):
+        b = _b(series, monkeypatch=monkeypatch)
+        assert not b["nonop_profile"]["flagged"]
+        for nr in (_nr("zero"), _nr("historical_anchor", anchor="median_5y"), _nr("itemized", items=[_item(40, sign="cost")])):
+            p, d, rec = run(b, nr)
+            assert p == [] and d == 0.0 and rec["mode"] == "base_year_default" and rec["k_recur"] == series[-1] * M
+            assert rec["unused_answer"] == nr["mode"]
+        assert run(b, None)[2]["unused_answer"] is None
+
+
+def test_a_flagged_answer_refused_twice_falls_back_to_codes_figure(monkeypatch):
+    sp = _b(SPIKE_LIKE, monkeypatch=monkeypatch)
+    assert run(sp, None)[0]                                                             # first attempt: the repair turn
+    p, d, rec = run(sp, None, attempt=2)                                                # second: the earlier years' median, flagged
+    assert p == [] and rec["mode"] == "fallback" and rec["k_recur"] == pytest.approx(206.5 * M) and d == pytest.approx((486 - 206.5) * M)
+    assert rec["flags"][-1].startswith("non_operating_fallback_after_refusal") and rec["refused"]
+    p, d, rec = run(sp, _nr("zero", eq=EQ), attempt=2)                                  # a same-sign zero with no ended reason
+    assert p == [] and rec["mode"] == "fallback" and rec["k_recur"] == pytest.approx(206.5 * M)
+    sw = _b(SWING_LIKE, monkeypatch=monkeypatch)
+    p, d, rec = run(sw, _nr("historical_anchor", anchor="median_5y"), attempt=2)        # a swinging series: 0
+    assert p == [] and rec["mode"] == "fallback" and rec["k_recur"] == 0.0 and d == pytest.approx(-198 * M)
+
+
+def test_a_line_named_for_a_gain_or_a_loss_is_a_one_off(monkeypatch):
+    sp = _b(SPIKE_LIKE, monkeypatch=monkeypatch)
+    swing = _item(150, label="trust fund gain (loss), net", category="other_recurring", quote="A trust fund gain (loss) of $150 million")
+    assert any("reads as a one-off ('gain (loss)')" in x for x in run(sp, _nr("itemized", items=[swing]))[0])
+
+
+def test_a_history_too_short_to_test_keeps_the_reads_checked_answer(monkeypatch):
+    short = _b([40, 470], monkeypatch=monkeypatch)
+    assert short["nonop_profile"]["short"] and not short["nonop_profile"]["flagged"]
+    assert run(short, None)[2]["mode"] == "base_year_default"                           # null keeps the base year
+    p, d, rec = run(short, _nr("itemized", items=[_item(40, sign="cost", quote="royalties of $40 million")]))
+    assert p == [] and rec["mode"] == "itemized" and d == pytest.approx(430 * M) and "short_non_operating_history" in rec["flags"]
+    assert run(short, _nr("zero"))[0]                                                   # a material zero still needs its quote
+    p, d, rec = run(short, _nr("zero"), attempt=2)                                      # refused twice: the base year, flagged
+    assert p == [] and rec["mode"] == "fallback" and rec["k_recur"] == 470 * M and d == 0.0
+    assert "fewer than three years are filed" in "\n".join(D.nonop_lines(short))

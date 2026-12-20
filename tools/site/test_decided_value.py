@@ -107,7 +107,7 @@ def run(tmp_path, packet, seed=1000, family="operating", **k):
 
 def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
-    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "ca685f426de8e68830ee79be7326008b4136f3384d1c01c1e13fc35a67a5e8f7"
+    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "23d50b7592d17a42f79a5b2f1e5272ea90dbfcc534a15351025c32624cd67964"
     assert "1 in 4 chance of being undershot" in D.TASK and "1 in 4 chance of being overshot" in D.TASK and "Do not quote the PRIOR READ" in D.TASK
     assert D.METHOD == "decided.v1" and D.DECIDED_VERSION.startswith("decided.v3")        # WO_NC10a: the label stays, the prompt version moves
     assert "cash_not_free" in D.TASK and "non_operating_recurring" in D.TASK and "tax_rate_representative" in D.TASK and "debt_level_representative" in D.TASK
@@ -699,6 +699,7 @@ def test_the_desk_value_moves_by_the_cash_taken_out_at_face_plus_the_earnings_ch
 # earlier years (median of the five years 1.48 million), LOW_LIKE: 0.32 million below them (median 2.60 million)
 HIGH_LIKE = [1.40e6, 1.45e6, 1.48e6, 1.50e6, 2.28e6]
 LOW_LIKE = [2.50e6, 2.60e6, 2.68e6, 2.70e6, 2.28e6]
+DROP_LIKE = [4.80e6, 4.90e6, 5.00e6, 5.10e6, 2.28e6]     # v3.8.1: the base year far below the earlier years (a spike down, flagged; median 4.90 million)
 MEDIAN = {"mode": "historical_anchor", "anchor": "median_5y", "items": [], "base_year_explanation_quote": None, "rationale": "The earlier years are the lasting level."}
 
 
@@ -720,9 +721,12 @@ def test_the_held_non_operating_amount_is_taken_out_of_the_held_constant_and_not
 def test_holding_less_than_the_base_year_raises_the_value_and_holding_more_lowers_it(tmp_path, monkeypatch):
     base = D.value_inputs(arrange(tmp_path, monkeypatch)[1], C.R, reply()["inputs"])[0]
     up = adj_run(tmp_path, monkeypatch, {"non_operating_recurring": MEDIAN}, nonop=HIGH_LIKE)[0]
-    down = adj_run(tmp_path, monkeypatch, {"non_operating_recurring": MEDIAN}, nonop=LOW_LIKE)[0]
-    assert down["decided"]["adjustments"]["nonop_taken_out"] == pytest.approx(-0.32e6)                # a negative change: k0 rises, x0 falls
+    down = adj_run(tmp_path, monkeypatch, {"non_operating_recurring": MEDIAN}, nonop=DROP_LIKE)[0]
+    assert down["decided"]["adjustments"]["nonop_taken_out"] == pytest.approx(-2.62e6)                # a negative change: k0 rises, x0 falls
     assert up["values"]["base"] > base > down["values"]["base"]
+    held = adj_run(tmp_path, monkeypatch, {"non_operating_recurring": MEDIAN}, nonop=LOW_LIKE)[0]     # v3.8.1: no check trips, the answer is unused
+    n = held["decided"]["adjustments"]["non_operating"]
+    assert held["values"]["base"] == pytest.approx(base, rel=1e-12) and n["mode"] == "base_year_default" and n["unused_answer"] == "historical_anchor"
 
 
 def test_both_adjustments_together_add_up_on_the_one_copy(tmp_path, monkeypatch):
