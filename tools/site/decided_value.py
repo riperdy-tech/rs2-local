@@ -46,7 +46,7 @@ from qwen_c import contract, runner, sec_store, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, facts, inputs, menu, run as vrun, task as vtask  # noqa: E402
 import interest_from_filing as IFF  # noqa: E402                    # WO_NC9a: the digit-in-quote rule and the scales
 
-DECIDED_VERSION = "decided.v3.8.3 2026-12-20 G2"     # v3.8.3 (operator 2026-12-20): the operating-income check (filed operating income against gross profit less SG&A): stamped and stated in the record only where it trips; where the excess persists and the items below are a net cost, mode zero is refused and code's figure never 0 (inputs v25, facts v20). Reports valued on v3.8.2 that the check does not trip are kept (UNCHANGED_BY_OP_CHECK).   # v3.8.2 (operator 2026-12-20): where the two runs' non-operating amounts alone move the value 5% or more apart, both are valued at code's own amount (nonop_tiebreak), the reads' kept and stamped.   # v3.8.1 (GLM trial 2026-12-20): where a history of 3+ years trips no check the base year is held whatever the read answers (a shorter history keeps the read's checked answer); an answer still refused at the last attempt falls back to code's figure (0 on a swinging series, else the earlier years' median), flagged; wider ended and transient terms.   # v3.8 (G2 and the outside review 2026-12-19): the non-operating items other than interest are the read's non_operating_recurring (zero, itemized or a filed anchor), checked against their filed history; null keeps the base year where no check trips; the record shows the history and its tagged lines; a negative minority share is 0; the preferred charge follows the year-end balance; dilution is added to the year-end count (inputs v24, facts v19).   # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
+DECIDED_VERSION = "decided.v3.8.4 2026-12-20 G2"     # v3.8.4 (QC 2026-12-20): a non-operating history too short to test (under OP_PERSISTENT years) counts as a leak where the operating-income check persists and the base year's non-operating cost offsets at least OP_OFFSET of the excess; reports valued on v3.8.3 that this does not touch are kept (UNCHANGED_BY_SHORT_LEAK).   # v3.8.3 (operator 2026-12-20): the operating-income check (filed operating income against gross profit less SG&A): stamped and stated in the record only where it trips; where the excess persists and the items below are a net cost, mode zero is refused and code's figure never 0 (inputs v25, facts v20). Reports valued on v3.8.2 that the check does not trip are kept (UNCHANGED_BY_OP_CHECK).   # v3.8.2 (operator 2026-12-20): where the two runs' non-operating amounts alone move the value 5% or more apart, both are valued at code's own amount (nonop_tiebreak), the reads' kept and stamped.   # v3.8.1 (GLM trial 2026-12-20): where a history of 3+ years trips no check the base year is held whatever the read answers (a shorter history keeps the read's checked answer); an answer still refused at the last attempt falls back to code's figure (0 on a swinging series, else the earlier years' median), flagged; wider ended and transient terms.   # v3.8 (G2 and the outside review 2026-12-19): the non-operating items other than interest are the read's non_operating_recurring (zero, itemized or a filed anchor), checked against their filed history; null keeps the base year where no check trips; the record shows the history and its tagged lines; a negative minority share is 0; the preferred charge follows the year-end balance; dilution is added to the year-end count (inputs v24, facts v19).   # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
 # v3.1 2026-11-20 WO_NC10a: a checked read figure above the XBRL one is used (the XBRL concept is narrower);
 # where the XBRL is there, a read figure that fails its check is dropped and stamped, not a repair turn or a no call; a cover page with one
 # count per class of stock keeps the base share count (the read's figure is not used); so does a count only the read gives that moves more
@@ -289,6 +289,8 @@ OP_PERSISTENT = 3      # material excess in at least 3 of the tested years (at m
 
 
 UNCHANGED_BY_OP_CHECK = "decided.v3.8.2 2026-12-20 G2"     # v3.8.3 changes nothing where the check does not trip: such reports are not re-valued
+UNCHANGED_BY_SHORT_LEAK = "decided.v3.8.3 2026-12-20 G2"   # v3.8.4 changes nothing where short_leak is not met: such reports are not re-valued
+OP_OFFSET = 0.5                   # QC 2026-12-20: a base-year non-operating cost at least this share of the operating-income excess offsets it
 
 
 def op_profile(h):
@@ -296,7 +298,8 @@ def op_profile(h):
     h["op_check"] and the non-operating history. tripped: the base year's excess is material and gross profit is above SG&A (else the gross-profit
     tag means something else: no line, no stamp). base_only: tripped, with earlier years tested and none of them material (a likely one-off gain
     inside operating income). leak: tripped, the excess material in OP_PERSISTENT of the tested years, and K_other a net cost in OP_PERSISTENT of
-    its years with a positive earlier median (the operating-income tag likely leaves recurring costs below it, in K_other). None where the base
+    its years with a positive earlier median, or, the history being shorter than that, a base-year cost offsetting the excess (short_leak)
+    (the operating-income tag likely leaves recurring costs below it, in K_other). None where the base
     year cannot be tested."""
     oc = h.get("op_check") or {}
     if not oc:
@@ -308,9 +311,17 @@ def op_profile(h):
     kp = ks[:-1]
     k_cost = sum(1 for k in ks if k > 0) >= OP_PERSISTENT and len(kp) >= 2 and statistics.median(kp) > 0
     tripped = y0["material"] and y0["gp"] > y0["sga"]
+    k_offsets = short_leak(len(ks), ks[-1], y0["excess"])
     return {"years": oc, "excess0": y0["excess"], "gp_above_sga": y0["gp"] > y0["sga"], "n_material": n_mat, "n_years": len(oc),
             "tripped": tripped, "base_only": tripped and bool(prior) and not any(y["material"] for y in prior),
-            "leak": tripped and n_mat >= OP_PERSISTENT and k_cost, "k_cost": k_cost}
+            "leak": tripped and n_mat >= OP_PERSISTENT and (k_cost or k_offsets), "k_cost": k_cost, "k_offsets": k_offsets}
+
+
+def short_leak(n_years, k0, excess0):
+    """QC 2026-12-20: where the non-operating history is too short to show a persistent net cost (under OP_PERSISTENT years: earlier years left out
+    for want of filed interest), a base-year net cost of at least OP_OFFSET of the operating-income excess stands in for it: the excess and the cost
+    offset each other, the pattern of an operating-income tag that leaves recurring costs below it. Zeroing such a cost removed it from the earnings."""
+    return n_years < OP_PERSISTENT and k0 > 0 and excess0 > 0 and k0 >= OP_OFFSET * excess0
 
 
 def op_lines(op):
@@ -321,7 +332,8 @@ def op_lines(op):
     head = (f"Operating income check: the filed operating income exceeds gross profit less SG&A by {_money(op['excess0'])} in the base year "
             f"(excess by year: {by}). ")
     if op["leak"]:
-        return [head + f"It does so in {op['n_material']} of {op['n_years']} years, and the non-operating items above are a net cost in most years: "
+        return [head + f"It does so in {op['n_material']} of {op['n_years']} years, and the non-operating items above are "
+                + ("a net cost in most years: " if op["k_cost"] else "a net cost in the base year offsetting at least half of that excess: ") +
                 "the operating-income tag likely leaves out recurring operating costs, which then sit in these non-operating items. "
                 "non_operating_recurring mode zero is refused here: itemize the items that recur, or anchor to the filed history."]
     if op["base_only"]:
@@ -882,7 +894,8 @@ def read_nonop(nr, b, texts, vf, price, attempt):
         k = 0.0
         if op.get("leak"):                                           # operator 2026-12-20: recurring operating costs below a leaky operating-income tag
             problems.append(f"{L}: zero is refused: the filed operating income exceeds gross profit less SG&A in {op['n_material']} of {op['n_years']} "
-                            "years and these items are a net cost in most years, so they likely hold recurring operating costs; itemize what recurs "
+                            "years and these items are " + ("a net cost in most years" if op.get("k_cost") else "a base-year net cost offsetting that excess") +
+                            ", so they likely hold recurring operating costs; itemize what recurs "
                             "or anchor to the filed history")
         if _material(nonop_impact(vf, price, k0, 0.0)):
             if nr.get("base_year_explanation_quote") is None:

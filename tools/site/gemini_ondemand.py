@@ -1050,6 +1050,18 @@ def op_check_touches(rep):
     return hit
 
 
+def short_leak_touches(rep):
+    """Whether v3.8.4 changes a report valued on v3.8.3: a run's stored non-operating profile meets decided_value.short_leak with the
+    operating-income check tripped and persistent (what op_profile now counts as a leak). No profile: False (no non-operating read there)."""
+    for r in ((rep.get("decided") or {}).get("runs") or {}).values():
+        pf = ((r.get("adjustments") or {}).get("non_operating") or {}).get("profile") or {}
+        op = pf.get("op") or {}
+        if op.get("tripped") and op.get("n_material", 0) >= decided_value.OP_PERSISTENT and \
+                decided_value.short_leak(pf.get("years", 0), pf.get("k_other0", 0.0), op.get("excess0", 0.0)):
+            return True
+    return False
+
+
 EMPTY_FIGURE_AT = "2026-12-18T11:30:00Z"      # a since_base_year figure with a null value is read as none (decided_value.zero_events_as_none)
 
 
@@ -1075,7 +1087,8 @@ def method_stale():
         d = json.loads(p.read_text(encoding="utf-8"))
         v = (d.get("decided") or {}).get("version")
         if d.get("valued") and v is not None and v not in current and not (v == decided_financial.UNCHANGED_BY_FB1 and not fb1_touches(d)) \
-                and not (v == decided_value.UNCHANGED_BY_OP_CHECK and not op_check_touches(d)):
+                and not (v == decided_value.UNCHANGED_BY_OP_CHECK and not op_check_touches(d)) \
+                and not (v == decided_value.UNCHANGED_BY_SHORT_LEAK and not short_leak_touches(d)):
             out.add(d["ticker"])
         elif (not d.get("valued") and d.get("family") in decided_financial.FAMILIES and str(d.get("date") or "") < FB1_AT
               and str(d.get("no_value_reason") or "").startswith(qwen_site.NO_VALUE["decision_invalid"]) and fb1_touches(d)):

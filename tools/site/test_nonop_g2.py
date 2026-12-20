@@ -367,3 +367,14 @@ def test_zero_is_refused_on_a_leak_and_codes_figure_is_never_zero_there(monkeypa
     one = _op_b(STEADY_LIKE, [210, 210, 210, 210, 553], [380] * 5, [170] * 5, [1500] * 5, monkeypatch)
     p, _, rec = run(one, None)                                                                       # base-year gain, items unflagged: held, stamped
     assert p == [] and rec["mode"] == "base_year_default" and any("base year only" in f for f in rec["flags"])
+
+
+def test_a_short_history_counts_as_a_leak_where_the_base_year_cost_offsets_a_persistent_excess(monkeypatch):
+    oi, gp, sga, rev = [257, 334, 417, 492, 649], [355, 368, 527, 668, 573], [180, 185, 202, 236, 214], [1516, 1977, 2983, 3079, 2157]
+    short = _op_b([282], oi, gp, sga, rev, monkeypatch)["nonop_profile"]["op"]
+    assert short["tripped"] and short["k_offsets"] and short["leak"] and not short["k_cost"]          # one year of history: the offset stands in
+    small = _op_b([60], oi, gp, sga, rev, monkeypatch)["nonop_profile"]["op"]
+    assert not small["leak"]                                                                          # a cost well under the excess: no offset
+    gain = _op_b([-282], oi, gp, sga, rev, monkeypatch)["nonop_profile"]["op"]
+    assert not gain["leak"]                                                                           # a net gain offsets nothing
+    assert D.short_leak(1, 282 * M, 291 * M) and not D.short_leak(3, 282 * M, 291 * M)                # a testable history keeps the k_cost rule
