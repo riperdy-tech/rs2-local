@@ -90,8 +90,9 @@ ARMS = {"gemini": {"model": "gemini-4-hydrogen-high", "floors": {"gemini-5h": 0.
         # helium: operator 2026-12-20, "share some usage with gemini's ... use gemini's new model - Helium on medium effort": Gemini
         # Helium through agy at medium effort, on the Gemini allowance, beside the GLM worker on the method-stale re-review (its own lock
         # and runs, from the top of the list while GLM takes the bottom); "Use up to 50% of weekly allowance for Gemini. GLM can finish off
-        # the rest": it waits once half the Gemini week is left
-        "helium": {"model": "gemini-helium-medium", "effort": "medium", "floors": {"gemini-5h": 0.08, "gemini-weekly": 0.50}}}
+        # the rest": it waits once half the Gemini week is left; operator 2026-12-21, "Raise Helium to 80% of weekly allowance": it waits
+        # once a fifth of the Gemini week is left
+        "helium": {"model": "gemini-helium-medium", "effort": "medium", "floors": {"gemini-5h": 0.08, "gemini-weekly": 0.20}}}
 TOP_ARMS = ("gemini", "helium")                 # take due names from the top of the list; any other arm from the bottom
 CLAUDE_ARMS = ("opus", "sonnet", "haiku")      # answered through the Claude Code command line, paced on the Claude subscription's meter
 API_ARMS = ("glm",)                             # answered through a paid API: no allowance meter
