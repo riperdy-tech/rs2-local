@@ -197,6 +197,25 @@ def upc_lines(names):
     return [f"Up-C share classes unresolved, value per share may be overstated (build the minority-share split): {', '.join(names)}"] if names else []
 
 
+def stopped_lines(names):
+    """The problem line for stopped_names: listed every day while any report says its shares stopped trading."""
+    return [f"Stopped trading (taken private, delisted or halted), not valued; take off the screener list: {', '.join(names)}"] if names else []
+
+
+def stopped_names(ondemand=None):
+    """The names whose current report was refused because the shares stopped trading (gemini_ondemand.stopped_trading)."""
+    d = ondemand or G.ONDEMAND
+    out = []
+    for p in sorted(d.glob("*.json")) if d.exists() else []:
+        try:
+            rep = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue                                                  # a report being written: read again tomorrow
+        if str(rep.get("no_value_reason") or "").startswith(G.qwen_site.NO_VALUE["stopped_trading"]):
+            out.append(rep.get("ticker") or p.stem)
+    return out
+
+
 def upc_names(ondemand=None):
     """The names whose current report carries the flag upc_share_classes_unresolved (outside review 2026-12-20): an Up-C whose whole-company
     earnings are divided by one class of shares; the cue to build the read's split of the minority share against that filing."""
@@ -376,7 +395,7 @@ def main(send):
                                                   (ov_before or {}).get("tickers") if ov_before else None, waiting),
                              quota=quota_lines(meters, why), more_problems=[f"{n} quota meter not read, {n} is out of use: {w}" for n, w in why.items()]
                              + [f"{p} (since {s[5:16].replace('T', ' ')} UTC)" for s, p in alerts.open_problems(skip=("meter:",))]
-                             + upc_lines(upc_names()))
+                             + upc_lines(upc_names()) + stopped_lines(stopped_names()))
     print(render(parts, False), flush=True)
     if send:
         ok = news_watch.notify_telegram(render(parts, True), html=True) or news_watch.notify_telegram(render(parts, False))

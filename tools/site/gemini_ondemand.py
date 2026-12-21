@@ -501,11 +501,32 @@ def thin_record(fam):
     return value_family.sic_family(fam.get("sic"))[0] or "operating", int(m[1]), int(m[2])
 
 
+STOPPED_DAYS = 14                               # calendar days without a close (about ten trading days, a holiday week included)
+
+
+def stopped_trading(t, T, fetch=None):
+    """The no-value reason of a name whose shares stopped trading (2026-12-21: a company taken private and deregistered kept being valued
+    against its last quoted price), or None: its last daily close, fetched now from Yahoo as the beta fetches it, is more than STOPPED_DAYS
+    before T. A failed or empty download is never read as a stop (None), and neither is an old cached series: only a fresh fetch decides."""
+    from qwen_c.value import beta
+    try:
+        bars = [b for b in (fetch or beta.yahoo_daily)(t) if b[0] < T[:10]]
+    except Exception:  # noqa: BLE001  no prices now: the name is valued as before
+        return None
+    if not bars or bars[-1][0] >= str((_dt(T) - timedelta(days=STOPPED_DAYS)).date()):
+        return None
+    return f"{qwen_site.NO_VALUE['stopped_trading']} (last close {bars[-1][0]})"
+
+
 def analyze(t, source):
-    """One name end to end, as qwen_ondemand.analyze, in process; writes ondemand/<t>.json; returns its status."""
+    """One name end to end, as qwen_ondemand.analyze, in process; writes ondemand/<t>.json; returns its status. A name whose shares
+    stopped trading is refused before any filing is read or model asked (stopped_trading)."""
     import formation_value as FV
     commit, record = Q.verified_commit()
     T = Q.now_z()
+    stop = stopped_trading(t, T)
+    if stop:
+        return refusal(t, source, T, stop)
     r = subprocess.run([PY, "-m", "qwen_c.packet", "--ticker", t, "--T", T, "--commit", commit, "--verified-record", record,
                         "--screener-repo", str(Q.book_paths.screener_repo()), "--online", "--no-profile-ok", "--release-cap", str(CLOUD_RELEASE_CAP)], cwd=ROOT, capture_output=True, text=True,
                        encoding="utf-8", errors="replace")
