@@ -846,6 +846,15 @@ def pending_offer(rep):
     return None
 
 
+COMPLETED = re.compile(r"\b(?:consummat|complet|clos)(?:ed|ion)\b", re.I)
+
+
+def acquired(rep):
+    """The claim that the company has been bought and the deal is done, or None: its shares are only a claim on the price paid (2026-12-23)."""
+    return next((c for c in material_events(rep) if c.get("event_type") == "acquisition_of_the_company" and c.get("status") == "occurred"
+                 and COMPLETED.search(str(c.get("claim"))) and COMPANY_IS_TARGET.search(str(c.get("claim")))), None)
+
+
 SEPARATION = re.compile(r"\bspin-?\s?off\b|\bspun[ -]off\b|\bsplit-?\s?off\b|\bseparation (?:of|into)\b", re.I)
 SEPARATION_FALL = -0.25                 # the read's revenue falls by more than this in year 1 or 2
 
@@ -893,6 +902,9 @@ def held_back(rep, market_cap):
     offer = pending_offer(rep)
     if offer:
         return OFFER_REASON, offer
+    done = acquired(rep)
+    if done:
+        return f"{ACQUIRED_REASON} ({done.get('occurred_on')})", None
     if rep.get("valued") and rep.get("decided"):
         runs = own_runs(rep)
         sep = separated_since_base_year(rep, runs)
@@ -905,6 +917,7 @@ def held_back(rep, market_cap):
 
 
 OFFER_REASON = "an offer to acquire the company is announced and pending: the price follows the offer's terms, not the company's standalone value"
+ACQUIRED_REASON = "the company has been acquired: its shares are only a claim on the price paid, and are leaving the market"
 SEPARATION_REASON = ("the company separated a large business after its last annual report, so the filed accounts behind this value describe a different company; "
                      "it gets a verdict from its first annual report after the separation")
 UNPRICED_REASON = ("the interest line in the accounts covers only a small part of the company's debt (a finance arm's interest sits in its operating costs), "

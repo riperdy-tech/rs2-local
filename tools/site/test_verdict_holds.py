@@ -52,6 +52,15 @@ def test_the_ways_a_filing_says_the_company_is_the_target(claim):
     assert G.COMPANY_IS_TARGET.search(claim)
 
 
+@pytest.mark.parametrize("claim, want", [
+    ("The company consummated its acquisition by a larger group; each outstanding share was converted into the right to receive $27.00 in cash.", True),
+    ("The buyer and the company terminated their merger agreement, so the takeover did not proceed.", False),
+    ("The company completed its purchase of a smaller maker for 100 million.", False)])
+def test_a_company_that_has_been_acquired_gets_no_verdict(tmp_path, monkeypatch, claim, want):
+    why, offer = G.held_back(_site(tmp_path, monkeypatch, [dict(OFFER, status="occurred", claim=claim)]), 1000 * M)
+    assert (why is not None and why.startswith(G.ACQUIRED_REASON)) is want and offer is None
+
+
 # ---- a separation ----
 
 @pytest.mark.parametrize("claims, growth, rep_no, want", [
