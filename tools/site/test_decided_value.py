@@ -877,7 +877,7 @@ def test_each_event_from_the_xbrl_is_taken_off_the_excess_cash_and_the_arithmeti
     assert (f["acquisitions_paid"]["tag"], f["acquisitions_paid"]["accn"], f["acquisitions_paid"]["start"], f["acquisitions_paid"]["end"]) == \
         ("us-gaap:acquisitions_paid", "0001-26-000002", "2026-01-01", Q3END)
     assert f["special_distributions"]["amount"] == pytest.approx(0.4e6) and f["special_distributions"]["quotes"] == [{"id": "F3", "quote": QE["special_distributions"]}]
-    assert ce["shares"] == {"before": 10.0e6, "interim": 10.0e6, "source": "xbrl", "replaced": False, "after": 10.0e6}
+    assert ce["shares"] == {"before": 10.0e6, "interim": 10.0e6, "source": "xbrl", "replaced": False, "after": 10.0e6, "dilution": 0.0, "dilution_source": "not_filed_taken_as_0"}
     hb = hand_base(b, excess_cash=3.4e6)
     inp, rng = reply()["inputs"], reply()["ranges"]
     assert res["values"]["base"] == pytest.approx(D.value_inputs(hb, C.R, inp)[0], rel=1e-12)
@@ -1257,9 +1257,9 @@ def test_decided_changes_nothing_for_a_company_that_files_everything():
     dec = inputs.base(_f(), market_cap=180e6, bill_rate=0.04, decided=True)
     # DA1 (2026-12-08): the decided method chooses its plant rule by inputs.plant_rule, so its depreciation fields and da_ stamps may
     # differ; everything else is unchanged. v3.7 (G1, G3-G5): the decided base also carries the minority share, the preferred record, the weighted
-    # count and the cash detail, and stamps whether the year-end count was checked; v3.8 (G2): the non-operating history and its stamps
+    # count and the cash detail, and stamps whether the year-end count was checked; v3.8 (G2): the non-operating history and its stamps; v3.8.6: the base year's dilution
     def strip(x):
-        x = {k: v for k, v in x.items() if k not in ("k0_nci", "preferred", "shares_weighted", "cash_detail", "nonop")}
+        x = {k: v for k, v in x.items() if k not in ("k0_nci", "preferred", "shares_weighted", "cash_detail", "nonop", "dilution0")}
         return dict(x, ppe=None, da_rule=None, stamps=[s for s in x["stamps"] if not s.startswith(("da_", "shares_year_end_", "nonop_history_"))])
     assert dec.pop("options") == {"decided": True} and strip(dec) == strip(plain)
 

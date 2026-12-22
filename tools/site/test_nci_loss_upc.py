@@ -108,6 +108,7 @@ def test_v385_re_values_only_the_kept_reports_either_rule_touches(tmp_path, monk
     monkeypatch.setattr(G, "ROOT", root)
     monkeypatch.setattr(G, "VALUE_METHOD", "decided")
     monkeypatch.setattr(G, "_NCI_TOUCH", {})
+    monkeypatch.setattr(G, "audit_touches", lambda rep: False)            # v3.8.6's own rule: test_audit_v386
     monkeypatch.setattr(G, "_OP_TOUCH", {})
     T = "2026-12-01T00:00:00Z"
     filed = {"1": _f(pretax_income=_s(-6, -1, -2, 12, 13), nci_income=_s(-5, -5, -5, -5, -5)),          # now no call

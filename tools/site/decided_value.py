@@ -46,7 +46,7 @@ from qwen_c import contract, runner, sec_store, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, facts, inputs, menu, run as vrun, task as vtask  # noqa: E402
 import interest_from_filing as IFF  # noqa: E402                    # WO_NC9a: the digit-in-quote rule and the scales
 
-DECIDED_VERSION = "decided.v3.8.5 2026-12-21 G2"     # v3.8.5 (outside review and operator 2026-12-20): a base year whose negative minority share dominates while pretax income is at or below 0 in most filed years is not valued (nci_negative_loss_dominant: a GAAP residual-earnings value is not reliable there); an Up-C whose all-class count is far above the share count used is flagged upc_share_classes_unresolved (inputs v26). Reports valued on v3.8.4 (and those kept from earlier versions) that neither touches are kept (UNCHANGED_BY_NCI_LOSS).   # v3.8.4 (QC 2026-12-20): a non-operating history too short to test (under OP_PERSISTENT years) counts as a leak where the operating-income check persists and the base year's non-operating cost offsets at least OP_OFFSET of the excess; reports valued on v3.8.3 that this does not touch are kept (UNCHANGED_BY_SHORT_LEAK).   # v3.8.3 (operator 2026-12-20): the operating-income check (filed operating income against gross profit less SG&A): stamped and stated in the record only where it trips; where the excess persists and the items below are a net cost, mode zero is refused and code's figure never 0 (inputs v25, facts v20). Reports valued on v3.8.2 that the check does not trip are kept (UNCHANGED_BY_OP_CHECK).   # v3.8.2 (operator 2026-12-20): where the two runs' non-operating amounts alone move the value 5% or more apart, both are valued at code's own amount (nonop_tiebreak), the reads' kept and stamped.   # v3.8.1 (GLM trial 2026-12-20): where a history of 3+ years trips no check the base year is held whatever the read answers (a shorter history keeps the read's checked answer); an answer still refused at the last attempt falls back to code's figure (0 on a swinging series, else the earlier years' median), flagged; wider ended and transient terms.   # v3.8 (G2 and the outside review 2026-12-19): the non-operating items other than interest are the read's non_operating_recurring (zero, itemized or a filed anchor), checked against their filed history; null keeps the base year where no check trips; the record shows the history and its tagged lines; a negative minority share is 0; the preferred charge follows the year-end balance; dilution is added to the year-end count (inputs v24, facts v19).   # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
+DECIDED_VERSION = "decided.v3.8.6 2026-12-22 audit"     # v3.8.6 (outside audit 2026-12-22): a substituted interest is no longer inside the non-operating items (it was zeroed with them), depreciation is never negative (inputs v27); the newest interim's basic share count carries the dilution (interim_dilution); a broker-dealer or exchange funded by its customers' balances takes the financial route (value_family v3). Earlier v3.8 reports none of these touches are kept (KEPT_BY_AUDIT).   # v3.8.5 (outside review and operator 2026-12-20): a base year whose negative minority share dominates while pretax income is at or below 0 in most filed years is not valued (nci_negative_loss_dominant: a GAAP residual-earnings value is not reliable there); an Up-C whose all-class count is far above the share count used is flagged upc_share_classes_unresolved (inputs v26). Reports valued on v3.8.4 (and those kept from earlier versions) that neither touches are kept (UNCHANGED_BY_NCI_LOSS).   # v3.8.4 (QC 2026-12-20): a non-operating history too short to test (under OP_PERSISTENT years) counts as a leak where the operating-income check persists and the base year's non-operating cost offsets at least OP_OFFSET of the excess; reports valued on v3.8.3 that this does not touch are kept (UNCHANGED_BY_SHORT_LEAK).   # v3.8.3 (operator 2026-12-20): the operating-income check (filed operating income against gross profit less SG&A): stamped and stated in the record only where it trips; where the excess persists and the items below are a net cost, mode zero is refused and code's figure never 0 (inputs v25, facts v20). Reports valued on v3.8.2 that the check does not trip are kept (UNCHANGED_BY_OP_CHECK).   # v3.8.2 (operator 2026-12-20): where the two runs' non-operating amounts alone move the value 5% or more apart, both are valued at code's own amount (nonop_tiebreak), the reads' kept and stamped.   # v3.8.1 (GLM trial 2026-12-20): where a history of 3+ years trips no check the base year is held whatever the read answers (a shorter history keeps the read's checked answer); an answer still refused at the last attempt falls back to code's figure (0 on a swinging series, else the earlier years' median), flagged; wider ended and transient terms.   # v3.8 (G2 and the outside review 2026-12-19): the non-operating items other than interest are the read's non_operating_recurring (zero, itemized or a filed anchor), checked against their filed history; null keeps the base year where no check trips; the record shows the history and its tagged lines; a negative minority share is 0; the preferred charge follows the year-end balance; dilution is added to the year-end count (inputs v24, facts v19).   # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
 # v3.1 2026-11-20 WO_NC10a: a checked read figure above the XBRL one is used (the XBRL concept is narrower);
 # where the XBRL is there, a read figure that fails its check is dropped and stamped, not a repair turn or a no call; a cover page with one
 # count per class of stock keeps the base share count (the read's figure is not used); so does a count only the read gives that moves more
@@ -291,6 +291,7 @@ OP_PERSISTENT = 3      # material excess in at least 3 of the tested years (at m
 UNCHANGED_BY_OP_CHECK = "decided.v3.8.2 2026-12-20 G2"     # v3.8.3 changes nothing where the check does not trip: such reports are not re-valued
 UNCHANGED_BY_SHORT_LEAK = "decided.v3.8.3 2026-12-20 G2"   # v3.8.4 changes nothing where short_leak is not met: such reports are not re-valued
 UNCHANGED_BY_NCI_LOSS = "decided.v3.8.4 2026-12-20 G2"     # v3.8.5 changes nothing where neither inputs.nci_loss_dominant nor inputs.upc_unresolved trips
+KEPT_BY_AUDIT = "decided.v3.8.5 2026-12-21 G2"             # v3.8.6 changes nothing where none of its four rules applies (gemini_ondemand.audit_touches)
 OP_OFFSET = 0.5                   # QC 2026-12-20: a base-year non-operating cost at least this share of the operating-income excess offsets it
 
 
@@ -739,7 +740,8 @@ def adjust_base(b, cash, nonop_d=0.0, events=None):
     events (WO_NC10a, from resolve_events; None = none, and then nothing below is done and the result is as v2's): applied on the same copy after the
     cash step, on the balance sheet only (excess cash and the share count; no flow of the base year moves):
         excess_cash'' = excess_cash' - acquisitions - buybacks - special distributions + shares issued + disposals
-        shares' replaces the base share count only where |shares' / shares - 1| > SHARES_REPLACE_TOL.
+        shares' = the interim's outstanding count plus its dilution (interim_dilution), and replaces the base share count only where
+        |shares' / shares - 1| > SHARES_REPLACE_TOL.
     The record of them is `capital_events` (before and after, each figure's source, the flags)."""
     n = cash["amount"] if cash is not None else 0.0
     back = n * b["bill_rate"] if cash is not None else 0.0                 # a cash amount above 0 exists only where the base has a bill rate (excess_cash > 0)
@@ -762,6 +764,19 @@ def adjust_base(b, cash, nonop_d=0.0, events=None):
                "cash_interest_returned": back, "capital_events": ce, "stamps": stamps}
 
 
+def interim_dilution(outstanding, q, base_year):
+    """(shares to add to an interim's outstanding count, where from). The interim quarter's own diluted less basic weighted count (`q`,
+    facts.capital_events) where the quarter made money and its basic count is on the outstanding count's scale (inputs.SHARES_YEAR_END_BAND); a
+    loss quarter's diluted count leaves dilution out, so then, or where the filing gives none, the base year's (`base_year`, inputs.dilution0);
+    neither filed: 0, said in the source."""
+    lo, hi = inputs.SHARES_YEAR_END_BAND
+    if q and lo <= outstanding / q["basic"] <= hi and not (q["net_income"] is not None and q["net_income"] <= 0):
+        return max(0.0, q["diluted"] - q["basic"]), "from_interim_quarter"
+    if base_year is not None:
+        return base_year, "from_base_year"
+    return 0.0, "not_filed_taken_as_0"
+
+
 def apply_events(b, a, ev):
     """Applies the resolved capital events `ev` (resolve_events) to the adjusted copy `a` of the base `b`, in place; returns their record."""
     amt = {k: ev["figures"][k]["amount"] for k in EVENT_KEYS}
@@ -771,15 +786,20 @@ def apply_events(b, a, ev):
     stamps, flags = list(ev["stamps"]), list(ev["flags"])
     sh = ev["shares_outstanding"]
     sh_rec = {"before": b["shares"], "interim": sh["amount"] if sh else None, "source": sh["source"] if sh else None, "replaced": False, "after": b["shares"]}
-    if sh is not None and abs(sh["amount"] / b["shares"] - 1) > SHARES_REPLACE_TOL:
+    count = None
+    if sh is not None:                                         # 2026-12-22: an outstanding count is basic; the base count it replaces is diluted
+        extra, how = interim_dilution(sh["amount"], ev.get("dilution"), b.get("dilution0"))
+        count = sh["amount"] + extra
+        sh_rec.update(dilution=extra, dilution_source=how)
+    if count is not None and abs(count / b["shares"] - 1) > SHARES_REPLACE_TOL:
         use = True
         price = ev.get("price")
         if price is not None and price > 0:                    # what the events explain, at any price from half to double the price at T (the interim's range is not known to code)
             expl = sorted((amt["shares_issued_proceeds"] - amt["buybacks_paid"]) / (price * m) for m in (0.5, 2.0))
-            slack, d = SHARES_REPLACE_TOL * b["shares"], sh["amount"] - b["shares"]
+            slack, d = SHARES_REPLACE_TOL * b["shares"], count - b["shares"]
             sh_rec.update(change=d, explained_range=expl, price_used=price)
             if not expl[0] - slack <= d <= expl[1] + slack:
-                flags.append(f"share_count_change_unexplained: shares {b['shares']:,.0f} to {sh['amount']:,.0f} ({d:+,.0f}); issuing and buying back at "
+                flags.append(f"share_count_change_unexplained: shares {b['shares']:,.0f} to {count:,.0f} ({d:+,.0f}); issuing and buying back at "
                              f"{price:.2f} (half to double) explains {expl[0]:+,.0f} to {expl[1]:+,.0f}")
                 # v3.1: a count only the read gives, moving more than the events explain, may sum classes of stock or mix shares and ADSs: not used
                 use = sh["source"] != "read"
@@ -788,9 +808,11 @@ def apply_events(b, a, ev):
         else:
             stamps.append("share_change_not_assessed_no_price")
         if use:
-            a["shares"] = sh["amount"]
-            sh_rec.update(replaced=True, after=sh["amount"])
+            a["shares"] = count
+            sh_rec.update(replaced=True, after=count)
             stamps.append("shares_from_latest_interim")
+            if sh_rec["dilution_source"] == "not_filed_taken_as_0":
+                stamps.append("interim_share_count_without_dilution_none_filed")
     gross = sum(abs(x) for x in amt.values())
     mc = ev.get("market_cap")
     if mc is not None and mc > 0 and gross >= EVENTS_MATERIAL * mc:
@@ -1095,7 +1117,8 @@ def resolve_events(code, read, market_cap=None, price=None):
     interim_end = code["end"] if found else read["interim_date"]
     if found and read is not None and read["interim_date"] != code["end"]:
         flags.append(f"capital_event_interim_date_differs: xbrl {code['end']}, read {read['interim_date']}")
-    return {"interim_end": interim_end, "figures": figs, "shares_outstanding": sh, "stamps": stamps, "flags": flags, "market_cap": market_cap, "price": price}
+    return {"interim_end": interim_end, "figures": figs, "shares_outstanding": sh, "stamps": stamps, "flags": flags, "market_cap": market_cap, "price": price,
+            "dilution": code.get("dilution") if found else None}
 
 
 # ---------------------------------------------------------------- the numeric route

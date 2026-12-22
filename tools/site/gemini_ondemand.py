@@ -1113,6 +1113,61 @@ def nci_loss_touches(rep):
     return hit
 
 
+_AUDIT_TOUCH = {}
+AUDIT_SHARES_TOL = 0.02                       # a report whose share count moves by less is kept until its next refresh: no verdict turned on less (scan of 338 runs, 2026-12-22)
+
+
+def audit_touches(rep):
+    """Whether v3.8.6 (outside audit 2026-12-22) changes a report valued on an earlier v3.8: a run of the report's own decision time stood cash interest
+    paid, or the filing text's interest where none is tagged, in for the interest expense; took more amortization out of a D&A line than it holds; used an interim share count that
+    differs from the one with its dilution (decided_value.interim_dilution) by more than AUDIT_SHARES_TOL; or the company is now routed to the
+    financial family as funded by its customers' balances. Read offline from the SEC store; nothing readable: True, so the report is re-valued
+    rather than kept. Kept per process."""
+    key = (rep.get("ticker"), str(rep.get("date")))
+    if key in _AUDIT_TOUCH:
+        return _AUDIT_TOUCH[key]
+    hit, filed = None, {}
+    for r in sorted((ROOT / "cache").glob(f"m3q*/runs/{rep['ticker']}_{runner.t_compact(decision_time(rep))}_*_decided_*/result.json")):
+        res = json.loads(r.read_text(encoding="utf-8"))
+        b = res.get("base") or {}
+        m = re.search(r"CIK(\d+)", ((res.get("facts_provenance") or {}).get("companyfacts") or {}).get("url") or "")
+        if not m or not b.get("fy0") or "k0" not in b:
+            continue
+        try:
+            hit = bool(hit) or _audit_changes(res, b, m.group(1), filed)
+        except Exception:  # noqa: BLE001
+            hit = True
+        if hit:
+            break
+    _AUDIT_TOUCH[key] = hit is None or hit
+    return _AUDIT_TOUCH[key]
+
+
+def _audit_changes(res, b, cik, filed):
+    """audit_touches for one run: `res` its result.json, `b` its base; `filed` keeps the company's facts between the report's two runs (one decision time)."""
+    import value_family
+    e0, T = b["fy0"], datetime.fromisoformat(res["T"].replace("Z", "+00:00"))
+    text_interest = b.get("interest_from_filing")
+    if any(":interest_expense:" in f":{s}" for s in b.get("substitutes") or []) or (text_interest and text_interest.get("tagged_value") is None):
+        return True
+    if not filed:
+        cf, subs = vfacts.fetch(cik, T, online=False)[:2]
+        filed.update(cf=cf, subs=subs, f=vfacts.build(cik, T, online=False, ix=False))
+    cf, subs, f = filed["cf"], filed["subs"], filed["f"]
+    am = vinputs._by_end(f, "amortization")
+    if any(v["end"] in am and v["value"] < am[v["end"]] and v["tag"] not in vfacts.DA_EXCLUDES_AMORTIZATION for v in (f.get("da") or {}).get("values", [])):
+        return True
+    sh = (((res.get("decided") or {}).get("adjustments") or {}).get("capital_events") or {}).get("shares") or {}
+    if sh.get("interim") is not None and (sh.get("source") == "xbrl" or sh.get("replaced")):
+        code = vfacts.capital_events(cf, T, e0, subs)
+        count = sh["interim"] + decided_value.interim_dilution(sh["interim"], code.get("dilution"), vinputs.dilution0(f, e0, b["shares_weighted"]))[0]
+        if abs(count / sh["after"] - 1) > AUDIT_SHARES_TOL:
+            return True
+    if value_family.sic_family(subs.get("sic"))[0] != "financial":        # only a financial SIC can take the new route (and the family costs 5 s a name)
+        return False
+    return "customers' balances" in (value_family.family(cf, subs, f, T)["route_evidence"] or "")
+
+
 EMPTY_FIGURE_AT = "2026-12-18T11:30:00Z"      # a since_base_year figure with a null value is read as none (decided_value.zero_events_as_none)
 
 
@@ -1137,10 +1192,11 @@ def method_stale():
     for p in ONDEMAND.glob("*.json") if ONDEMAND.exists() else []:
         d = json.loads(p.read_text(encoding="utf-8"))
         v = (d.get("decided") or {}).get("version")
-        kept = ((v == decided_value.UNCHANGED_BY_OP_CHECK and not op_check_touches(d))
-                or (v == decided_value.UNCHANGED_BY_SHORT_LEAK and not short_leak_touches(d)) or v == decided_value.UNCHANGED_BY_NCI_LOSS)
+        kept = v == decided_value.KEPT_BY_AUDIT or ((
+            (v == decided_value.UNCHANGED_BY_OP_CHECK and not op_check_touches(d))
+            or (v == decided_value.UNCHANGED_BY_SHORT_LEAK and not short_leak_touches(d)) or v == decided_value.UNCHANGED_BY_NCI_LOSS) and not nci_loss_touches(d))
         if d.get("valued") and v is not None and v not in current and not (v == decided_financial.UNCHANGED_BY_FB1 and not fb1_touches(d)) \
-                and not (kept and not nci_loss_touches(d)):
+                and not (kept and not audit_touches(d)):
             out.add(d["ticker"])
         elif (not d.get("valued") and d.get("family") in decided_financial.FAMILIES and str(d.get("date") or "") < FB1_AT
               and str(d.get("no_value_reason") or "").startswith(qwen_site.NO_VALUE["decision_invalid"]) and fb1_touches(d)):
@@ -1180,14 +1236,25 @@ def queue_file():
     return _main_checkout() / "cache" / "site" / "queue.jsonl"
 
 
+def published_buys():
+    """The names the last built overlay gives BUY; empty where there is none to read."""
+    try:
+        tickers = json.loads(OVERLAY.read_text(encoding="utf-8"))["tickers"]
+    except (OSError, ValueError, KeyError):
+        return set()
+    return {t for t, r in tickers.items() if r.get("verdict") == "BUY"}
+
+
 def next_name():
     """(ticker, source, from_queue) claimed for this arm, or None: a queued request first (oldest first; from_queue True), then a name with
     a new filing (from_queue "filing", source its reason; an entry whose name was analysed since it was queued is dropped), then the next
     due list name (30 days old, or valued on a method version that is no longer current): gemini from the top of the list, any other arm from the bottom.
-    STALE_ONLY: the method-stale names only; requests, filings and list refreshes are left to the other workers."""
+    STALE_ONLY: the method-stale names only, those published as BUY first; requests, filings and list refreshes are left to the other workers."""
     if STALE_ONLY:
         names, stale = Q.list_names(), method_stale()
-        for t in [t for t in (names if ARM in TOP_ARMS else reversed(names)) if t in stale] + sorted(stale - set(names) - set(Q.book_paths.operator_excluded())):
+        due = [t for t in (names if ARM in TOP_ARMS else reversed(names)) if t in stale] + sorted(stale - set(names) - set(Q.book_paths.operator_excluded()))
+        buys = published_buys()
+        for t in sorted(due, key=lambda t: t not in buys):         # the AI book trades on the BUY names: their corrections first (2026-12-22)
             if claim(t):
                 return t, "method_changed", False
         return None

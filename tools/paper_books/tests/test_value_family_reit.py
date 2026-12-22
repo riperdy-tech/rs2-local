@@ -37,7 +37,7 @@ def test_a_hotel_reit_with_a_hotel_sic_is_routed_as_real_estate_with_its_evidenc
     assert (r["classification"], r["family"], r["route"]) == ("family_not_built", "family_not_built", "operating_real_estate")
     assert r["reit_evidence"] == {"fiscal_year_end": END, "schedule_iii": {"RealEstateGrossAtCarryingValue": 900.0, "RealEstateAccumulatedDepreciation": 200.0},
                                   "balance_sheet": {"RealEstateInvestmentPropertyNet": 700.0}}
-    assert "real estate investment trust" in r["reason"] and r["version"] == "f10.family.v2" == VF.FAMILY_VERSION
+    assert "real estate investment trust" in r["reason"] and r["version"] == "f10.family.v3" == VF.FAMILY_VERSION
     assert r["route_evidence"] == "filed evidence of a real estate investment trust"
 
 

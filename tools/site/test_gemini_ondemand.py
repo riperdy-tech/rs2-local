@@ -345,8 +345,21 @@ def test_a_stale_only_worker_takes_only_method_stale_names(tmp_path, monkeypatch
     monkeypatch.setattr(G, "method_stale", lambda: {"OLD1", "OLD2", "OFFLIST"})
     monkeypatch.setattr(G, "STALE_ONLY", True)
     monkeypatch.setattr(G, "ARM", "glm")
+    monkeypatch.setattr(G, "OVERLAY", tmp_path / "overlay" / "o.json")      # none built: the list's order
     got = [G.next_name() for _ in range(4)]
     assert got == [("OLD2", "method_changed", False), ("OLD1", "method_changed", False), ("OFFLIST", "method_changed", False), None]
+
+
+def test_a_re_review_takes_the_published_buys_first_the_list_or_not(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, "CLAIMS", tmp_path / "claims")
+    monkeypatch.setattr(G, "OVERLAY", tmp_path / "o.json")
+    (tmp_path / "o.json").write_text(json.dumps({"tickers": {"OLD1": {"verdict": "BUY"}, "OFFLIST": {"verdict": "BUY"}, "OLD2": {"verdict": "AVOID"}, "DUE": {"verdict": "BUY"}}}), encoding="utf-8")
+    monkeypatch.setattr(G.Q, "list_names", lambda: ["OLD1", "DUE", "OLD2"])
+    monkeypatch.setattr(G.Q.book_paths, "operator_excluded", lambda: [])
+    monkeypatch.setattr(G, "method_stale", lambda: {"OLD1", "OLD2", "OFFLIST"})
+    monkeypatch.setattr(G, "STALE_ONLY", True)
+    monkeypatch.setattr(G, "ARM", "glm")
+    assert [(G.next_name() or [None])[0] for _ in range(4)] == ["OLD1", "OFFLIST", "OLD2", None]
 
 
 def test_the_helium_arm_asks_gemini_helium_at_medium_effort_under_its_own_lock_and_takes_the_top_of_the_list(monkeypatch):

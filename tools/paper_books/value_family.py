@@ -19,7 +19,8 @@ THE CLASSIFICATION (rs2 engine v2.2 valuation/classification.py, rules 1-4):
 THE ROUTE (census_1a_addendum.route, B7): financial when insurance reserves >= 10% of assets, the widened lending book >= 50% of assets,
 or deposits >= 50% of liabilities; a real-estate SIC is financial only as a mortgage REIT (lending >= 50% or repurchase funding >= 20%),
 else operating_real_estate; a broker-dealer SIC 6211 is financial; a credit SIC 6020-6199 is financial when borrowings are >= 50% of
-liabilities; an insurer SIC 6300-6399 when investments are >= 50% of assets; otherwise operating.
+liabilities; an insurer SIC 6300-6399 when investments are >= 50% of assets; since v3 any financial SIC (not the fee businesses 6282, 6411)
+whose liabilities are >= 85% of assets with liabilities other than debt >= 50% of assets; otherwise operating.
 COMBINED (e3_panel.census_rows): classification financial or operating with route financial -> financial; classification financial with
 route operating -> operating; otherwise the classification stands (commodity, family_not_built, None).
 
@@ -36,11 +37,15 @@ if str(ROOT) not in sys.path:
 from qwen_c import packet  # noqa: E402
 from qwen_c.value import facts, inputs  # noqa: E402
 
-FAMILY_VERSION = "f10.family.v2"      # v2 2026-11-19 WO_UV3: a company whose filings show a real estate investment trust is real estate whatever its SIC (reit_evidence)
+FAMILY_VERSION = "f10.family.v3"      # v3 2026-12-22 outside audit: a financial SIC whose balance sheet is funded by its customers' balances is financial (CUSTOMER_FUNDED)   # v2 2026-11-19 WO_UV3: a company whose filings show a real estate investment trust is real estate whatever its SIC (reit_evidence)
 
 PRE_PROFIT_WINDOW, PRE_PROFIT_MIN_LOSS_YEARS = 4, 3
 INSURANCE_RESERVE_SHARE, LENDING_BOOK_SHARE, FUNDING_SHARE, DEPOSITS_SHARE = 0.10, 0.50, 0.50, 0.50
 REPO_SHARE, INVEST_SHARE = 0.20, 0.50
+# Outside audit 2026-12-22: a broker-dealer or bank whose filings carry no loan, deposit or 6211 evidence went to the operating route, where its customers' cash
+# counted as its own and its funding cost as profit. (liabilities / assets, liabilities other than debt / assets). The second leg leaves out companies levered by
+# borrowings or buybacks. Measured on the 38 stored names with SIC 6000-6411: it moves 3 (0.88-0.96 on both), the nearest name left where it was has 0.97 and 0.48
+CUSTOMER_FUNDED = (0.85, 0.50)
 # WO_UV3 (RR_UV3 part A): two filed facts, from different statements, that a real estate investment trust shows and no other stored company does (measured on the
 # 174 stored names: 17 of 19 real-estate-SIC names show both, one name with another SIC shows both and is a REIT by its own filing, no other shows both): the
 # real-estate schedule (Reg S-X 12-28: gross carrying amount and accumulated depreciation of the properties) and the balance sheet's real estate investment property
@@ -195,7 +200,12 @@ def family(cf, subs, f, T):
     funding = _share(debt, liab) if (debt and liab) else None
     repo = _share(at("SecuritiesSoldUnderAgreementsToRepurchase", end), ta) if (end and ta) else None
     invest = _share(at("Investments", end), ta) if (end and ta) else None
-    route, rwhy = _route(sic, t["insurance_reserve_share"], t["deposits_share"], lend, funding, repo, invest, cls, reit=reit is not None)
+    eq = {v["end"]: v["value"] for v in (f.get("equity") or {}).get("values", [])}.get(end)
+    owed = liab if liab is not None else (ta - eq if ta is not None and eq is not None else None)
+    t["liabilities_share"] = _share(owed, ta)
+    t["nondebt_liabilities_share"] = _share(owed - (debt or 0.0), ta) if owed is not None else None
+    route, rwhy = _route(sic, t["insurance_reserve_share"], t["deposits_share"], lend, funding, repo, invest, cls, reit=reit is not None,
+                         leverage=t["liabilities_share"], nondebt=t["nondebt_liabilities_share"])
     out["route"], out["route_evidence"] = route, rwhy
 
     if cls in ("financial", "operating") and route == "financial":
@@ -208,7 +218,7 @@ def family(cf, subs, f, T):
     return out
 
 
-def _route(sic, ins, dep, lend, funding, repo, invest, cls, reit=False):
+def _route(sic, ins, dep, lend, funding, repo, invest, cls, reit=False, leverage=None, nondebt=None):
     """census_1a_addendum.route: (route, evidence). `reit` (WO_UV3): the filings show a real estate investment trust, so a real-estate SIC's route applies."""
     code = int(sic) if sic and str(sic).strip().isdigit() else None
     ins, dep, lb = ins or 0.0, dep or 0.0, lend or 0.0
@@ -223,6 +233,9 @@ def _route(sic, ins, dep, lend, funding, repo, invest, cls, reit=False):
                              "lending book >= 50% of assets" if lb >= LENDING_BOOK_SHARE else "deposits >= 50% of liabilities")
     if code == 6211:
         return "financial", "broker-dealer SIC 6211, no test contradicts"
+    if (code is not None and 6000 <= code <= 6411 and code not in _FINANCIAL_EXCEPTIONS and leverage is not None and nondebt is not None
+            and leverage >= CUSTOMER_FUNDED[0] and nondebt >= CUSTOMER_FUNDED[1]):
+        return "financial", f"SIC {code}, funded by customers' balances: liabilities {leverage:.0%} of assets, other than debt {nondebt:.0%}"
     if code is not None and 6020 <= code <= 6199:
         if (funding or 0) >= FUNDING_SHARE:
             return "financial", f"credit SIC {code}, borrowings {funding:.0%} of liabilities"

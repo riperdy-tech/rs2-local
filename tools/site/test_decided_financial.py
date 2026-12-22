@@ -565,6 +565,7 @@ def test_only_the_reports_the_operating_income_check_trips_are_due_again(tmp_pat
     monkeypatch.setattr(G, "ROOT", root)
     monkeypatch.setattr(G, "VALUE_METHOD", "decided")
     monkeypatch.setattr(G, "_OP_TOUCH", {})
+    monkeypatch.setattr(G, "audit_touches", lambda rep: False)            # v3.8.6's own rule: test_audit_v386
     T, e0, M = "2026-12-01T00:00:00Z", "2025-12-31", 1e6
     def facts(oi):
         v = lambda x: {"values": [{"end": e0, "value": x * M}]}       # noqa: E731
