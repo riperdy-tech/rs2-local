@@ -916,7 +916,7 @@ def verdict(row, ke, prob):
         return "WATCH", why + "; the two runs do not both reach BUY", a
     gap = decided_value.run_gap(*seeds) if len(seeds) == 2 else None
     if gap is not None and gap > decided_value.SEED_GAP_MAX:         # operator 2026-12-22: too far apart to act on
-        return "WATCH", why + f"; the two runs are {gap:.0%} apart (BUY needs {decided_value.SEED_GAP_MAX:.0%} or less)", a
+        return "WATCH", why + f"; the two runs are {gap:.1%} apart (BUY needs {decided_value.SEED_GAP_MAX:.0%} or less)", a
     return "BUY", why, a
 
 

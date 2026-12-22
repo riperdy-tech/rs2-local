@@ -97,7 +97,7 @@ def test_a_buy_needs_its_two_runs_within_20_percent():
     prob = {"bear": 0.25, "base": 0.5, "bull": 0.25}
     assert G.verdict(_row(30.0, 33.0), 0.1, prob)[0] == "BUY"
     v, why, a = G.verdict(_row(29.0, 55.0), 0.1, prob)
-    assert v == "WATCH" and "62% apart" in why and a > 0
+    assert v == "WATCH" and "61.9% apart" in why and a > 0
     assert G.verdict(_row(3.0, 6.0), 0.1, prob)[0] == "AVOID"                               # only a BUY is lowered
 
 
