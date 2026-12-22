@@ -62,7 +62,7 @@ def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
     assert hashlib.sha256((DF.SYSTEM + "\n" + DF.TASK).encode()).hexdigest() == "77fc56e81d40fec9ce26734d1273e656768329f942948d136220be020ef9740f"
     assert "1 in 4 chance of being undershot" in DF.TASK and "1 in 4 chance of being overshot" in DF.TASK and "Do not quote the PRIOR READ" in DF.TASK
-    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v3") and DF.FAMILIES == ("financial",)
+    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v4") and DF.FAMILIES == ("financial",)
 
 
 def test_the_message_carries_the_packet_masked_the_record_of_every_year_the_supported_read_and_the_task(tmp_path, monkeypatch):
@@ -529,7 +529,7 @@ def test_the_worker_keeps_the_financial_route_for_a_lender_rebuilding_its_book(t
 
 
 def test_only_the_financial_reports_fb1_can_change_are_due_again(tmp_path, monkeypatch):
-    # operator 2026-12-18: a report refused by the old bound is valued again once; fin.v3 (2026-12-23, dividends) values every earlier report again
+    # operator 2026-12-18: a report refused by the old bound is valued again once; fin.v3 and v4 (2026-12-23) values every earlier report again
     od, root = tmp_path / "ondemand", tmp_path / "root"
     od.mkdir()
     monkeypatch.setattr(G, "ONDEMAND", od)

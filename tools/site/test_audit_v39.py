@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import decided_financial as DF  # noqa: E402
 import decided_value as D  # noqa: E402
 import gemini_ondemand as G  # noqa: E402
 import test_audit_v386 as A  # noqa: E402
@@ -205,3 +206,23 @@ def test_a_report_names_the_model_that_judged_not_the_one_that_ran_the_arithmeti
     assert G.judged_by({"1000": kept, "3000": kept}, {"model": "earlier"}) == "earlier"
     assert G.judged_by({"1000": kept, "3000": asked}, {"model": "earlier"}) == G.GEM_MODEL == G.judged_by({"1000": kept, "3000": kept}, {})
     assert G.judged_by({"loss_record": {"status": "no_call"}}, {"model": "earlier"}) == G.GEM_MODEL
+
+
+# ---- a financial company's share count ----
+
+def _fin(sh=None, q=None, events=None, price=20.0, pe=10.0, basic=11.0, diluted=12.0):
+    f = {"shares_period_end": C.series([pe * M] * 5), "basic_shares": C.series([basic * M] * 5), "diluted_shares": C.series([diluted * M] * 5)}
+    ev = {"shares_outstanding": sh and {"value": sh * M}, "dilution": q and {"basic": q[0] * M, "diluted": q[1] * M, "net_income": 1.0},
+          "events": {k: {"value": v * M} for k, v in (events or {}).items()}}
+    return DF.current_shares(f, {"shares": diluted * M, "fy0": C.ENDS[-1]}, ev, price)
+
+
+def test_a_financial_value_is_per_share_of_today_and_what_the_buybacks_cost_leaves_it():
+    r = _fin()                                                                                                        # year end 10 + dilution 1
+    assert (r["shares"], r["cost"], r["from"]) == (11 * M, 0.0, "at_year_end")
+    r = _fin(sh=9, q=(9.5, 10.5), events={"buybacks_paid": 30, "shares_issued_proceeds": 2})                         # 9 outstanding + 1 dilution
+    assert (r["shares"], r["cost"], r["from"]) == (10 * M, 28 * M, "at_the_interim")
+    assert _fin(sh=9, q=(9.5, 10.5))["cost"] == pytest.approx(1 * M * 20.0)                                          # no buyback filed: a million shares at the price
+    assert _fin(sh=9, q=(9.5, 10.5), price=None)["from"] == "at_year_end"                                            # nor a price: the count is not used
+    assert _fin(sh=4, q=(9.5, 10.5), events={"buybacks_paid": 30})["cost"] == 0.0                                    # one class of several: neither the count nor the cost
+    assert _fin(sh=12, q=(11.9, 12.9), events={"shares_issued_proceeds": 40})["cost"] == -40 * M                     # shares issued bring their proceeds in

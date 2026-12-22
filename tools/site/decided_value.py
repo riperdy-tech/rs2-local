@@ -1313,7 +1313,7 @@ SEEN = ("fy0", "R0", "oi0", "x0", "k0", "k0_interest", "k0_nci", "tau", "w", "d_
 def seen_by_read(b):
     """What of the base `b` the FILED RECORD shows the read and its answer rests on, rounded to nine digits: the measured figures and the non-operating
     history. The rate, the price and the arithmetic after the read are not in it."""
-    skip = {"excess_cash"} if "R1" in b else set()                       # the financial route shows no cash; its base carries the dividends paid there
+    skip = {"excess_cash", "shares"} if "R1" in b else set()             # the financial route: its answer rests on returns and book equity, not on the count or what was paid out
     r9 = lambda v: float(f"{v:.9g}") if isinstance(v, (int, float)) and not isinstance(v, bool) else v              # noqa: E731
     return {**{k: r9(b[k]) for k in SEEN if k in b and k not in skip}, "nonop": {e: r9(v) for e, v in sorted(((b.get("nonop") or {}).get("history") or {}).items())}}
 
