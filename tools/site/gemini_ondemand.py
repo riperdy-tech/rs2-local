@@ -158,6 +158,22 @@ def set_arm(arm):
         LOCK, USAGE = SITE / "worker.lock", SITE / "usage.jsonl"
 
 
+# The arm of the everyday work (requests, new filings, news re-reads, list refreshes): operator 2026-12-23, "Sonnet until Jan 3rd 2027. GLM afterwards".
+# `--arm daily` takes the day's own; a worker still running when the arm changes ends, and its task starts the next one.
+DAILY_ARMS = (("sonnet", "2027-01-03"), ("glm", None))          # (arm, its last day, local time)
+DAILY = False
+
+
+def daily_arm(today=None):
+    today = today or datetime.now().date().isoformat()
+    return next(arm for arm, last in DAILY_ARMS if last is None or today <= last)
+
+
+def handed_over(home):
+    """Whether this is the everyday worker and its arm's days are over."""
+    return DAILY and daily_arm() != home
+
+
 FALLBACK = {"gemini": "sonnet"}     # operator 2026-11-19: a name the Gemini worker cannot take because Gemini's allowance is under its floor goes to
 #                                     Claude Sonnet (same messages, same checks; the report records the model). Sonnet under its own floor: wait, as before
 
@@ -311,6 +327,8 @@ def wait_for_quota(home=None):
     while True:
         if home is not None:
             choose_arm(home)
+            if handed_over(home):               # never sit out an allowance the next arm does not need
+                return {}
         try:
             m = meter()
             low = [(k, *m[k]) for k in FLOORS if m[k][0] < FLOORS[k]]
@@ -1550,6 +1568,9 @@ def work(max_names, do_publish):
             choose_arm(home)
             maybe_check_filings()
             before = wait_for_quota(home)   # before the name is claimed: a claim held through a long quota wait is taken over by another arm, and the name was then read twice (2026-11-18)
+            if handed_over(home):
+                log(f"the everyday work goes to {daily_arm()} from today")
+                break
             nxt = next_name()
             if nxt is None:
                 log("nothing to analyse")
@@ -1590,7 +1611,7 @@ def work(max_names, do_publish):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arm", choices=sorted(ARMS), default="gemini")
+    ap.add_argument("--arm", choices=sorted(ARMS) + ["daily"], default="gemini", help="daily: the everyday work's arm of today (DAILY_ARMS)")
     ap.add_argument("--value-method", choices=VALUE_METHODS, help="WO_NC7: the valuation method (default: the VALUE_METHOD environment variable, else menu)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     wk = sub.add_parser("work")
@@ -1600,7 +1621,8 @@ if __name__ == "__main__":
     for c in ("build", "publish", "status", "meter", "check-filings"):
         sub.add_parser(c)
     a = ap.parse_args()
-    set_arm(a.arm)
+    DAILY = a.arm == "daily"
+    set_arm(daily_arm() if DAILY else a.arm)
     VALUE_METHOD = a.value_method or VALUE_METHOD
     if a.cmd == "work":
         STALE_ONLY = a.stale_only

@@ -385,3 +385,26 @@ def test_only_a_v383_report_short_leak_touches_is_due_again():
     assert G.short_leak_touches(rep(1, 282e6, 291e6))
     assert not G.short_leak_touches(rep(5, 282e6, 291e6)) and not G.short_leak_touches(rep(1, 282e6, 291e6, n_mat=1))
     assert not G.short_leak_touches(rep(1, -282e6, 291e6)) and not G.short_leak_touches({"decided": {}})
+
+
+def test_the_everyday_arm_is_sonnet_through_january_3_and_glm_after(monkeypatch):
+    assert [G.daily_arm(d) for d in ("2026-12-23", "2027-01-03", "2027-01-04", "2027-06-01")] == ["sonnet", "sonnet", "glm", "glm"]
+    monkeypatch.setattr(G, "daily_arm", lambda today=None: "glm")
+    assert not G.handed_over("sonnet")                                  # a worker started for one arm is not the everyday one
+    monkeypatch.setattr(G, "DAILY", True)
+    assert G.handed_over("sonnet") and not G.handed_over("glm")
+
+
+def test_the_everyday_worker_ends_when_its_days_are_over_without_waiting_for_an_allowance(tmp_path, monkeypatch):
+    for k, v in (("DAILY", True), ("LOG", tmp_path / "w.log"), ("SITE", tmp_path), ("LOCK", tmp_path / "l"), ("ARM", "sonnet")):
+        monkeypatch.setattr(G, k, v)
+    monkeypatch.setattr(G, "daily_arm", lambda today=None: "glm")
+    monkeypatch.setattr(G, "choose_arm", lambda home: home)
+    for k in ("swap", "maybe_check_filings"):
+        monkeypatch.setattr(G, k, lambda: None)
+    monkeypatch.setattr(G.watch, "hourly", lambda: None)
+    monkeypatch.setattr(G, "formation_hold", lambda: False)
+    monkeypatch.setattr(G, "meter", lambda: (_ for _ in ()).throw(AssertionError("no meter is read")))
+    monkeypatch.setattr(G, "next_name", lambda: (_ for _ in ()).throw(AssertionError("no name is taken")))
+    monkeypatch.setattr(G, "VALUE_METHOD", "decided")
+    assert G.work(None, False) == 0 and "goes to glm" in (tmp_path / "w.log").read_text(encoding="utf-8")

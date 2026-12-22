@@ -20,6 +20,9 @@ published 24 hours earlier.
 
 QUOTA. The fraction left of the Gemini and Claude allowances, from each account's own usage report (gemini_ondemand.meter, no tokens).
 
+RUNNERS. Operator 2026-12-23: "Always update telegram message to show active runners for each task, and if not enabled, put 'no runners'". One line
+for each kind of AI work with the model that does it now, from the tasks that are enabled and the settings those jobs read.
+
 AI BOOK. Read from the live site's paper_ledgers.json (same clone): the ledger `ai_book` of stock-screener's
 track_paper_portfolios.py, which is the only owner of the book. Its value is an index (100 at the start), so profit and loss are per cent.
 Beside it stand the lines the operator reads it against (2026-11-27): 60/40, QQQ, SPY, IWM, DRAM, SOXL, over the same sessions, in a
@@ -30,6 +33,7 @@ The message is sent with Telegram's HTML mode (the table in <pre>); if that send
 import collections
 import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -87,6 +91,34 @@ def task_problems(tasks, now):
         elif t["next"] and datetime.fromisoformat(t["next"]) < now.replace(tzinfo=None) - OVERDUE:
             out.append(f"{t['name']}: did not start at {t['next']}")
     return out
+
+
+ARM_NAMES = {"gemini": "Gemini", "sonnet": "Sonnet", "glm": "GLM", "helium": "Gemini Helium", "haiku": "Haiku", "opus": "Opus"}
+DAILY_TASK, NO_RUNNERS = "RS2-Daily-Site", "no runners"
+STALE_TASKS = {"RS2-GLM-Site": "glm", "RS2-Helium-Site": "helium", "RS2-Haiku-Site": "haiku"}          # launchers with --stale-only
+FULL_TASKS = {"RS2-Gemini-Site": "gemini", "RS2-Sonnet-Site": "sonnet", "RS2-Opus-Site": "opus"}
+
+
+def runner_lines(tasks, now, env):
+    """The RUNNERS section. `tasks` as scheduled_tasks gives them (the disabled ones are not in it; None: not read); `env` the settings of the jobs."""
+    if tasks is None:
+        return ["\U0001F916 Runners: the Windows scheduler could not be read"]
+    on, today = {t["name"] for t in tasks}, now.date().isoformat()
+    daily = [ARM_NAMES[a] for t, a in FULL_TASKS.items() if t in on]
+    if DAILY_TASK in on:
+        arm = G.daily_arm(today)
+        last = dict(G.DAILY_ARMS)[arm]
+        after = G.daily_arm((datetime.fromisoformat(last) + timedelta(days=1)).date().isoformat()) if last else None
+        daily.insert(0, ARM_NAMES[arm] + (f" (until {last[5:]}, then {ARM_NAMES[after]})" if last else ""))
+    stale = [ARM_NAMES[a] for t, a in STALE_TASKS.items() if t in on]
+    cloud = env.get("NEWS_CLOUD", "").strip().lower()
+    news = "Qwen (local)" + {"off": "", "sonnet": ", then Sonnet", "gemini": ", then Gemini"}.get(cloud, ", then Gemini or Sonnet")
+    macro = {"sonnet": "Sonnet", "off": NO_RUNNERS}.get(env.get("MRI_DAILY_READ", "").strip().lower(), "Gemini or Sonnet")
+    rows = (("Stock updates (new filings, news, 30-day refresh, requests)", ", ".join(daily)),
+            ("Re-review after a method change", ", ".join(stale) or ("with the stock updates" if daily else "")),
+            ("Morning news check", news if "RS2-News-Watch" in on else ""),
+            ("Macro daily read", macro if "MRI-Local-Daily" in on else ""))
+    return ["\U0001F916 Runners"] + [f"   • {what}: {who or NO_RUNNERS}" for what, who in rows]
 
 
 def _stamps(path, since):
@@ -347,9 +379,9 @@ def book_lines(book, last_reported=None):
 
 # ---------------------------------------------------------------- the message
 
-def compose(now, tasks, ledgers, last_reported=None, news_log=None, worker_log=None, news=(), rereads=(), quota=(), more_problems=()):
+def compose(now, tasks, ledgers, last_reported=None, news_log=None, worker_log=None, news=(), rereads=(), quota=(), more_problems=(), runners=()):
     """(parts, session): the message as lines and Pre blocks, the sections in order, a blank line between. `tasks` None: the scheduler could
-    not be read, which is itself a problem. `news`, `rereads`, `quota`: their sections' lines, built by the caller. `more_problems`: lines the
+    not be read, which is itself a problem. `runners`, `news`, `rereads`, `quota`: their sections' lines, built by the caller. `more_problems`: lines the
     caller found (a quota meter that cannot be read: that reader is out of use, operator 2026-12-07 "you must flag in telegram")."""
     problems = ["the Windows scheduler could not be read"] if tasks is None else task_problems(tasks, now)
     problems += result_problems(now, news_log or news_watch.NEWS / "log", worker_log or G.LOG, (ledgers or {}).get("last_updated"))
@@ -361,7 +393,7 @@ def compose(now, tasks, ledgers, last_reported=None, news_log=None, worker_log=N
         head.append(f"✅ Systems: all {len(tasks)} jobs ran · news, site worker and close run checked")
     book, session = book_lines(((ledgers or {}).get("ledgers") or {}).get(BOOK), last_reported)
     parts = []
-    for section in (head, list(news), list(rereads), list(quota), book):
+    for section in (head, list(runners), list(news), list(rereads), list(quota), book):
         if section:
             parts += ([""] if parts else []) + section
     return parts, session
@@ -393,6 +425,7 @@ def main(send):
     parts, session = compose(now, tasks, ledgers, state.get("session"), news=news,
                              rereads=reread_lines(now, (ov_now or {}).get("tickers") if ov_now else None,
                                                   (ov_before or {}).get("tickers") if ov_before else None, waiting),
+                             runners=runner_lines(tasks, now, os.environ),
                              quota=quota_lines(meters, why), more_problems=[f"{n} quota meter not read, {n} is out of use: {w}" for n, w in why.items()]
                              + [f"{p} (since {s[5:16].replace('T', ' ')} UTC)" for s, p in alerts.open_problems(skip=("meter:",))]
                              + upc_lines(upc_names()) + stopped_lines(stopped_names()))

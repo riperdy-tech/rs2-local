@@ -159,3 +159,25 @@ def test_the_quota_section_shows_each_allowance_reset_date_in_korea_time():
          "claude-weekly": (0.06, "2026-12-10T14:59:00Z"), "claude-5h": (0.59, "2026-12-08T16:29:00Z")}
     assert R.quota_lines(m) == ["\U0001F50B Quota left", "   Gemini  week 0% (resets 12-13 07:16) · 5 h 100%",
                                 "   Claude  week 6% (resets 12-10 23:59) · 5 h 59% (resets 12-09 01:29)"]
+
+
+def _who(names, env=None, day="2026-12-28"):
+    lines = R.runner_lines([task(n) for n in names], datetime.fromisoformat(day + "T14:00:00+09:00"), env or {})
+    return [x.split(": ", 1)[1] for x in lines[1:]]
+
+
+def test_the_message_names_the_runner_of_each_task_or_says_there_is_none():
+    # operator 2026-12-23: "show active runners for each task, and if not enabled, put 'no runners'"
+    assert _who([]) == ["no runners"] * 4
+    env = {"NEWS_CLOUD": "sonnet", "MRI_DAILY_READ": "sonnet"}
+    on = ["RS2-Daily-Site", "RS2-News-Watch", "MRI-Local-Daily"]
+    assert _who(on, env) == ["Sonnet (until 01-03, then GLM)", "with the stock updates", "Qwen (local), then Sonnet", "Sonnet"]
+    assert _who(on, env, "2027-01-04")[0] == "GLM"
+    assert _who(["RS2-GLM-Site", "RS2-Helium-Site"])[:2] == ["no runners", "GLM, Gemini Helium"]             # a re-review alone updates nothing else
+    assert _who(on, {"NEWS_CLOUD": "off", "MRI_DAILY_READ": "off"})[2:] == ["Qwen (local)", "no runners"]
+    assert "could not be read" in R.runner_lines(None, NOW, {})[0]
+
+
+def test_the_runners_stand_in_every_message_after_the_systems(tmp_path):
+    parts, _ = R.compose(NOW, [task("RS2-A")], ledgers(BOOK), runners=R.runner_lines([task("RS2-A")], NOW, {}), news=["News"], **logs(tmp_path))
+    assert any("Runners" in p for p in parts) and parts.index(next(p for p in parts if "Runners" in p)) < parts.index("News")
