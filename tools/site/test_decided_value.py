@@ -165,7 +165,7 @@ def test_a_valid_reply_is_valued_at_base_bear_and_bull_and_nothing_the_read_gave
     res = run(tmp_path, packet)
     inp, rng = reply()["inputs"], reply()["ranges"]
     assert res["status"] == "ok" and len(sent) == 1 and res["versions"]["method"] == "decided.v1" and res["checks"]["prob"] == checks.PROB
-    assert res["cost_of_equity"] == C.R and res["base"] == b and res["seed"] == 1000 and res["checked_attempt"] == 1 and res["authority"] == "diagnostic_only"
+    assert res["cost_of_equity"] == C.R and {k: v for k, v in res["base"].items() if k != "capital"} == b and res["seed"] == 1000 and res["checked_attempt"] == 1 and res["authority"] == "diagnostic_only"
     assert prepared[0]["family"] == "operating" and prepared[0]["online"] is False
     v = res["values"]
     bear_in = dict(inp, rev_growth=[g + (0.02 - 0.04) for g in inp["rev_growth"]], long_run_op_margin=0.10, terminal_growth=0.02)      # the year-3 growth becomes the bound
@@ -679,11 +679,11 @@ def test_cash_not_free_reduces_excess_cash_and_returns_its_interest_to_the_earni
     assert res["values"]["bull"] == pytest.approx(D.value_inputs(hb, C.R, D.scenario_inputs(inp, rng, 1))[0], rel=1e-12)
     assert res["values"]["base"] != D.value_inputs(b, C.R, inp)[0]
     # the pinned base is stored unchanged, the reference value is on the unadjusted base
-    assert res["base"] == b and res["decided"]["value_at_old_defaults"] == D.old_defaults(b, bar, C.R)[0]
+    assert {k: v for k, v in res["base"].items() if k != "capital"} == b and res["decided"]["value_at_old_defaults"] == D.old_defaults(b, bar, C.R)[0]
     # the bridge stays exact: the base-year operating margin bridges to the adjusted x0
     ab, adj = D.adjust_base(b, a["cash_not_free"], 0.0)
     assert inputs.bridge_x_margin(ab, [b["op_margin0"]], [b["R0"]])[0] * b["R0"] == pytest.approx(ab["x0"], rel=1e-12) and ab["m0"] == pytest.approx(ab["x0"] / b["R0"])
-    assert ab["cash_interest_pretax"] == pytest.approx(b["cash_interest_pretax"] - 1.0e5) and adj == {k: v for k, v in a.items() if k != "non_operating"}
+    assert ab["cash_interest_pretax"] == pytest.approx(b["cash_interest_pretax"] - 1.0e5) and adj == {k: v for k, v in a.items() if k not in ("non_operating", "capital_position")}
 
 
 def test_the_desk_value_moves_by_the_cash_taken_out_at_face_plus_the_earnings_change(tmp_path, monkeypatch):
@@ -884,7 +884,7 @@ def test_each_event_from_the_xbrl_is_taken_off_the_excess_cash_and_the_arithmeti
     assert res["values"]["bear"] == pytest.approx(D.value_inputs(hb, C.R, D.scenario_inputs(inp, rng, 0))[0], rel=1e-12)
     assert res["values"]["bull"] == pytest.approx(D.value_inputs(hb, C.R, D.scenario_inputs(inp, rng, 1))[0], rel=1e-12)
     assert res["values"]["base"] == pytest.approx(D.value_inputs(b, C.R, inp)[0] - 3.6e6 / b["shares"], rel=1e-12)       # value / share = (equity x factor + excess cash) / shares
-    assert res["base"] == b and res["decided"]["value_at_old_defaults"] == D.old_defaults(b, bar, C.R)[0]                 # pinned base stored; the reference stays unadjusted
+    assert {k: v for k, v in res["base"].items() if k != "capital"} == b and res["decided"]["value_at_old_defaults"] == D.old_defaults(b, bar, C.R)[0]                 # pinned base stored; the reference stays unadjusted
     ad = res["decided"]["adjustments"]
     assert ad["k0_after"] == b["k0"] and ad["x0_after"] == b["x0"]                                                       # no flow moved
 
@@ -994,7 +994,7 @@ def test_the_interim_share_count_replaces_the_base_count_only_above_1_percent_an
     big, b, *_ = ev_run(tmp_path, monkeypatch, [reply()], code=xb({}, shares=10.2e6), pk=PK)
     ce = ce_of(big)
     assert ce["shares"]["replaced"] is True and ce["shares"]["after"] == 10.2e6 and "shares_from_latest_interim" in ce["stamps"]
-    assert big["values"]["base"] == pytest.approx(D.value_inputs(hand_base(b, shares=10.2e6), C.R, reply()["inputs"])[0], rel=1e-12) and big["base"] == b
+    assert big["values"]["base"] == pytest.approx(D.value_inputs(hand_base(b, shares=10.2e6), C.R, reply()["inputs"])[0], rel=1e-12) and {k: v for k, v in big["base"].items() if k != "capital"} == b
 
 
 def test_a_share_count_change_the_events_do_not_explain_is_flagged_and_one_they_explain_is_not(tmp_path, monkeypatch):
@@ -1355,7 +1355,7 @@ def test_a_news_re_read_is_shown_the_press_reports_and_the_cause_and_may_quote_a
     assert n == {"version": D.NEWS_VERSION, "items": ["N1"], "cited": ["N1"], "inputs": ["rev_growth"], "cause": CAUSE, "left_out_for_length": []}
     assert "press_reports_cited: N1 for rev_growth" in res["decided"]["flags"]
     assert res["decided"]["reasons"]["rev_growth"]["quotes"] == [{"id": "N1", "quote": "chief executive and founder will step down at once"}]
-    assert res["base"] == b and len(prepared) == 1                                  # every figure of the base is the SEC packet's
+    assert {k: v for k, v in res["base"].items() if k != "capital"} == b and len(prepared) == 1                                  # every figure of the base is the SEC packet's
 
 
 def test_a_quote_that_is_not_in_the_press_report_fails_as_any_other_and_an_uncited_report_is_recorded_as_such(tmp_path, monkeypatch):
@@ -1429,3 +1429,16 @@ def test_a_news_re_read_too_long_for_the_channel_loses_its_last_press_reports_an
     res = run(tmp_path, packet, news=news)
     assert res["status"] == "ok" and N_TEXT not in sent[0][1]["content"] and CAUSE[0] in sent[0][1]["content"]
     assert res["decided"]["news"]["items"] == [] and res["decided"]["news"]["left_out_for_length"] == ["N1", "N2"]
+
+
+def test_a_stored_reply_is_checked_and_valued_again_without_a_call_and_asked_anew_where_it_no_longer_holds(tmp_path, monkeypatch):
+    # 2026-12-23: a change of the arithmetic after the read does not ask for the judgement again
+    good = reply()
+    packet, b, bar, sent, _ = arrange(tmp_path, monkeypatch, [good, good])
+    first = run(tmp_path, packet)
+    kept = {"reply": json.dumps(first["inputs"]), "shown": D.seen_by_read(first["base"])}
+    assert len(sent) == 1
+    again = run(tmp_path / "2", packet, stored=kept)
+    assert len(sent) == 1 and again["values"] == first["values"] and again["checked_attempt"] == 0 and again["attempts"][0]["done_reason"] == "stored"
+    other = run(tmp_path / "3", packet, stored=dict(kept, shown=dict(kept["shown"], R0=1.0)))           # the read would be shown other figures
+    assert len(sent) == 2 and other["checked_attempt"] == 1

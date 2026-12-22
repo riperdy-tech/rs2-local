@@ -28,9 +28,9 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(HERE))
 import decided_value as D  # noqa: E402
 from qwen_c import contract, runner, tasks  # noqa: E402
-from qwen_c.value import checks, coe, desk, facts, forecast_fin, inputs, menu, run as vrun, task as vtask  # noqa: E402
+from qwen_c.value import checks, coe, desk, distributions, facts, forecast_fin, inputs, menu, run as vrun, task as vtask  # noqa: E402
 
-DECIDED_VERSION = "decided.fin.v2 2026-12-18 FB1"   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
+DECIDED_VERSION = "decided.fin.v3 2026-12-23 audit"   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
 METHOD = D.METHOD                          # "decided.v1": the report reads both families' results by this name; the route is `financial`
 ROUTE = "financial"
 FAMILIES = vrun.FINANCIAL
@@ -292,8 +292,8 @@ def flags_of(obj, rec, verified, vals):
 
 # ---------------------------------------------------------------- one run
 def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=runner.SEED_BASE, out_root=vrun.RUNS, online=True, root=None,
-          allow_after_T=False, interest_override=None, news=None):
-    """`news`: as decided_value.value's (a news re-read only; None: exactly as before).
+          allow_after_T=False, interest_override=None, news=None, stored=None):
+    """`stored`: as decided_value.value's. `news`: as decided_value.value's (a news re-read only; None: exactly as before).
     One run of the decided method for a financial name (one decision call, plus one repair turn when a check fails); writes result.json and
     raw/attempt_<n>.json under out_root. The result has vrun.value's shape (status, values, base, cost_of_equity, checks.prob, stamps, versions) and
     `decided`. A name code refuses before any call is refused as the menu method refuses it. A call that gets no reply raises (the worker's failure path)."""
@@ -316,6 +316,10 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     except desk.DeskRefusal as e:
         result.update(status="no_call", reason=e.code, detail=str(e))
         return D._write(run_dir, result)
+    seen, price = D.seen_by_read(b), D.packet_price(packet)
+    div, why_div = distributions.paid_since(packet["ticker"], b["fy0"], runner._parse_t(packet["decision_time_utc"]), online=online)
+    paid = div["per_share"] * market_cap / price if div and market_cap and price else 0.0
+    b = dict(b, excess_cash=b["excess_cash"] - paid, capital={"market_cap": market_cap, "price": price, "dividends": div, "dividends_absent": why_div, "taken_off": paid})
     result.update(family=family, base=b, bar=bar, cost_of_equity=r, coe=prov, facts_provenance=f.get("_provenance"),
                   stamps=b["stamps"] + prov.get("stamps", []) + list(checks.FIN_STAMPS))     # capital_constraint_not_modeled: as the menu route
     old_value, old_how = old_defaults(b, bar, r)                       # code only: before any call
@@ -327,12 +331,14 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     texts = contract.evidence_texts(vtask.mask_price(shown))
     texts["REC"] = rec_text
     attempts, retry, out = [], None, None
-    for n in (1, 2):
+    stored = stored if stored and stored["shown"] == seen else None
+    for n in (0, 1, 2) if stored else (1, 2):
         msgs, left_out, fits = D.fitted_retry(lambda p, rt: messages(shown, rec_text, p, rt, note), prior, retry)
         if not fits:
             return D.too_long(result, run_dir, attempts)
         t0 = time.monotonic()
-        kind, resp, detail = runner.call({"model": runner.MODEL, "stream": False, "messages": msgs}, runner.llm_provider.OLLAMA_URL, runner.TASK_TIMEOUT_S)
+        kind, resp, detail = ("reply", {"message": {"content": stored["reply"]}, "done_reason": "stored"}, None) if n == 0 else \
+            runner.call({"model": runner.MODEL, "stream": False, "messages": msgs}, runner.llm_provider.OLLAMA_URL, runner.TASK_TIMEOUT_S)
         secs = round(time.monotonic() - t0, 3)
         if kind != "reply":
             raise RuntimeError(f"decided call failed: {kind}: {detail}")
@@ -363,7 +369,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
         if not problems:
             out = (n, obj, verified, vals, base_v)
             break
-        retry = (content or "", problems)
+        retry = (content or "", problems) if n else None
     result["attempts"] = attempts
     if out is None:
         result.update(status="no_call", reason="decision_invalid", detail="; ".join(attempts[-1]["problems"]))
@@ -371,6 +377,8 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     n, obj, verified, vals, base_v = out
     inp, rng = obj["inputs"], obj["ranges"]
     flags = flags_of(obj, rec, verified, vals) + D.surfaced_stamps(b)          # WO_UV2
+    if why_div:
+        flags.append(f"dividends_since_base_year_not_read: {why_div}")
     dec = {"route": ROUTE, "situation": obj["situation"], "inputs": inp, "ranges": rng, "risks": obj["biggest_risks"], "confidence": obj["confidence"],
            "reasons": {k: {"why": obj["reasons"][k]["why"], "quotes": verified[k][0], "quotes_given": verified[k][1]} for k in INPUT_KEYS},
            "scenarios": {s: {k: v for k, v in scenario_inputs(inp, rng, side).items() if k in ("book_growth", "long_run_roe", "terminal_growth")}

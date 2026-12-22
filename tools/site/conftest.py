@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import alerts  # noqa: E402
+from qwen_c.value import distributions  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -14,3 +16,21 @@ def _quiet_alerts(tmp_path, monkeypatch):
     monkeypatch.setattr(alerts, "STATE", tmp_path / "alerts.json")
     monkeypatch.setattr(alerts, "notify_telegram", lambda text: sent.append(text) or True)
     return sent
+
+
+@pytest.fixture(autouse=True)
+def _v39_steps_apart(tmp_path, monkeypatch, request):
+    """No test asks Yahoo: a company has paid no dividends unless the test says so. The hand calculations written before v3.9 check the steps before the
+    cash is netted against the debt; test_audit_v39 (its marker `net_cash`) checks that step itself."""
+    import decided_value
+    monkeypatch.setattr(distributions, "cache_dir", lambda: tmp_path / "dividends")
+    monkeypatch.setattr(distributions, "yahoo_dividends", lambda symbol: [])
+    if request.node.get_closest_marker("net_cash") is None:
+        monkeypatch.setattr(decided_value, "net_cash", lambda b, r: (b, r))
+    if request.node.get_closest_marker("dividends") is None:
+        monkeypatch.setattr(distributions, "paid_since", lambda symbol, fy0, T, *, online: ({"per_share": 0.0, "payments": [], "from": fy0, "to": str(T.date())}, None))
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "net_cash: the test runs decided_value.net_cash itself")
+    config.addinivalue_line("markers", "dividends: the test runs distributions.paid_since itself")

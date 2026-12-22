@@ -563,6 +563,7 @@ def analyze(t, source):
         log(f"{t} news re-read: {news_read or 'no press report added'}")
     pkj = json.loads(Path(packet).read_text(encoding="utf-8"))
     q1, why_read = reusable_reading(t, pkj) if source == "method_changed" else (None, None)
+    q1_reused = bool(q1)
     if q1:
         log(f"{t} reading of {q1['date']} reused: only the valuation method changed and no filing is new")
     else:
@@ -632,8 +633,9 @@ def analyze(t, source):
     nw = {"news": {"packet": read_packet, "cause": news_watch.cause_lines(news_read["warnings"])}} if news_read and use_decided else {}
     for seed in (() if why_reason else Q.SEEDS):
         STATE["label"] = f"{t}:value{seed}"
+        kept = {"stored": stored_reply(t, seed)} if q1_reused and source == "method_changed" and use_decided else {}
         if use_decided:
-            res = (decided_financial if n["family"] in decided_financial.FAMILIES else decided_value).value(packet, str(cik), str(n["sector"]), float(n["market_cap"] or 0), family=str(n["family"]), analysis=an, seed=seed, out_root=out_root, **ov, **nw)
+            res = (decided_financial if n["family"] in decided_financial.FAMILIES else decided_value).value(packet, str(cik), str(n["sector"]), float(n["market_cap"] or 0), family=str(n["family"]), analysis=an, seed=seed, out_root=out_root, **ov, **nw, **kept)
         else:
             res = vrun.value(packet, str(cik), str(n["sector"]), float(n["market_cap"] or 0), family=str(n["family"]), seed=seed, out_root=out_root, **ov)
         results[str(seed)] = res
@@ -686,6 +688,17 @@ def refusal(t, source, T, why):
 
 # Operator 2026-12-17: a change of the valuation method alone does not read a stock's filings again. A report the method left stale
 # keeps its reading when nothing filed is new, and only the valuation runs; the reading's age still drives the list refresh.
+def stored_reply(t, seed):
+    """{"reply", "shown"} of the checked reply behind the report's valuation run of `seed`, or None: what decided_value.value checks and values again
+    where the figures the read was shown are the same. A model's judgement is asked again only when what it judged has changed (2026-12-23)."""
+    p = ONDEMAND / f"{t}.json"
+    rep = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    for r in own_runs(rep) if rep.get("ticker") else []:
+        if r.get("seed") == seed and r.get("status") == "ok" and r.get("inputs"):
+            return {"reply": json.dumps(r["inputs"]), "shown": decided_value.seen_by_read(r["base"])}
+    return None
+
+
 def reading_dir(rep):
     """The Q1 run folder whose reading a report shows: its `reading.run_dir` (under ROOT), else, for reports written before that field,
     the run of the report's own decision time in any arm's m3m folder; None when it is not on disk."""
@@ -888,11 +901,14 @@ def unpriced_debt(runs, market_cap):
     """B3 (operator 2026-12-22): the interest in the valuation as a share of the debt, where the debt is over a quarter of the market cap and that
     share is under 2% (a finance arm's interest sits in operating costs), else None. Code adds cash at face and charges debt through its interest
     alone, so such a value counts the cash and leaves most of the debt out. No interest found at all (0) is another fault and not this one.
-    Measured on 168 names: one trips; the next is at 2.06%."""
+    Measured on 168 names: one trips; the next is at 2.06%. From v3.9 (a base with `capital`) the cash pays the debt first (decided_value.net_cash):
+    only the debt it does not cover is measured against the market cap."""
     for r in runs:
         b = r.get("base") or {}
         debt, paid = b.get("debt0"), b.get("k0_interest")
-        if debt and paid and market_cap and debt > UNPRICED_DEBT_SHARE * market_cap and 0 < paid < UNPRICED_INTEREST * debt:
+        cash = ((r.get("decided") or {}).get("adjustments") or {}).get("excess_cash_after", b.get("excess_cash")) if b.get("capital") else 0.0
+        open_debt = (debt or 0.0) - max(0.0, cash or 0.0)
+        if debt and paid and market_cap and open_debt > UNPRICED_DEBT_SHARE * market_cap and 0 < paid < UNPRICED_INTEREST * debt:
             return paid / debt
     return None
 
@@ -1160,154 +1176,6 @@ def fb1_touches(rep):
     return True
 
 
-_OP_TOUCH = {}
-
-
-def op_check_touches(rep):
-    """Whether v3.8.3's operating-income check changes a report valued on v3.8.2: the check trips on the facts of the report's own decision time
-    (the base year's operating income above gross profit less SG&A, materially, with gross profit above SG&A; inputs.op_check). Read offline from
-    the SEC store through the result.json of that time; nothing readable: True, so the report is re-valued rather than kept. Kept per process."""
-    key = (rep.get("ticker"), str(rep.get("date")))
-    if key in _OP_TOUCH:
-        return _OP_TOUCH[key]
-    hit = True
-    for r in sorted((ROOT / "cache").glob(f"m3q*/runs/{rep['ticker']}_{runner.t_compact(decision_time(rep))}_*_decided_*/result.json")):
-        res = json.loads(r.read_text(encoding="utf-8"))
-        url, e0 = ((res.get("facts_provenance") or {}).get("companyfacts") or {}).get("url") or "", (res.get("base") or {}).get("fy0")
-        m = re.search(r"CIK(\d+)", url)
-        if not m or not e0:
-            continue
-        try:
-            f = vfacts.build(m.group(1), datetime.fromisoformat(res["T"].replace("Z", "+00:00")), online=False, ix=False)
-            oc = vinputs.op_check(f, e0)
-        except Exception:  # noqa: BLE001
-            break
-        y0 = oc.get(e0)
-        hit = bool(y0) and y0["material"] and y0["gp"] > y0["sga"]
-        break
-    _OP_TOUCH[key] = hit
-    return hit
-
-
-def short_leak_touches(rep):
-    """Whether v3.8.4 changes a report valued on v3.8.3: a run's stored non-operating profile meets decided_value.short_leak with the
-    operating-income check tripped and persistent (what op_profile now counts as a leak). No profile: False (no non-operating read there)."""
-    for r in ((rep.get("decided") or {}).get("runs") or {}).values():
-        pf = ((r.get("adjustments") or {}).get("non_operating") or {}).get("profile") or {}
-        op = pf.get("op") or {}
-        if op.get("tripped") and op.get("n_material", 0) >= decided_value.OP_PERSISTENT and \
-                decided_value.short_leak(pf.get("years", 0), pf.get("k_other0", 0.0), op.get("excess0", 0.0)):
-            return True
-    return False
-
-
-_NCI_TOUCH = {}
-
-
-def nci_loss_touches(rep):
-    """Whether v3.8.5 changes a report kept on v3.8.4 or earlier: on the facts of the report's own decision time, the base year's negative
-    minority share dominates with pretax income at or below 0 in most filed years (inputs.nci_loss_dominant: now no call), or the all-class
-    count is far above the report's share count with a material minority share (inputs.upc_unresolved: now flagged). Read offline from the SEC
-    store through the result.json of that time; nothing readable: True, so the report is re-valued rather than kept. Kept per process."""
-    key = (rep.get("ticker"), str(rep.get("date")))
-    if key in _NCI_TOUCH:
-        return _NCI_TOUCH[key]
-    hit = True
-    for r in sorted((ROOT / "cache").glob(f"m3q*/runs/{rep['ticker']}_{runner.t_compact(decision_time(rep))}_*_decided_*/result.json")):
-        res = json.loads(r.read_text(encoding="utf-8"))
-        b = res.get("base") or {}
-        url, e0 = ((res.get("facts_provenance") or {}).get("companyfacts") or {}).get("url") or "", b.get("fy0")
-        m = re.search(r"CIK(\d+)", url)
-        if not m or not e0:
-            continue
-        try:
-            f = vfacts.build(m.group(1), datetime.fromisoformat(res["T"].replace("Z", "+00:00")), online=False, ix=False)
-            hit = vinputs.nci_loss_dominant(f, e0) or (b.get("shares") is not None and vinputs.upc_unresolved(f, e0, b["shares"]) is not None)
-        except Exception:  # noqa: BLE001
-            pass
-        break
-    _NCI_TOUCH[key] = hit
-    return hit
-
-
-_AUDIT_TOUCH = {}
-AUDIT_SHARES_TOL = 0.02                       # a report whose share count moves by less is kept until its next refresh: no verdict turned on less (scan of 338 runs, 2026-12-22)
-
-
-def audit_touches(rep):
-    """Whether v3.8.6 (outside audit 2026-12-22) changes a report valued on an earlier v3.8: a run of the report's own decision time stood cash interest
-    paid, or the filing text's interest where none is tagged, in for the interest expense; took more amortization out of a D&A line than it holds; used an interim share count that
-    differs from the one with its dilution (decided_value.interim_dilution) by more than AUDIT_SHARES_TOL; or the company is now routed to the
-    financial family as funded by its customers' balances. Read offline from the SEC store; nothing readable: True, so the report is re-valued
-    rather than kept. Kept per process."""
-    key = (rep.get("ticker"), str(rep.get("date")))
-    if key in _AUDIT_TOUCH:
-        return _AUDIT_TOUCH[key]
-    hit, filed = None, {}
-    for r in sorted((ROOT / "cache").glob(f"m3q*/runs/{rep['ticker']}_{runner.t_compact(decision_time(rep))}_*_decided_*/result.json")):
-        res = json.loads(r.read_text(encoding="utf-8"))
-        b = res.get("base") or {}
-        m = re.search(r"CIK(\d+)", ((res.get("facts_provenance") or {}).get("companyfacts") or {}).get("url") or "")
-        if not m or not b.get("fy0") or "k0" not in b:
-            continue
-        try:
-            hit = bool(hit) or _audit_changes(res, b, m.group(1), filed)
-        except Exception:  # noqa: BLE001
-            hit = True
-        if hit:
-            break
-    _AUDIT_TOUCH[key] = hit is None or hit
-    return _AUDIT_TOUCH[key]
-
-
-def _audit_changes(res, b, cik, filed):
-    """audit_touches for one run: `res` its result.json, `b` its base; `filed` keeps the company's facts between the report's two runs (one decision time)."""
-    import value_family
-    e0, T = b["fy0"], datetime.fromisoformat(res["T"].replace("Z", "+00:00"))
-    text_interest = b.get("interest_from_filing")
-    if any(":interest_expense:" in f":{s}" for s in b.get("substitutes") or []) or (text_interest and text_interest.get("tagged_value") is None):
-        return True
-    if not filed:
-        cf, subs = vfacts.fetch(cik, T, online=False)[:2]
-        filed.update(cf=cf, subs=subs, f=vfacts.build(cik, T, online=False, ix=False))
-    cf, subs, f = filed["cf"], filed["subs"], filed["f"]
-    am = vinputs._by_end(f, "amortization")
-    if any(v["end"] in am and v["value"] < am[v["end"]] and v["tag"] not in vfacts.DA_EXCLUDES_AMORTIZATION for v in (f.get("da") or {}).get("values", [])):
-        return True
-    sh = (((res.get("decided") or {}).get("adjustments") or {}).get("capital_events") or {}).get("shares") or {}
-    if sh.get("interim") is not None and (sh.get("source") == "xbrl" or sh.get("replaced")):
-        code = vfacts.capital_events(cf, T, e0, subs)
-        count = sh["interim"] + decided_value.interim_dilution(sh["interim"], code.get("dilution"), vinputs.dilution0(f, e0, b["shares_weighted"]))[0]
-        if abs(count / sh["after"] - 1) > AUDIT_SHARES_TOL:
-            return True
-    if value_family.sic_family(subs.get("sic"))[0] != "financial":        # only a financial SIC can take the new route (and the family costs 5 s a name)
-        return False
-    return "customers' balances" in (value_family.family(cf, subs, f, T)["route_evidence"] or "")
-
-
-_COVERED_TOUCH = {}
-
-
-def covered_debt_touches(rep):
-    """Whether v3.8.7 changes a report valued before it: a run had debt that cash covers, no interest in its base, and cash interest paid is filed for
-    the base year (inputs v28 now holds it as interest). Read offline; a run whose facts cannot be read: True. No run on disk: False (audit_touches
-    has the say there). Kept per process."""
-    key = (rep.get("ticker"), str(rep.get("date")))
-    if key not in _COVERED_TOUCH:
-        _COVERED_TOUCH[key] = False
-        for r in own_runs(rep):
-            b = r.get("base") or {}
-            if "kd_unused_delta_zero" in (b.get("stamps") or []) and not b.get("k0_interest") and b.get("debt0"):
-                try:
-                    cik = re.search(r"CIK(\d+)", r["facts_provenance"]["companyfacts"]["url"]).group(1)
-                    f = vfacts.build(cik, _dt(r["T"]), online=False, ix=False)
-                    _COVERED_TOUCH[key] = b["fy0"] not in vinputs._by_end(f, "interest_expense") and vinputs.interest_substitute(f, b["fy0"]) is not None
-                except Exception:  # noqa: BLE001
-                    _COVERED_TOUCH[key] = True
-                break
-    return _COVERED_TOUCH[key]
-
-
 EMPTY_FIGURE_AT = "2026-12-18T11:30:00Z"      # a since_base_year figure with a null value is read as none (decided_value.zero_events_as_none)
 
 
@@ -1332,11 +1200,7 @@ def method_stale():
     for p in ONDEMAND.glob("*.json") if ONDEMAND.exists() else []:
         d = json.loads(p.read_text(encoding="utf-8"))
         v = (d.get("decided") or {}).get("version")
-        kept = v in (decided_value.KEPT_BY_COVERED_DEBT, decided_value.KEPT_BY_AUDIT) or ((
-            (v == decided_value.UNCHANGED_BY_OP_CHECK and not op_check_touches(d))
-            or (v == decided_value.UNCHANGED_BY_SHORT_LEAK and not short_leak_touches(d)) or v == decided_value.UNCHANGED_BY_NCI_LOSS) and not nci_loss_touches(d))
-        if d.get("valued") and v is not None and v not in current and not (v == decided_financial.UNCHANGED_BY_FB1 and not fb1_touches(d)) \
-                and not (kept and not covered_debt_touches(d) and not (v != decided_value.KEPT_BY_COVERED_DEBT and audit_touches(d))):
+        if d.get("valued") and v is not None and v not in current:                    # v3.9 and fin.v3 touch every value (dividends, cash)
             out.add(d["ticker"])
         elif (not d.get("valued") and d.get("family") in decided_financial.FAMILIES and str(d.get("date") or "") < FB1_AT
               and str(d.get("no_value_reason") or "").startswith(qwen_site.NO_VALUE["decision_invalid"]) and fb1_touches(d)):

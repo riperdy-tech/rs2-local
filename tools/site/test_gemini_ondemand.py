@@ -378,15 +378,6 @@ def test_the_helium_arm_asks_gemini_helium_at_medium_effort_under_its_own_lock_a
         G.set_arm(cur)
 
 
-def test_only_a_v383_report_short_leak_touches_is_due_again():
-    def rep(years, k0, excess0, n_mat=5, tripped=True):
-        pf = {"years": years, "k_other0": k0, "op": {"tripped": tripped, "n_material": n_mat, "excess0": excess0}}
-        return {"decided": {"runs": {"1000": {"adjustments": {"non_operating": {"profile": pf}}}}}}
-    assert G.short_leak_touches(rep(1, 282e6, 291e6))
-    assert not G.short_leak_touches(rep(5, 282e6, 291e6)) and not G.short_leak_touches(rep(1, 282e6, 291e6, n_mat=1))
-    assert not G.short_leak_touches(rep(1, -282e6, 291e6)) and not G.short_leak_touches({"decided": {}})
-
-
 def test_the_everyday_arm_is_sonnet_through_january_3_and_glm_after(monkeypatch):
     assert [G.daily_arm(d) for d in ("2026-12-23", "2027-01-03", "2027-01-04", "2027-06-01")] == ["sonnet", "sonnet", "glm", "glm"]
     monkeypatch.setattr(G, "daily_arm", lambda today=None: "glm")

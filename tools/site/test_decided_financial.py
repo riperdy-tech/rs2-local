@@ -62,7 +62,7 @@ def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
     assert hashlib.sha256((DF.SYSTEM + "\n" + DF.TASK).encode()).hexdigest() == "77fc56e81d40fec9ce26734d1273e656768329f942948d136220be020ef9740f"
     assert "1 in 4 chance of being undershot" in DF.TASK and "1 in 4 chance of being overshot" in DF.TASK and "Do not quote the PRIOR READ" in DF.TASK
-    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v2") and DF.FAMILIES == ("financial",)
+    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v3") and DF.FAMILIES == ("financial",)
 
 
 def test_the_message_carries_the_packet_masked_the_record_of_every_year_the_supported_read_and_the_task(tmp_path, monkeypatch):
@@ -151,7 +151,7 @@ def test_a_valid_reply_is_valued_at_base_bear_and_bull_and_nothing_the_read_gave
     inp, rng = reply()["inputs"], reply()["ranges"]
     assert res["status"] == "ok" and len(sent) == 1 and res["versions"]["method"] == "decided.v1" and res["checks"]["prob"] == checks.PROB
     assert res["route"] == "financial" and res["decided"]["route"] == "financial" and res["family"] == "financial"
-    assert res["cost_of_equity"] == R and res["base"] == b and res["seed"] == 1000 and res["checked_attempt"] == 1 and res["authority"] == "diagnostic_only"
+    assert res["cost_of_equity"] == R and {k: v for k, v in res["base"].items() if k != "capital"} == b and res["seed"] == 1000 and res["checked_attempt"] == 1 and res["authority"] == "diagnostic_only"
     assert prepared[0]["family"] == "financial" and prepared[0]["online"] is False and "capital_constraint_not_modeled" in res["stamps"]
     v = res["values"]
     bear_in = dict(inp, book_growth=[g + (0.03 - 0.05) for g in inp["book_growth"]], long_run_roe=0.09, terminal_growth=0.02)      # the year-3 growth becomes the bound
@@ -529,7 +529,7 @@ def test_the_worker_keeps_the_financial_route_for_a_lender_rebuilding_its_book(t
 
 
 def test_only_the_financial_reports_fb1_can_change_are_due_again(tmp_path, monkeypatch):
-    # operator 2026-12-18: a v1 report stays current where no filed ROE of the last 3 years reached 1; a report refused by the old bound is valued again once
+    # operator 2026-12-18: a report refused by the old bound is valued again once; fin.v3 (2026-12-23, dividends) values every earlier report again
     od, root = tmp_path / "ondemand", tmp_path / "root"
     od.mkdir()
     monkeypatch.setattr(G, "ONDEMAND", od)
@@ -551,34 +551,6 @@ def test_only_the_financial_reports_fb1_can_change_are_due_again(tmp_path, monke
         d = root / "cache" / "m3q_haiku" / "runs" / f"{t}_20261201T000000Z_abc_decided_1000"
         d.mkdir(parents=True)
         (d / "result.json").write_text(json.dumps({"base": {"record": {"roe": roe}}}), encoding="utf-8")
-    assert G.method_stale() == {"HIGH", "LOST", "REFUSED"}
+    assert G.method_stale() == {"KEPT", "HIGH", "LOST", "REFUSED"}
     assert DF.touched_by_fb1({"roe": {"2021-12-31": 5.0, "2023-12-31": 0.3, "2024-12-31": 0.3, "2025-12-31": 0.3}}) is False   # older than 3 years
     assert DF.touched_by_fb1({"roe": {"2025-12-31": 1.0}}) is True
-
-
-def test_only_the_reports_the_operating_income_check_trips_are_due_again(tmp_path, monkeypatch):
-    # operator 2026-12-20: v3.8.3 re-values a v3.8.2 report only where the check trips; the rest stay current
-    import decided_value as DV
-    od, root = tmp_path / "ondemand", tmp_path / "root"
-    od.mkdir()
-    monkeypatch.setattr(G, "ONDEMAND", od)
-    monkeypatch.setattr(G, "ROOT", root)
-    monkeypatch.setattr(G, "VALUE_METHOD", "decided")
-    monkeypatch.setattr(G, "_OP_TOUCH", {})
-    monkeypatch.setattr(G, "audit_touches", lambda rep: False)            # v3.8.6's own rule: test_audit_v386
-    T, e0, M = "2026-12-01T00:00:00Z", "2025-12-31", 1e6
-    def facts(oi):
-        v = lambda x: {"values": [{"end": e0, "value": x * M}]}       # noqa: E731
-        return {"operating_income": v(oi), "op_gross_profit": v(462), "op_sga": v(171), "revenue": v(1400)}
-    filed = {"1": facts(419), "2": facts(290)}                           # 1: above gross profit less SG&A; 2: under it
-    monkeypatch.setattr(G.vfacts, "build", lambda cik, t, **kw: filed[str(int(cik))])
-    for t, cik in (("TRIPS", "1"), ("QUIET", "2"), ("NORUN", None)):
-        (od / f"{t}.json").write_text(json.dumps({"ticker": t, "date": T, "valued": True, "decided": {"version": DV.UNCHANGED_BY_OP_CHECK}}), encoding="utf-8")
-        if cik:
-            d = root / "cache" / "m3q_glm" / "runs" / f"{t}_20261201T000000Z_abc_decided_1000"
-            d.mkdir(parents=True)
-            (d / "result.json").write_text(json.dumps({"T": T, "base": {"fy0": e0},
-                                                      "facts_provenance": {"companyfacts": {"url": f"https://data.sec.gov/api/xbrl/companyfacts/CIK000000000{cik}.json"}}}),
-                                           encoding="utf-8")
-    (od / "OLDER.json").write_text(json.dumps({"ticker": "OLDER", "date": T, "valued": True, "decided": {"version": "decided.v3.6 2026-12-17 DA3"}}), encoding="utf-8")
-    assert G.method_stale() == {"TRIPS", "NORUN", "OLDER"}                # no run on disk: re-valued rather than kept

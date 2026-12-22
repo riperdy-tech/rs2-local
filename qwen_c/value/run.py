@@ -81,9 +81,14 @@ def prepare(packet, cik, sector, market_cap, *, online, family, root=None, allow
 def alt_tax_base(f, b, market_cap):
     """WO_NC3: the base of a statutory tax fallback taken at its second rate (b["tax_fallback"]["rate_alt"]): the same facts, market value and
     bill rate, tau replaced, and the fields prepare() adds to b carried over."""
-    a = inputs.base(f, market_cap=market_cap, bill_rate=b["bill_rate"], tau_override=b["tax_fallback"]["rate_alt"],
+    return base_at_tax(f, b, market_cap, b["tax_fallback"]["rate_alt"])
+
+
+def base_at_tax(f, b, market_cap, tau):
+    """The base `b` at another tax rate: the same facts, market value and bill rate, tau replaced, and the fields prepare() adds to b carried over."""
+    a = inputs.base(f, market_cap=market_cap, bill_rate=b["bill_rate"], tau_override=tau,
                     interest_override=(b.get("interest_from_filing") or {}).get("value"),      # WO_NC8: the same interest at the second rate
-                    **(b.get("options") or {}))
+                    **({"real_estate": True} if b.get("real_estate") else {}), **(b.get("options") or {}))
     a.update({k: b[k] for k in ("bill_source", "stub_days", "g_anchor")})
     return a
 

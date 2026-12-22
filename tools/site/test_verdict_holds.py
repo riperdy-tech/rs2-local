@@ -95,6 +95,15 @@ def test_debt_with_almost_no_interest_beside_it_holds_the_verdict(tmp_path, monk
     assert (why is not None and why.startswith(G.UNPRICED_REASON)) is want
 
 
+def test_from_v39_only_the_debt_the_cash_does_not_cover_is_unpriced():
+    base = {"debt0": 3000 * M, "k0_interest": 33 * M, "excess_cash": 3100 * M}
+    run = lambda cash, **b: [{"base": dict(base, **b), "decided": {"adjustments": {"excess_cash_after": cash}}}]            # noqa: E731
+    assert G.unpriced_debt(run(2900 * M), 2900 * M) == pytest.approx(0.011)                                               # before v3.9: cash at face beside it
+    assert G.unpriced_debt(run(2900 * M, capital={}), 2900 * M) == pytest.approx(0.011)                                   # an empty record is none
+    assert G.unpriced_debt(run(2900 * M, capital={"market_cap": 1}), 2900 * M) is None                                    # netted: 100 million is left
+    assert G.unpriced_debt(run(500 * M, capital={"market_cap": 1}), 2900 * M) == pytest.approx(0.011)
+
+
 # ---- the two runs ----
 
 def _row(a, b):
@@ -119,14 +128,3 @@ def test_interest_paid_on_a_debt_that_cash_covers_is_interest():
     assert "kd_unused_delta_zero" in b["stamps"] and "interest_paid_held_as_interest_cash_covers_debt" in b["stamps"]
     assert b["nonop"]["history"] == pytest.approx(A._base(cash=over["cash"])["nonop"]["history"])           # as where the expense is tagged
     assert b["k0"] == pytest.approx(b["k0_interest"] + b["nonop"]["k_other0"])
-
-
-def test_only_a_report_with_such_a_debt_is_due_again(tmp_path, monkeypatch):
-    stamps = {"stamps": ["kd_unused_delta_zero"], "k0_interest": 0.0, "debt0": 20 * M}
-    paid = {**A.C.facts(), "interest_paid": A._s(1, 1, 1, 1, 1, tag="InterestPaidNet")}
-    for i, (base, filed, want) in enumerate(((stamps, {k: v for k, v in paid.items() if k != "interest_expense"}, True), (stamps, paid, False),
-                                             (dict(stamps, k0_interest=1.0), {}, False), (dict(stamps, debt0=0.0), {}, False))):
-        rep = A._report(tmp_path / str(i), monkeypatch, base)
-        monkeypatch.setattr(G, "_COVERED_TOUCH", {})
-        monkeypatch.setattr(G.vfacts, "build", lambda *a, f=filed, **k: f)
-        assert G.covered_debt_touches(rep) is want, i

@@ -100,28 +100,3 @@ def test_the_daily_report_lists_every_flagged_name(tmp_path):
 
 
 # ---- the selective re-run ----
-
-def test_v385_re_values_only_the_kept_reports_either_rule_touches(tmp_path, monkeypatch):
-    od, root = tmp_path / "ondemand", tmp_path / "root"
-    od.mkdir()
-    monkeypatch.setattr(G, "ONDEMAND", od)
-    monkeypatch.setattr(G, "ROOT", root)
-    monkeypatch.setattr(G, "VALUE_METHOD", "decided")
-    monkeypatch.setattr(G, "_NCI_TOUCH", {})
-    monkeypatch.setattr(G, "audit_touches", lambda rep: False)            # v3.8.6's own rule: test_audit_v386
-    monkeypatch.setattr(G, "_OP_TOUCH", {})
-    T = "2026-12-01T00:00:00Z"
-    filed = {"1": _f(pretax_income=_s(-6, -1, -2, 12, 13), nci_income=_s(-5, -5, -5, -5, -5)),          # now no call
-             "2": _f(shares_period_end=_one(60 * M), nci_income=_s(2, 2, 2, 2, 2)),                       # now flagged
-             "3": _f(nci_income=_s(-0.5, -0.5, -0.5, -0.5, -0.5))}                                        # neither
-    monkeypatch.setattr(G.vfacts, "build", lambda cik, t, **kw: filed[str(int(cik))])
-    for t, cik in (("NOCALL", "1"), ("UPC", "2"), ("QUIET", "3"), ("NORUN", None)):
-        (od / f"{t}.json").write_text(json.dumps({"ticker": t, "date": T, "valued": True, "decided": {"version": DV.UNCHANGED_BY_NCI_LOSS}}), encoding="utf-8")
-        if cik:
-            d = root / "cache" / "m3q_glm" / "runs" / f"{t}_20261201T000000Z_abc_decided_1000"
-            d.mkdir(parents=True)
-            (d / "result.json").write_text(json.dumps({"T": T, "base": {"fy0": E0, "shares": 10 * M},
-                                                      "facts_provenance": {"companyfacts": {"url": f"https://data.sec.gov/api/xbrl/companyfacts/CIK000000000{cik}.json"}}}),
-                                           encoding="utf-8")
-    (od / "CURRENT.json").write_text(json.dumps({"ticker": "CURRENT", "date": T, "valued": True, "decided": {"version": DV.DECIDED_VERSION}}), encoding="utf-8")
-    assert G.method_stale() == {"NOCALL", "UPC", "NORUN"}
