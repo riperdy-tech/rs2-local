@@ -791,25 +791,106 @@ def value_meta(rep):
     return None, None
 
 
+def own_runs(rep):
+    """The result.json of the report's own decided valuation runs, any arm."""
+    return [json.loads(r.read_text(encoding="utf-8")) for r in
+            sorted((ROOT / "cache").glob(f"m3q*/runs/{rep['ticker']}_{runner.t_compact(decision_time(rep))}_*_decided_*/result.json"))]
+
+
+def material_events(rep):
+    """The supported claims of the read's `material_events` task, with event type, status and date, from the stored read behind the report: the run
+    the report names (a reused reading is older than the report: found 2026-12-22, a re-valued name had lost its pending offer because the read
+    was looked for under the report's own date), else the run of the report's date."""
+    named = (rep.get("reading") or {}).get("run_dir")
+    dirs = [ROOT / named] if named else []
+    dirs += [d for root in sorted((ROOT / "cache").glob("m3m*")) for d in sorted((root / "runs").glob(f"{rep['ticker']}_{runner.t_compact(rep['date'])}_*_1"))]
+    for d in dirs:
+        f = d / "analysis.json"
+        if f.exists():
+            claims = ((json.loads(f.read_text(encoding="utf-8")).get("tasks") or {}).get("material_events") or {}).get("claims") or []
+            return [c for c in claims if c.get("support") == "supported"]
+    return []
+
+
+# The claim itself must say that the company or its shares are what is being bought: a reader also files a purchase the company makes under this type.
+COMPANY_IS_TARGET = re.compile(r"\bbe acquired\b|\b(?:acquire|buy|purchase)s? (?:the company|all\b|each\b|every\b)|\bmerger\b|tender offer|exchange ratio|scheme of arrangement"
+                               r"|\bper (?:ordinary |common |class \w )?(?:share|ads|unit)\b|(?:right to receive|convert(?:s|ed)? into)", re.I)
+
+
 def pending_offer(rep):
-    """The read's supported claim that an acquisition of the company itself is announced and pending (its `material_events` task, event type
-    `acquisition_of_the_company`, status `announced_pending`), as {claim, date}, or None. Read from the name's stored read, as value_meta
-    reads the stored valuation. Operator 2026-11-19: a company under a signed offer trades at the offer, so a verdict on its standalone
-    value misleads; build() gives it no verdict and says why, and the value stays on the page."""
-    stem = f"{rep['ticker']}_{runner.t_compact(rep['date'])}_"
-    for root in sorted((ROOT / "cache").glob("m3m*")):
-        for d in sorted((root / "runs").glob(stem + "*_1")):
-            f = d / "analysis.json"
-            if f.exists():
-                claims = ((json.loads(f.read_text(encoding="utf-8")).get("tasks") or {}).get("material_events") or {}).get("claims") or []
-                for c in claims:
-                    if c.get("event_type") == "acquisition_of_the_company" and c.get("status") == "announced_pending" and c.get("support") == "supported":
-                        return {"claim": c.get("claim"), "date": c.get("occurred_on")}
-                return None
+    """The read's supported claim that an acquisition of the company itself is announced and pending (event type `acquisition_of_the_company`,
+    status `announced_pending`, the company the target), as {claim, date}, or None; an unsolicited proposal by a controlling holder is one.
+    Operator 2026-11-19: a company under a signed offer trades at the offer, so a verdict on its standalone value misleads; build() gives it no
+    verdict and says why, and the value stays on the page."""
+    for c in material_events(rep):
+        if c.get("event_type") == "acquisition_of_the_company" and c.get("status") == "announced_pending" and COMPANY_IS_TARGET.search(str(c.get("claim"))):
+            return {"claim": c.get("claim"), "date": c.get("occurred_on")}
     return None
 
 
+SEPARATION = re.compile(r"\bspin-?\s?off\b|\bspun[ -]off\b|\bsplit-?\s?off\b|\bseparation (?:of|into)\b", re.I)
+SEPARATION_FALL = -0.25                 # the read's revenue falls by more than this in year 1 or 2
+
+
+def _after(printed, fy0):
+    """Whether the date an item prints is after the fiscal year end `fy0`; one that gives only a year: a later year. None printed: False."""
+    m = re.search(r"([A-Z][a-z]+ \d{1,2}, \d{4})|(\d{4}-\d{2}-\d{2})", str(printed))
+    if m:
+        try:
+            return (datetime.strptime(m.group(1), "%B %d, %Y") if m.group(1) else datetime.strptime(m.group(2), "%Y-%m-%d")).date().isoformat() > fy0
+        except ValueError:
+            pass
+    y = re.search(r"\b(20\d\d)\b", str(printed))
+    return bool(y) and y.group(1) > fy0[:4]
+
+
+def separated_since_base_year(rep, runs):
+    """A1 (operator 2026-12-22): the claim of a separation completed after the base year, where a run's forecast drops revenue by over a quarter in
+    year 1 or 2 and calls the base year not representative; else None. The filed plant, working capital and cash are then the old company's."""
+    fy0 = next((r["base"]["fy0"] for r in runs if (r.get("base") or {}).get("fy0")), None)
+    if fy0 is None or not any(min(((r.get("decided") or {}).get("inputs") or {}).get("rev_growth", [0.0])[:2]) < SEPARATION_FALL
+                              and ((r.get("decided") or {}).get("situation") or {}).get("base_year_representative") == "no" for r in runs):
+        return None
+    return next((c for c in material_events(rep) if c.get("status") == "occurred" and SEPARATION.search(str(c.get("claim"))) and _after(c.get("occurred_on"), fy0)), None)
+
+
+UNPRICED_DEBT_SHARE, UNPRICED_INTEREST = 0.25, 0.02
+
+
+def unpriced_debt(runs, market_cap):
+    """B3 (operator 2026-12-22): the interest in the valuation as a share of the debt, where the debt is over a quarter of the market cap and that
+    share is under 2% (a finance arm's interest sits in operating costs), else None. Code adds cash at face and charges debt through its interest
+    alone, so such a value counts the cash and leaves most of the debt out. No interest found at all (0) is another fault and not this one.
+    Measured on 168 names: one trips; the next is at 2.06%."""
+    for r in runs:
+        b = r.get("base") or {}
+        debt, paid = b.get("debt0"), b.get("k0_interest")
+        if debt and paid and market_cap and debt > UNPRICED_DEBT_SHARE * market_cap and 0 < paid < UNPRICED_INTEREST * debt:
+            return paid / debt
+    return None
+
+
+def held_back(rep, market_cap):
+    """(reason, offer) why a valued name gets no verdict though its value stays on the page, or (None, None)."""
+    offer = pending_offer(rep)
+    if offer:
+        return OFFER_REASON, offer
+    if rep.get("valued") and rep.get("decided"):
+        runs = own_runs(rep)
+        sep = separated_since_base_year(rep, runs)
+        if sep:
+            return f"{SEPARATION_REASON} ({sep.get('occurred_on')})", None
+        share = unpriced_debt(runs, market_cap)
+        if share is not None:
+            return f"{UNPRICED_REASON} ({share:.1%} of the debt)", None
+    return None, None
+
+
 OFFER_REASON = "an offer to acquire the company is announced and pending: the price follows the offer's terms, not the company's standalone value"
+SEPARATION_REASON = ("the company separated a large business after its last annual report, so the filed accounts behind this value describe a different company; "
+                     "it gets a verdict from its first annual report after the separation")
+UNPRICED_REASON = ("the interest line in the accounts covers only a small part of the company's debt (a finance arm's interest sits in its operating costs), "
+                   "so this value counts the cash in full and leaves most of the debt out")
 
 
 def verdict(row, ke, prob):
@@ -833,6 +914,9 @@ def verdict(row, ke, prob):
     seeds = [v for v in (row.get("seed_base") or {}).values() if v is not None]
     if k is None or len(seeds) < 2 or any(alpha_pts(v * k, price, ke) < BUY_ALPHA_PTS for v in seeds):
         return "WATCH", why + "; the two runs do not both reach BUY", a
+    gap = decided_value.run_gap(*seeds) if len(seeds) == 2 else None
+    if gap is not None and gap > decided_value.SEED_GAP_MAX:         # operator 2026-12-22: too far apart to act on
+        return "WATCH", why + f"; the two runs are {gap:.0%} apart (BUY needs {decided_value.SEED_GAP_MAX:.0%} or less)", a
     return "BUY", why, a
 
 
@@ -897,13 +981,14 @@ def build():
         rows[rep["ticker"]] = ({k: v for k, v in rep.items() if k not in ("tasks", "valuation", "ticker", "authority")}, rep)
     s = json.loads((paths.resolve("screener_data_dir") / "stocks.json").read_text(encoding="utf-8"))
     s = s if isinstance(s, list) else s.get("stocks", s)
-    qwen_site.quote_units(rows, {r["symbol"]: r for r in s if isinstance(r, dict) and r.get("symbol")})
+    quoted = {r["symbol"]: r for r in s if isinstance(r, dict) and r.get("symbol")}
+    qwen_site.quote_units(rows, quoted)
     for row, rep in rows.values():
         ke, prob = value_meta(rep) if row.get("valued") else (None, None)
         v, why, a = verdict(row, ke, prob)
-        offer = pending_offer(rep)
-        if offer:                               # no verdict on a standalone value while the company is under offer; the value and alpha stay
-            v, why = "NO_CALL", OFFER_REASON + (f" (on the value alone: {v}, {why})" if a is not None else "")
+        held, offer = held_back(rep, (quoted.get(rep["ticker"]) or {}).get("marketCap"))
+        if held:                                # no verdict where the value misleads (an offer, a separation, debt left out); the value and alpha stay
+            v, why = "NO_CALL", held + (f" (on the value alone: {v}, {why})" if a is not None else "")
         for d in (row, rep):
             d.update(verdict=v, verdict_reason=why, alpha_pts=a, ke=ke, pending_offer=offer)
         if row.get("tax_range"):
@@ -936,7 +1021,7 @@ def build():
           "list_names": listed, "list_covered": covered, "fill_complete": listed is not None and listed > 0 and covered == listed,
           "verdict_rule": f"Expected value = the bear, base and bull values weighted by the valuation's probabilities. BUY: its "
                           f"return over {H_YEARS} years is {BUY_ALPHA_PTS:g} points a year or more above the required return, in "
-                          "both runs. WATCH: above zero. AVOID: zero or less. NO_CALL: not valued.",
+                          "both runs, which lie within 20% of each other. WATCH: above zero. AVOID: zero or less. NO_CALL: not valued.",
           "note": "Gemini reading of SEC filings in the place of the local model; values per share from code using Gemini's "
                   "choices, where both seeds agree. Paper only, not investment advice.",
           "tickers": {t: overlay_row(r) for t, (r, _) in sorted(rows.items())}}
@@ -1169,6 +1254,29 @@ def _audit_changes(res, b, cik, filed):
     return "customers' balances" in (value_family.family(cf, subs, f, T)["route_evidence"] or "")
 
 
+_COVERED_TOUCH = {}
+
+
+def covered_debt_touches(rep):
+    """Whether v3.8.7 changes a report valued before it: a run had debt that cash covers, no interest in its base, and cash interest paid is filed for
+    the base year (inputs v28 now holds it as interest). Read offline; a run whose facts cannot be read: True. No run on disk: False (audit_touches
+    has the say there). Kept per process."""
+    key = (rep.get("ticker"), str(rep.get("date")))
+    if key not in _COVERED_TOUCH:
+        _COVERED_TOUCH[key] = False
+        for r in own_runs(rep):
+            b = r.get("base") or {}
+            if "kd_unused_delta_zero" in (b.get("stamps") or []) and not b.get("k0_interest") and b.get("debt0"):
+                try:
+                    cik = re.search(r"CIK(\d+)", r["facts_provenance"]["companyfacts"]["url"]).group(1)
+                    f = vfacts.build(cik, _dt(r["T"]), online=False, ix=False)
+                    _COVERED_TOUCH[key] = b["fy0"] not in vinputs._by_end(f, "interest_expense") and vinputs.interest_substitute(f, b["fy0"]) is not None
+                except Exception:  # noqa: BLE001
+                    _COVERED_TOUCH[key] = True
+                break
+    return _COVERED_TOUCH[key]
+
+
 EMPTY_FIGURE_AT = "2026-12-18T11:30:00Z"      # a since_base_year figure with a null value is read as none (decided_value.zero_events_as_none)
 
 
@@ -1193,11 +1301,11 @@ def method_stale():
     for p in ONDEMAND.glob("*.json") if ONDEMAND.exists() else []:
         d = json.loads(p.read_text(encoding="utf-8"))
         v = (d.get("decided") or {}).get("version")
-        kept = v == decided_value.KEPT_BY_AUDIT or ((
+        kept = v in (decided_value.KEPT_BY_COVERED_DEBT, decided_value.KEPT_BY_AUDIT) or ((
             (v == decided_value.UNCHANGED_BY_OP_CHECK and not op_check_touches(d))
             or (v == decided_value.UNCHANGED_BY_SHORT_LEAK and not short_leak_touches(d)) or v == decided_value.UNCHANGED_BY_NCI_LOSS) and not nci_loss_touches(d))
         if d.get("valued") and v is not None and v not in current and not (v == decided_financial.UNCHANGED_BY_FB1 and not fb1_touches(d)) \
-                and not (kept and not audit_touches(d)):
+                and not (kept and not covered_debt_touches(d) and not (v != decided_value.KEPT_BY_COVERED_DEBT and audit_touches(d))):
             out.add(d["ticker"])
         elif (not d.get("valued") and d.get("family") in decided_financial.FAMILIES and str(d.get("date") or "") < FB1_AT
               and str(d.get("no_value_reason") or "").startswith(qwen_site.NO_VALUE["decision_invalid"]) and fb1_touches(d)):
