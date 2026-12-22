@@ -198,3 +198,10 @@ def test_the_worker_finds_the_reply_behind_a_report(tmp_path, monkeypatch):
         (d / "result.json").write_text(json.dumps({"seed": seed, "status": status, "base": {"R0": 1.0}, "inputs": {"a": 1}}), encoding="utf-8")
     assert G.stored_reply("AAA", 1000) == {"reply": '{"a": 1}', "shown": D.seen_by_read({"R0": 1.0})}
     assert G.stored_reply("AAA", 3000) is None and G.stored_reply("NONE", 1000) is None
+
+
+def test_a_report_names_the_model_that_judged_not_the_one_that_ran_the_arithmetic():
+    kept, asked = {"checked_attempt": 0}, {"checked_attempt": 1}
+    assert G.judged_by({"1000": kept, "3000": kept}, {"model": "earlier"}) == "earlier"
+    assert G.judged_by({"1000": kept, "3000": asked}, {"model": "earlier"}) == G.GEM_MODEL == G.judged_by({"1000": kept, "3000": kept}, {})
+    assert G.judged_by({"loss_record": {"status": "no_call"}}, {"model": "earlier"}) == G.GEM_MODEL

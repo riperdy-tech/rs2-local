@@ -644,7 +644,7 @@ def analyze(t, source):
         results["loss_record"] = {"status": "no_call", "reason": why_reason}
     prev = json.loads((ONDEMAND / f"{t}.json").read_text(encoding="utf-8")) if (ONDEMAND / f"{t}.json").exists() else {}        # the report this one replaces
     rep = Q.report(t, source, T, q1, n, results, commit, **ov)
-    rep["model"] = GEM_MODEL
+    rep["model"] = judged_by(results, prev)
     rep["based_on"] = based_on(pkj)                                        # NC10b
     rep["reading"] = reading_record(q1, pkj)                               # which reading the report shows (2026-12-17)
     rep["release_truncated"] = [a.split()[1] for a in pkj.get("annotations") or [] if a.startswith("release_truncated:")]
@@ -688,6 +688,12 @@ def refusal(t, source, T, why):
 
 # Operator 2026-12-17: a change of the valuation method alone does not read a stock's filings again. A report the method left stale
 # keeps its reading when nothing filed is new, and only the valuation runs; the reading's age still drives the list refresh.
+def judged_by(results, prev):
+    """The model whose judgement the report holds: this arm's, or the earlier report's where every run valued its stored reply again."""
+    runs = [r for s, r in results.items() if s != "loss_record"]
+    return prev["model"] if runs and prev.get("model") and all(r.get("checked_attempt") == 0 for r in runs) else GEM_MODEL
+
+
 def stored_reply(t, seed):
     """{"reply", "shown"} of the checked reply behind the report's valuation run of `seed`, or None: what decided_value.value checks and values again
     where the figures the read was shown are the same. A model's judgement is asked again only when what it judged has changed (2026-12-23)."""
