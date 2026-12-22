@@ -82,7 +82,8 @@ ARMS = {"gemini": {"model": "gemini-4-hydrogen-high", "floors": {"gemini-5h": 0.
         # at less quota). Not scheduled; an arm only so a test runs the worker's own code.
         "sonnet": {"model": "claude-sonnet-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
         # haiku: operator 2026-12-18, the rest of the v3.6 re-review on Claude Haiku (same messages, same effort, its own lock and runs)
-        "haiku": {"model": "claude-haiku-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
+        # Operator 2026-12-22, "Use haiku until 100%": it waits only at the last 1%, so no call is cut off by a spent allowance
+        "haiku": {"model": "claude-haiku-5-5", "floors": {"claude-5h": 0.01, "claude-weekly": 0.01}},
         # glm: operator 2026-12-18, "Run GLM for the 112": GLM-5.3-Flash on Z.ai's pay-as-you-go API (paid by the token, no allowance to
         # pace on, so no floors), thinking at the API's highest effort; trial of 5 names 12-18: reading 88.9% of claims supported (Sonnet
         # 89.5%), values within 1-8% of Sonnet's, every valuation passing at its first attempt
