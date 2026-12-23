@@ -350,6 +350,26 @@ def test_a_stale_only_worker_takes_only_method_stale_names(tmp_path, monkeypatch
     assert got == [("OLD2", "method_changed", False), ("OLD1", "method_changed", False), ("OFFLIST", "method_changed", False), None]
 
 
+def test_the_everyday_worker_leaves_stale_names_to_glm_but_still_refreshes_them(tmp_path, monkeypatch):
+    # operator 2026-12-23: "Leave them to GLM"
+    monkeypatch.setattr(G, "ONDEMAND", tmp_path)
+    monkeypatch.setattr(G, "queue_file", lambda: tmp_path / "queue.jsonl")
+    (tmp_path / "queue.jsonl").write_text(json.dumps({"ticker": "ASKED"}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(G.Q, "list_names", lambda: ["OLD1", "DUE", "OLD2"])
+    monkeypatch.setattr(G.Q.book_paths, "operator_excluded", lambda: [])
+    monkeypatch.setattr(G, "method_stale", lambda: {"ASKED", "OLD1", "OLD2", "OFFLIST"})
+    monkeypatch.setattr(G, "last_analysed", lambda: {"OLD1": "2099-01-01", "DUE": "2000-01-01", "OLD2": "2000-01-01"})
+
+    def taken(daily, arm):
+        monkeypatch.setattr(G, "CLAIMS", tmp_path / f"claims_{daily}_{arm}")
+        monkeypatch.setattr(G, "DAILY", daily)
+        monkeypatch.setattr(G, "ARM", arm)
+        return [n[:2] for n in iter(G.next_name, None)]
+    assert taken(True, "sonnet") == [("ASKED", "web"), ("OLD2", "list"), ("DUE", "list")]            # a stale name due for its refresh is refreshed
+    everything = [("ASKED", "web"), ("OLD2", "method_changed"), ("DUE", "list"), ("OLD1", "method_changed"), ("OFFLIST", "method_changed")]
+    assert taken(True, "glm") == everything and taken(False, "sonnet") == everything
+
+
 def test_a_re_review_takes_the_published_buys_first_the_list_or_not(tmp_path, monkeypatch):
     monkeypatch.setattr(G, "CLAIMS", tmp_path / "claims")
     monkeypatch.setattr(G, "OVERLAY", tmp_path / "o.json")

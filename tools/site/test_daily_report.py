@@ -161,8 +161,8 @@ def test_the_quota_section_shows_each_allowance_reset_date_in_korea_time():
                                 "   Claude  week 6% (resets 12-10 23:59) · 5 h 59% (resets 12-09 01:29)"]
 
 
-def _who(names, env=None, day="2026-12-28"):
-    lines = R.runner_lines([task(n) for n in names], datetime.fromisoformat(day + "T14:00:00+09:00"), env or {})
+def _who(names, env=None, day="2026-12-28", waiting=0):
+    lines = R.runner_lines([task(n) for n in names], datetime.fromisoformat(day + "T14:00:00+09:00"), env or {}, waiting)
     return [x.split(": ", 1)[1] for x in lines[1:]]
 
 
@@ -171,8 +171,10 @@ def test_the_message_names_the_runner_of_each_task_or_says_there_is_none():
     assert _who([]) == ["no runners"] * 4
     env = {"NEWS_CLOUD": "sonnet", "MRI_DAILY_READ": "sonnet"}
     on = ["RS2-Daily-Site", "RS2-News-Watch", "MRI-Local-Daily"]
-    assert _who(on, env) == ["Sonnet (until 01-03, then GLM)", "with the stock updates", "Qwen (local), then Sonnet", "Sonnet"]
-    assert _who(on, env, "2027-01-04")[0] == "GLM"
+    assert _who(on, env) == ["Sonnet (until 01-03, then GLM)", "no runners", "Qwen (local), then Sonnet", "Sonnet"]
+    assert _who(on, env, "2027-01-04")[:2] == ["GLM", "with the stock updates"]                              # the everyday runner re-reviews only once it is GLM
+    assert _who(on, env, waiting=12)[1] == "no runners (12 waiting for GLM)" and _who(on + ["RS2-GLM-Site"], env, waiting=12)[1] == "GLM"
+    assert _who(["RS2-Sonnet-Site"], waiting=12)[1] == "with the stock updates"
     assert _who(["RS2-GLM-Site", "RS2-Helium-Site"])[:2] == ["no runners", "GLM, Gemini Helium"]             # a re-review alone updates nothing else
     assert _who(on, {"NEWS_CLOUD": "off", "MRI_DAILY_READ": "off"})[2:] == ["Qwen (local)", "no runners"]
     assert "could not be read" in R.runner_lines(None, NOW, {})[0]

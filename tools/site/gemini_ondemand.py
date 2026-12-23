@@ -162,6 +162,7 @@ def set_arm(arm):
 # `--arm daily` takes the day's own; a worker still running when the arm changes ends, and its task starts the next one.
 DAILY_ARMS = (("sonnet", "2027-01-03"), ("glm", None))          # (arm, its last day, local time)
 DAILY = False
+STALE_ARM = "glm"
 
 
 def daily_arm(today=None):
@@ -172,6 +173,12 @@ def daily_arm(today=None):
 def handed_over(home):
     """Whether this is the everyday worker and its arm's days are over."""
     return DAILY and daily_arm() != home
+
+
+def leaves_stale_names():
+    """Whether this worker leaves the names a method change made stale to a GLM re-review (--stale-only): the everyday worker, while its arm is
+    not GLM itself (operator 2026-12-23, "Leave them to GLM"). A request, a new filing and the 30-day refresh are still its own, stale name or not."""
+    return DAILY and ARM != STALE_ARM
 
 
 FALLBACK = {"gemini": "sonnet"}     # operator 2026-11-19: a name the Gemini worker cannot take because Gemini's allowance is under its floor goes to
@@ -1283,7 +1290,8 @@ def next_name():
     """(ticker, source, from_queue) claimed for this arm, or None: a queued request first (oldest first; from_queue True), then a name with
     a new filing (from_queue "filing", source its reason; an entry whose name was analysed since it was queued is dropped), then the next
     due list name (30 days old, or valued on a method version that is no longer current): gemini from the top of the list, any other arm from the bottom.
-    STALE_ONLY: the method-stale names only, those published as BUY first; requests, filings and list refreshes are left to the other workers."""
+    STALE_ONLY: the method-stale names only, those published as BUY first; requests, filings and list refreshes are left to the other workers.
+    The everyday worker leaves the method-stale names to GLM (leaves_stale_names)."""
     if STALE_ONLY:
         names, stale = Q.list_names(), method_stale()
         due = [t for t in (names if ARM in TOP_ARMS else reversed(names)) if t in stale] + sorted(stale - set(names) - set(Q.book_paths.operator_excluded()))
@@ -1304,7 +1312,7 @@ def next_name():
     cutoff = (datetime.now(timezone.utc) - timedelta(days=REFRESH_DAYS)).isoformat()
     seen = last_analysed()
     names = Q.list_names()
-    stale = method_stale()
+    stale = set() if leaves_stale_names() else method_stale()
     for t in names if ARM in TOP_ARMS else reversed(names):
         if t in stale and claim(t):
             return t, "method_changed", False

@@ -99,14 +99,27 @@ STALE_TASKS = {"RS2-GLM-Site": "glm", "RS2-Helium-Site": "helium", "RS2-Haiku-Si
 FULL_TASKS = {"RS2-Gemini-Site": "gemini", "RS2-Sonnet-Site": "sonnet", "RS2-Opus-Site": "opus"}
 
 
-def runner_lines(tasks, now, env):
-    """The RUNNERS section. `tasks` as scheduled_tasks gives them (the disabled ones are not in it; None: not read); `env` the settings of the jobs."""
+def stale_waiting():
+    """How many reports wait for a re-review after a method change (gemini_ondemand.method_stale, under the method the workers value with)."""
+    cur = G.VALUE_METHOD
+    try:
+        G.VALUE_METHOD = "decided"
+        return len(G.method_stale())
+    finally:
+        G.VALUE_METHOD = cur
+
+
+def runner_lines(tasks, now, env, waiting=0):
+    """The RUNNERS section. `tasks` as scheduled_tasks gives them (the disabled ones are not in it; None: not read); `env` the settings of the jobs;
+    `waiting` the reports that wait for a re-review, said where no runner takes them (the everyday one leaves them to GLM, operator 2026-12-23)."""
     if tasks is None:
         return ["\U0001F916 Runners: the Windows scheduler could not be read"]
     on, today = {t["name"] for t in tasks}, now.date().isoformat()
     daily = [ARM_NAMES[a] for t, a in FULL_TASKS.items() if t in on]
+    shared = bool(daily)                                        # a full worker re-reviews too; the everyday one only on GLM
     if DAILY_TASK in on:
         arm = G.daily_arm(today)
+        shared = shared or arm == G.STALE_ARM
         last = dict(G.DAILY_ARMS)[arm]
         after = G.daily_arm((datetime.fromisoformat(last) + timedelta(days=1)).date().isoformat()) if last else None
         daily.insert(0, ARM_NAMES[arm] + (f" (until {last[5:]}, then {ARM_NAMES[after]})" if last else ""))
@@ -115,7 +128,7 @@ def runner_lines(tasks, now, env):
     news = "Qwen (local)" + {"off": "", "sonnet": ", then Sonnet", "gemini": ", then Gemini"}.get(cloud, ", then Gemini or Sonnet")
     macro = {"sonnet": "Sonnet", "off": NO_RUNNERS}.get(env.get("MRI_DAILY_READ", "").strip().lower(), "Gemini or Sonnet")
     rows = (("Stock updates (new filings, news, 30-day refresh, requests)", ", ".join(daily)),
-            ("Re-review after a method change", ", ".join(stale) or ("with the stock updates" if daily else "")),
+            ("Re-review after a method change", ", ".join(stale) or ("with the stock updates" if shared else f"{NO_RUNNERS} ({waiting} waiting for GLM)" if waiting else "")),
             ("Morning news check", news if "RS2-News-Watch" in on else ""),
             ("Macro daily read", macro if "MRI-Local-Daily" in on else ""))
     return ["\U0001F916 Runners"] + [f"   • {what}: {who or NO_RUNNERS}" for what, who in rows]
@@ -420,12 +433,16 @@ def main(send):
         waiting = waiting_rows()
     except Exception:  # noqa: BLE001
         waiting = []
+    try:
+        stale = stale_waiting()
+    except Exception:  # noqa: BLE001  the count is extra; the runners are said without it
+        stale = 0
     news = news_lines(now, news_watch.NEWS / "log", news_watch.warnings_log(), news_watch.CHECKS, news_watch.held())
     meters, why = read_quota()
     parts, session = compose(now, tasks, ledgers, state.get("session"), news=news,
                              rereads=reread_lines(now, (ov_now or {}).get("tickers") if ov_now else None,
                                                   (ov_before or {}).get("tickers") if ov_before else None, waiting),
-                             runners=runner_lines(tasks, now, os.environ),
+                             runners=runner_lines(tasks, now, os.environ, stale),
                              quota=quota_lines(meters, why), more_problems=[f"{n} quota meter not read, {n} is out of use: {w}" for n, w in why.items()]
                              + [f"{p} (since {s[5:16].replace('T', ' ')} UTC)" for s, p in alerts.open_problems(skip=("meter:",))]
                              + upc_lines(upc_names()) + stopped_lines(stopped_names()))
