@@ -1503,15 +1503,15 @@ BETA_FORECAST_SD = 0.35   # B2 band (2026-12-15): how far the beta used misses t
                           # rate's error from beta alone; the premium's own error is not in it, so the band is a floor, not a full range.
 
 
-def rate_band(b, r, inp, rng, erp):
+def rate_band(b, r, inp, rng, erp, values_of=None):
     """{ke_low, ke_high, half_width, values_low, values_high}: the same checked read valued at r -/+ BETA_FORECAST_SD * erp (B1, widened
     to the measured error in B2: the verdict's dependence on the rate is shown, never used to change it). A side the desk refuses is None,
-    with its reason."""
+    with its reason. `values_of`: the route's own `values` (the financial route has its own)."""
     half = BETA_FORECAST_SD * erp
     out = {"ke_low": r - half, "ke_high": r + half, "half_width": half}
     for side, rr in (("low", r - half), ("high", r + half)):
         try:
-            vals, problems, _ = values(b, rr, inp, rng)
+            vals, problems, _ = (values_of or values)(b, rr, inp, rng)
         except AssertionError as e:
             vals, problems = None, [str(e)]
         out[f"values_{side}"] = vals if not problems and len(vals) == 3 else None

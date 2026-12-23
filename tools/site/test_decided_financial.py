@@ -62,7 +62,7 @@ def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
     assert hashlib.sha256((DF.SYSTEM + "\n" + DF.TASK).encode()).hexdigest() == "77fc56e81d40fec9ce26734d1273e656768329f942948d136220be020ef9740f"
     assert "1 in 4 chance of being undershot" in DF.TASK and "1 in 4 chance of being overshot" in DF.TASK and "Do not quote the PRIOR READ" in DF.TASK
-    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v4") and DF.FAMILIES == ("financial",)
+    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v5") and DF.FAMILIES == ("financial",)
 
 
 def test_the_message_carries_the_packet_masked_the_record_of_every_year_the_supported_read_and_the_task(tmp_path, monkeypatch):
@@ -347,7 +347,7 @@ def test_the_report_row_is_the_mean_of_the_two_runs_each_runs_base_is_kept_and_t
     assert rep["equity_value"] == rep["value_per_filed_share"]["base"] * b["shares"] and rep["seeds_agree"] is True and "tax_range" not in rep
     d = rep["decided"]
     assert d["run_gap"] == pytest.approx(abs(a["base"] - c["base"]) / ((abs(a["base"]) + abs(c["base"])) / 2)) and 0 < d["run_gap"] < 1
-    assert set(d) == {"version", "method", "route", "runs", "run_gap", "situation_unclear", "flags", "value_at_old_defaults", "old_defaults_inputs"}
+    assert set(d) == {"version", "method", "route", "runs", "run_gap", "situation_unclear", "flags", "value_at_old_defaults", "old_defaults_inputs", "rate", "rate_band"}
     assert set(d["runs"]) == {"1000", "3000"} and d["runs"]["1000"]["values"] == a and d["runs"]["3000"]["inputs"]["long_run_roe"] == 0.12
     assert set(d["runs"]["1000"]) >= {"situation", "inputs", "ranges", "reasons", "risks", "confidence", "flags", "scenarios", "values"}
     assert d["situation_unclear"] is False and d["method"] == "decided.v1" and d["route"] == "financial" and d["flags"][0].startswith("run 1000: ")
@@ -554,3 +554,11 @@ def test_only_the_financial_reports_fb1_can_change_are_due_again(tmp_path, monke
     assert G.method_stale() == {"KEPT", "HIGH", "LOST", "REFUSED"}
     assert DF.touched_by_fb1({"roe": {"2021-12-31": 5.0, "2023-12-31": 0.3, "2024-12-31": 0.3, "2025-12-31": 0.3}}) is False   # older than 3 years
     assert DF.touched_by_fb1({"roe": {"2025-12-31": 1.0}}) is True
+
+
+def test_the_report_row_carries_the_value_at_a_lower_and_a_higher_rate(tmp_path, monkeypatch):
+    _, _, res = two_runs(tmp_path, monkeypatch)
+    ok, v = DF.combine_runs(res)
+    band, ke = v["decided"]["rate_band"], res["1000"]["cost_of_equity"]
+    assert ok and band["ke_low"] < ke < band["ke_high"] and v["decided"]["rate"]["ke"] == ke
+    assert band["values_low"]["base"] > v["values"]["base"] > band["values_high"]["base"]

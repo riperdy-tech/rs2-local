@@ -30,7 +30,7 @@ import decided_value as D  # noqa: E402
 from qwen_c import contract, runner, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, distributions, facts, forecast_fin, inputs, menu, run as vrun, task as vtask  # noqa: E402
 
-DECIDED_VERSION = "decided.fin.v4 2026-12-23 audit"   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
+DECIDED_VERSION = "decided.fin.v5 2026-12-23 audit"   # v5 the value at the rate lower and higher by the beta's error (rate_band), as the operating route: whether a verdict rests on the rate was never known here   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
 METHOD = D.METHOD                          # "decided.v1": the report reads both families' results by this name; the route is `financial`
 ROUTE = "financial"
 FAMILIES = vrun.FINANCIAL
@@ -415,6 +415,8 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
            "prior_read_claims": {"kept": n_kept, "dropped_unsupported": n_dropped},
            "diagnostics": {"equity_value": base_v["equity_value"], "tv_share": base_v["tv_pv"] / base_v["equity_value"] if base_v["equity_value"] else None,
                            "seam_ratio": base_v["seam_ratio"], "implied_pb": vals["base"] / (b["R1"] / b["shares"])}}
+    dec["rate"] = {k: prov.get(k) for k in ("version", "rf", "closure_erp", "loading_adjusted", "beta")} | {"ke": r}
+    dec["rate_band"] = D.rate_band(b, r, inp, rng, prov["closure_erp"], values)
     if news:
         dec["news"] = D.news_record(news, texts, verified, news_out)
         if dec["news"]["cited"]:
@@ -443,4 +445,5 @@ def combine_runs(results):
                                  + D.gap_annotations(a["values"]["base"], c["values"]["base"]),
                   "decided": {"version": DECIDED_VERSION, "method": METHOD, "route": ROUTE, "runs": {s: dict(x["decided"], values=x["values"]) for s, x in ok.items()},
                               "run_gap": D.run_gap(a["values"]["base"], c["values"]["base"]), "situation_unclear": unclear, "flags": flags,
-                              "value_at_old_defaults": d1["value_at_old_defaults"], "old_defaults_inputs": d1["old_defaults_inputs"]}}
+                              "value_at_old_defaults": d1["value_at_old_defaults"], "old_defaults_inputs": d1["old_defaults_inputs"],
+                              "rate": d1.get("rate"), "rate_band": D.band_of_runs(a, c)}}
