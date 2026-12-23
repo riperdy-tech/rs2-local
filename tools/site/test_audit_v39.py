@@ -193,19 +193,28 @@ def test_the_worker_finds_the_reply_behind_a_report(tmp_path, monkeypatch):
     monkeypatch.setattr(G, "ONDEMAND", tmp_path / "od")
     (tmp_path / "od").mkdir()
     (tmp_path / "od" / "AAA.json").write_text(json.dumps({"ticker": "AAA", "date": "2026-12-20T00:00:00Z"}), encoding="utf-8")
-    for seed, status in ((1000, "ok"), (3000, "no_call")):
+    for seed, status, judge in ((1000, "ok", "good-1"), (3000, "no_call", None), (5000, "ok", "claude-haiku-9")):
         d = tmp_path / "cache" / "m3q_x" / "runs" / f"AAA_20261220T000000Z_a_decided_{seed}"
         d.mkdir(parents=True)
-        (d / "result.json").write_text(json.dumps({"seed": seed, "status": status, "base": {"R0": 1.0}, "inputs": {"a": 1},
+        (d / "result.json").write_text(json.dumps({"seed": seed, "ticker": "AAA", "status": status, "base": {"R0": 1.0}, "inputs": {"a": 1}, "judged_by": judge, "judged_attempt": 2,
                                                    "decided": {"reasons": {"x": {"quotes": [{"id": "REC", "quote": "r 0.09"}, {"id": "f1", "quote": "z"}]}}}}), encoding="utf-8")
-    assert G.stored_reply("AAA", 1000) == {"reply": '{"a": 1}', "shown": D.seen_by_read({"R0": 1.0}), "quotes": ["r 0.09"]}
+    assert G.stored_reply("AAA", 1000) == {"reply": '{"a": 1}', "shown": D.seen_by_read({"R0": 1.0}), "quotes": ["r 0.09"], "judge": "good-1", "attempt": 2}
+    assert G.stored_reply("AAA", 5000) is None                            # a retired model's forecast is asked again
     assert G.stored_reply("AAA", 3000) is None and G.stored_reply("NONE", 1000) is None
 
 
-def test_a_report_names_the_model_that_judged_not_the_one_that_ran_the_arithmetic():
-    kept, asked = {"checked_attempt": 0}, {"checked_attempt": 1}
-    assert G.judged_by({"1000": kept, "3000": kept}, {"model": "earlier"}) == "earlier"
-    assert G.judged_by({"1000": kept, "3000": asked}, {"model": "earlier"}) == G.GEM_MODEL == G.judged_by({"1000": kept, "3000": kept}, {})
+def test_a_report_names_the_model_that_judged_not_the_one_that_ran_the_arithmetic(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, "ROOT", tmp_path)
+    run = lambda n, model, a=1, **k: {"ticker": "AAA", "seed": 1000, "status": "ok", "checked_attempt": n, "inputs": {"a": a}, "versions": {"model": model + " via x"}, **k}    # noqa: E731
+    for day, r in (("20261201", run(2, "first")), ("20261202", run(0, "second")), ("20261203", run(1, "other", a=2))):
+        d = tmp_path / "cache" / "m3q_x" / "runs" / f"AAA_{day}T000000Z_a_decided_1000"
+        d.mkdir(parents=True)
+        (d / "result.json").write_text(json.dumps(r), encoding="utf-8")
+    kept, asked = run(0, "third"), run(1, "third")
+    assert (G.origin(kept), G.origin(asked), G.origin(run(0, "x", judged_by="said", judged_attempt=1))) == (("first", 2), ("third", 1), ("said", 1))
+    assert G.origin(run(0, "third", a=9)) == (None, None)
+    assert G.judged_by({"1000": kept, "3000": kept}, {}) == "first" and G.judged_by({"1000": kept, "3000": asked}, {}) == "first and third"
+    assert G.judged_by({"1000": run(0, "third", a=9)}, {"model": "earlier"}) == "earlier"
     assert G.judged_by({"loss_record": {"status": "no_call"}}, {"model": "earlier"}) == G.GEM_MODEL
 
 
@@ -227,3 +236,13 @@ def test_a_financial_value_is_per_share_of_today_and_what_the_buybacks_cost_leav
     assert _fin(sh=9, q=(9.5, 10.5), price=None)["from"] == "at_year_end"                                            # nor a price: the count is not used
     assert _fin(sh=4, q=(9.5, 10.5), events={"buybacks_paid": 30})["cost"] == 0.0                                    # one class of several: neither the count nor the cost
     assert _fin(sh=12, q=(11.9, 12.9), events={"shares_issued_proceeds": 40})["cost"] == -40 * M                     # shares issued bring their proceeds in
+
+
+# ---- v3.10 / fin.v6 (operator 2026-12-23): cash through the year ----
+
+def test_a_years_cash_counts_from_the_middle_of_the_year_and_the_cash_held_does_not():
+    b = _b(excess_cash=0.0)
+    late, mid = D.desk_value(b, R, INP)[0], D.desk_value(dict(b, mid_year=True), R, INP)[0]
+    assert mid == pytest.approx(late * 1.09 ** 0.5)
+    held = 10 * M / b["shares"]
+    assert D.desk_value(dict(b, mid_year=True, excess_cash=10 * M), R, INP)[0] == pytest.approx(mid + held)          # face, not half a year of return

@@ -21,7 +21,7 @@ the fading gap w is then measured without it, so it phases in the charge for gro
 """
 import math
 
-DESK_VERSION = "m3q.desk.v4"   # v4 2026-10-31 CROSS_CHECK_Q3b N1: driver book takes BV_t = R_t (no division by ROE)   # v3 2026-10-30 CROSS_CHECK_Q3 3: driver "book" carries the year-5 book growth g5 and fades growth over years 6..5+F   # v2 2026-10-30: financial route on the clean-surplus identity (CROSS_CHECK_Q 25), driver required
+DESK_VERSION = "m3q.desk.v5"   # v5 2026-12-23: mid_year (the decided method; off elsewhere, where every number is as before)   # v4 2026-10-31 CROSS_CHECK_Q3b N1: driver book takes BV_t = R_t (no division by ROE)   # v3 2026-10-30 CROSS_CHECK_Q3 3: driver "book" carries the year-5 book growth g5 and fades growth over years 6..5+F   # v2 2026-10-30: financial route on the clean-surplus identity (CROSS_CHECK_Q 25), driver required
 FADE_CONVENTION = "revenue"          # B1, ruled by the truth test RR_Q3 (2026-10-30)
 
 
@@ -129,6 +129,12 @@ def da_org_path(n_years, revenue, capex, d_ratio, ppe=None):
     return out, ppe.get("rule") or "vintages"
 
 
+def roll_years(inp):
+    """Years the equity value, discounted as if each year's flow came on the year's last day, is rolled forward at r: from the fiscal-year end to T, and
+    half a year more with `mid_year` (operator 2026-12-23): a year's cash comes through the year, on average at its middle, the terminal's too."""
+    return float(inp["stub_days"]) / 365.0 + (0.5 if inp.get("mid_year") else 0.0)
+
+
 def _check(inp, keys):
     for k in keys:
         if k not in inp:
@@ -189,7 +195,7 @@ def value_operating(inp):
     pv_levels = sum(f / (1 + r) ** t for t, f in enumerate(levels[:5], 1))
     shield = shield_after(left, amort[-1] if amort else 0.0, tau, r, n)
     equity = pv_levels + tail["pv_flows"] + tail["tv_pv"] + shield
-    factor = (1 + r) ** (float(inp["stub_days"]) / 365.0)          # ruling 7: valued at the fiscal-year end, rolled forward to T at r
+    factor = (1 + r) ** roll_years(inp)          # ruling 7: valued at the fiscal-year end, rolled forward to T at r
     return dict(tail, route="operating", desk=DESK_VERSION, fade_convention=FADE_CONVENTION, da_rule=da_rule, pv_levels=pv_levels,
                 depreciation_kept=kept,
                 shield_after_n_pv=shield, equity_value=equity, rollforward_factor=factor, stub_days=inp["stub_days"], da_path=da,

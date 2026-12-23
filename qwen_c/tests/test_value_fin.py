@@ -41,6 +41,10 @@ def test_rollforward_and_the_book_path():
     v0 = forecast_fin.value(inp)
     v1 = forecast_fin.value(dict(inp, stub_days=365))
     assert v1["value_per_share"] == pytest.approx(v0["value_per_share"] * (1 + c["r"]))
+    mid = dict(inp, mid_year=True)                                        # 2026-12-23: each year's cash at its middle
+    vm = forecast_fin.value(mid)
+    checks._recompute_fin(mid, vm)
+    assert vm["value_per_share"] == pytest.approx(v0["value_per_share"] * (1 + c["r"]) ** 0.5)
     with pytest.raises(desk.DeskRefusal):
         forecast_fin.value(dict(inp, stub_days=900))
 

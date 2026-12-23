@@ -132,4 +132,5 @@ def assemble(sc, b, bar, *, r):
             "rou_ratio": b["rou_ratio"], "amort_schedule": b["amort_schedule"], "amort_thereafter": b["amort_thereafter"],
             "delta": b["delta"], "kd": b["kd"], "tau": b["tau"], "r": float(r), "g_T": float(sc["terminal_g"]), "F": int(sc["fade_years"]),
             "H": h, "ronic0": b["ronic0"], "ronic_T": ronic_t, "m_long": m_long, "shares": b["shares"], "excess_cash": b["excess_cash"], "stub_days": b["stub_days"],
-            "ppe": b.get("ppe"), "_path": path, "_normalized_op_margin": m_n, "_capex_mode": "pooled" if cp is None else "cited"}
+            "ppe": b.get("ppe"), "_path": path, "_normalized_op_margin": m_n, "_capex_mode": "pooled" if cp is None else "cited",
+            **({"mid_year": True} if b.get("mid_year") else {})}

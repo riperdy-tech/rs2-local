@@ -30,7 +30,7 @@ import decided_value as D  # noqa: E402
 from qwen_c import contract, runner, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, distributions, facts, forecast_fin, inputs, menu, run as vrun, task as vtask  # noqa: E402
 
-DECIDED_VERSION = "decided.fin.v5 2026-12-23 audit"   # v5 the value at the rate lower and higher by the beta's error (rate_band), as the operating route: whether a verdict rests on the rate was never known here   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
+DECIDED_VERSION = "decided.fin.v6 2026-12-23 mid-year"   # v6 (operator 2026-12-23) mid-year cash and the insurers' minimum beta, as decided.v3.10   # v5 the value at the rate lower and higher by the beta's error (rate_band), as the operating route: whether a verdict rests on the rate was never known here   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
 METHOD = D.METHOD                          # "decided.v1": the report reads both families' results by this name; the route is `financial`
 ROUTE = "financial"
 FAMILIES = vrun.FINANCIAL
@@ -242,7 +242,7 @@ def value_inputs(b, r, inp):
     path = [{"year": t, "book_growth": float(g), "roe": float(m)} for t, (g, m) in enumerate(zip(inp["book_growth"], inp["roe"]), 1)]
     d = {"revenue": R, "margin": [y["roe"] for y in path], "r": float(r), "g_T": float(inp["terminal_growth"]), "F": int(inp["fade_years"]),
          "ronic0": b["roe0"], "ronic_T": lr, "m_long": lr, "shares": b["shares"], "excess_cash": b["excess_cash"], "driver": "book",
-         "g5": path[4]["book_growth"], "stub_days": b["stub_days"], "_path": path}
+         "g5": path[4]["book_growth"], "stub_days": b["stub_days"], "_path": path, "mid_year": bool(b.get("mid_year"))}
     v = forecast_fin.value(d)
     checks._recompute_fin(d, v, b)
     return v["value_per_share"], v
@@ -423,7 +423,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
             dec["flags"] = flags + [f"press_reports_cited: {', '.join(dec['news']['cited'])} for {', '.join(dec['news']['inputs'])}"]
         if news_out:
             dec["flags"] = dec["flags"] + [f"press_reports_left_out_for_length: {', '.join(news_out)}"]
-    result.update(status="ok", values=vals, checks={"prob": dict(checks.PROB), "version": DECIDED_VERSION}, inputs=obj, checked_attempt=n, decided=dec)
+    result.update(status="ok", values=vals, checks={"prob": dict(checks.PROB), "version": DECIDED_VERSION}, inputs=obj, checked_attempt=n, judged_by=D.judge(n, stored), judged_attempt=n or stored.get("attempt"), decided=dec)
     return D._write(run_dir, result)
 
 

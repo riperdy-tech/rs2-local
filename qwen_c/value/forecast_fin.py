@@ -72,7 +72,8 @@ def assemble(sc, b, bar, *, r):
     roe_t = float(sc["long_run_roe"])
     return {"revenue": R, "margin": [y["roe"] for y in path], "r": float(r), "g_T": float(sc["terminal_g"]), "F": int(sc["fade_years"]),
             "ronic0": b["roe0"], "ronic_T": roe_t, "m_long": roe_t, "shares": b["shares"], "excess_cash": b["excess_cash"],
-            "driver": "book", "g5": path[4]["book_growth"], "stub_days": b["stub_days"], "_path": path, "_normalized_roe": roe_n}
+            "driver": "book", "g5": path[4]["book_growth"], "stub_days": b["stub_days"], "_path": path, "_normalized_roe": roe_n,
+            **({"mid_year": True} if b.get("mid_year") else {})}
 
 
 def value(inp):
@@ -80,7 +81,7 @@ def value(inp):
     stub = inp["stub_days"]
     if not (isinstance(stub, (int, float)) and 0 <= stub <= 800):
         raise desk.DeskRefusal("input_invalid", "stub_days (fiscal-year end to T) must be in [0, 800]")
-    v = desk.value_financial({k: x for k, x in inp.items() if k != "stub_days"})
-    factor = (1 + float(inp["r"])) ** (float(stub) / 365.0)
+    v = desk.value_financial({k: x for k, x in inp.items() if k not in ("stub_days", "mid_year")})
+    factor = (1 + float(inp["r"])) ** desk.roll_years(inp)
     return dict(v, rollforward_factor=factor, stub_days=stub,
                 value_per_share=(v["equity_value"] * factor + float(inp["excess_cash"])) / float(inp["shares"]))

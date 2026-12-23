@@ -62,7 +62,7 @@ def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
     assert hashlib.sha256((DF.SYSTEM + "\n" + DF.TASK).encode()).hexdigest() == "77fc56e81d40fec9ce26734d1273e656768329f942948d136220be020ef9740f"
     assert "1 in 4 chance of being undershot" in DF.TASK and "1 in 4 chance of being overshot" in DF.TASK and "Do not quote the PRIOR READ" in DF.TASK
-    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v5") and DF.FAMILIES == ("financial",)
+    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v6") and DF.FAMILIES == ("financial",)
 
 
 def test_the_message_carries_the_packet_masked_the_record_of_every_year_the_supported_read_and_the_task(tmp_path, monkeypatch):

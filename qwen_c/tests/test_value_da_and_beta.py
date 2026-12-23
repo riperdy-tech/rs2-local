@@ -270,3 +270,12 @@ def test_coe_with_a_ticker_uses_the_blend_and_records_it(monkeypatch):
     none = lambda t, T, online: {"beta_own": None, "beta_se": None, "days": 12, "first_day": None, "last_day": None, "why": "fewer_than_250_days(12)"}
     r2, p2 = coe.cost_of_equity("Technology", T, closure="c", ticker="NEWCO", own_beta=none)
     assert r2 == pytest.approx(r0) and "beta_sector_only:fewer_than_250_days(12)" in p2["stamps"]
+    # an insurer's beta is at least INSURER_BETA_MIN (2026-12-23); a higher one, another industry and the menu method keep theirs
+    low = lambda t, T, online: dict(own(t, T, online), beta_own=0.2, beta_se=0.01)
+    r3, p3 = coe.cost_of_equity("Technology", T, closure="c", ticker="AAA", own_beta=low, sic="6331")
+    assert r3 == pytest.approx(0.05 + 0.72 * 0.0477) and p3["beta"]["beta_used"] == 0.72 and p3["beta"]["insurer_minimum"] == 0.72
+    assert any(s.startswith("beta_insurer_minimum") for s in p3["stamps"])
+    for sic in ("6324", "6411", "6022", None):
+        assert coe.cost_of_equity("Technology", T, closure="c", ticker="AAA", own_beta=low, sic=sic)[0] == pytest.approx(0.05 + 0.5 * 0.0477)
+    assert coe.cost_of_equity("Technology", T, closure="c", ticker="AAA", own_beta=own, sic="6331")[0] == pytest.approx(r1)
+    assert coe.cost_of_equity("Technology", T, closure="c", sic="6331")[0] == r0

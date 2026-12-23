@@ -688,21 +688,44 @@ def refusal(t, source, T, why):
 
 # Operator 2026-12-17: a change of the valuation method alone does not read a stock's filings again. A report the method left stale
 # keeps its reading when nothing filed is new, and only the valuation runs; the reading's age still drives the list refresh.
+RETIRED_JUDGES = ("haiku",)      # models the operator no longer lets judge a value (2026-12-22): their forecasts are asked again, not valued again
+
+
+def origin(run):
+    """(the model whose forecast a valuation run holds, the attempt it was accepted on): as the run records them, or for runs written before that, its own
+    where it answered, and for a stored forecast valued again those of the first run on disk that gave the same answer. (None, None) where that run is
+    not found."""
+    own = lambda r: ((r.get("versions") or {}).get("model", "").split(" via ")[0] or None, r.get("checked_attempt"))        # noqa: E731
+    if run.get("judged_by"):
+        return run["judged_by"], run.get("judged_attempt")
+    if run.get("checked_attempt") != 0:
+        return own(run)
+    for p in sorted((ROOT / "cache").glob(f"m3q*/runs/{run['ticker']}_*_decided_{run['seed']}/result.json"), key=lambda p: p.parent.name):
+        r = json.loads(p.read_text(encoding="utf-8"))
+        if r.get("checked_attempt") != 0 and r.get("inputs") == run["inputs"]:
+            return own(r)
+    return None, None
+
+
 def judged_by(results, prev):
-    """The model whose judgement the report holds: this arm's, or the earlier report's where every run valued its stored reply again."""
-    runs = [r for s, r in results.items() if s != "loss_record"]
-    return prev["model"] if runs and prev.get("model") and all(r.get("checked_attempt") == 0 for r in runs) else GEM_MODEL
+    """The model whose judgement the report holds, or both, joined, where the two runs are two models'; without a valued run, this arm's."""
+    names = [origin(r)[0] or prev.get("model") for s, r in results.items() if s != "loss_record" and r.get("status") == "ok"]
+    return " and ".join(dict.fromkeys(n for n in names if n)) or GEM_MODEL
 
 
 def stored_reply(t, seed):
-    """{"reply", "shown", "quotes": its verified quotes of the filed record} of the checked reply behind the report's valuation run of `seed`, or None: what decided_value.value checks and values again
-    where the figures the read was shown are the same. A model's judgement is asked again only when what it judged has changed (2026-12-23)."""
+    """{"reply", "shown", "quotes": its verified quotes of the filed record, "judge", "attempt"} of the checked reply behind the report's valuation run of `seed`, or
+    None: what decided_value.value checks and values again where the figures the read was shown are the same. A model's judgement is asked again only when
+    what it judged has changed (2026-12-23), or when it is a retired model's (RETIRED_JUDGES)."""
     p = ONDEMAND / f"{t}.json"
     rep = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     for r in own_runs(rep) if rep.get("ticker") else []:
         if r.get("seed") == seed and r.get("status") == "ok" and r.get("inputs"):
+            judge, attempt = origin(r)
+            if judge and any(x in judge for x in RETIRED_JUDGES):
+                return None
             quotes = [q["quote"] for x in ((r.get("decided") or {}).get("reasons") or {}).values() for q in x["quotes"] if q["id"] == "REC"]
-            return {"reply": json.dumps(r["inputs"]), "shown": decided_value.seen_by_read(r["base"]), "quotes": quotes}
+            return {"reply": json.dumps(r["inputs"]), "shown": decided_value.seen_by_read(r["base"]), "quotes": quotes, "judge": judge, "attempt": attempt}
     return None
 
 

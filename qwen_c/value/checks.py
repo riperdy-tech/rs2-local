@@ -422,7 +422,7 @@ def _recompute_fin(inp, v, b=None):
     eq = sum(f / (1 + r) ** t for t, f in enumerate(flows, 1)) + tv / (1 + r) ** n
     if not (same(tv, v["tv"]) and same(eq, v["equity_value"])):
         raise AssertionError(f"V1: the financial equity value {v['equity_value']} != {eq} recomputed")
-    if not abs(v["rollforward_factor"] - (1 + r) ** (float(inp["stub_days"]) / 365.0)) <= 1e-12:     # Q3d-3
+    if not abs(v["rollforward_factor"] - (1 + r) ** ((float(inp["stub_days"]) + (182.5 if inp.get("mid_year") else 0)) / 365.0)) <= 1e-12:     # Q3d-3
         raise AssertionError("V1: the roll-forward factor")
     vps = (v["equity_value"] * v["rollforward_factor"] + inp["excess_cash"]) / inp["shares"]
     if not abs(v["value_per_share"] - vps) <= 1e-9 * max(1.0, abs(vps)):     # Q3c-5: per share, not book-scaled
@@ -444,7 +444,7 @@ def _recompute(inp, v):
             raise AssertionError(f"V1: the year-{t} levels flow {v['flows_all'][t - 1]} != {flow} recomputed")
     if not same(v["pv_levels"] + v["pv_flows"] + v["tv_pv"] + v["shield_after_n_pv"], v["equity_value"]):
         raise AssertionError("V1: the equity sum")
-    if not abs(v["rollforward_factor"] - (1 + inp["r"]) ** (float(inp["stub_days"]) / 365.0)) <= 1e-12:     # Q3d-3
+    if not abs(v["rollforward_factor"] - (1 + inp["r"]) ** ((float(inp["stub_days"]) + (182.5 if inp.get("mid_year") else 0)) / 365.0)) <= 1e-12:     # Q3d-3
         raise AssertionError("V1: the roll-forward factor")
     if not same(v["value_per_share"], (v["equity_value"] * v["rollforward_factor"] + inp["excess_cash"]) / inp["shares"]):
         raise AssertionError("V1: value per share")

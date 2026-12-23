@@ -39,7 +39,7 @@ from qwen_c.value import beta as beta_mod
 from qwen_c.value.desk import DeskRefusal
 
 COE_VERSION = "m3q.coe.v1"
-COE_OWN_VERSION = "m3q.coe.v4"     # v4 2026-12-15: the own beta is a daily winsorized beta with a one-year decay (beta.py v3). v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
+COE_OWN_VERSION = "m3q.coe.v5"     # v5 2026-12-23: an insurer's beta is at least INSURER_BETA_MIN. v4 2026-12-15: the own beta is a daily winsorized beta with a one-year decay (beta.py v3). v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
 ARCHIVAL_VERSION = "m3q.coe.archival.v2"     # v2 2026-11-09: the external premium (manifest "premium": "external")
 CLOSURE_ARCHIVAL_VERSION = "m3q.coe.archival.v1"   # what a closure-premium pinned set records: its computation is v1's, unchanged
 ARCHIVAL_ENV = "RS2_ARCHIVAL_COE_DIR"
@@ -49,6 +49,17 @@ EXTERNAL_FILES = ("cost_of_capital_anchor.json", "long_run_growth_anchor.json", 
 EXTERNAL_STAMP = "coe_external_premium"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+
+
+# Operator 2026-12-23: insurers are not valued below about 9.1% a year (0.72 at that day's rates: 5.02% + 0.72 x 5.70%). Their shares move little with
+# the market (own betas of 0.1 to 0.5), but what they are paid to carry, a catastrophe or a wrong reserve, does not show in that. Filed SIC codes of the
+# companies that carry insurance risk; not health plans (6324), title insurers (6361) or brokers (6411).
+INSURER_BETA_MIN = 0.72
+INSURER_SIC = (6311, 6321, 6331, 6351, 6399)
+
+
+def insurer(sic):
+    return str(sic or "").strip().isdigit() and int(str(sic).strip()) in INSURER_SIC
 
 
 def closure_path():
@@ -157,11 +168,11 @@ def _archival_legs(d, sector):
     return rf, g, load, erp, rec
 
 
-def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None, online=False, own_beta=None):
+def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None, online=False, own_beta=None, sic=None):
     """(r, provenance). T: aware datetime of the decision. In the archival mode (module docstring) the pinned copies are read and
     `closure` and `allow_after_T` are not used. `ticker` (B1, the decided method only; None: v1, unchanged): the loading is beta.blend of the
     company's own beta (beta.own_beta; `own_beta` replaces it in tests) and the sector loading; a beta that cannot be measured leaves the
-    sector loading, stamped beta_sector_only:<why>. The archival mode ignores `ticker` (its pinned legs hold no prices)."""
+    sector loading, stamped beta_sector_only:<why>. `sic` (with a ticker): the filed industry code; an insurer's beta is at least INSURER_BETA_MIN. The archival mode ignores `ticker` (its pinned legs hold no prices)."""
     d = archival_dir()
     if d is not None:
         (rf, rf_src), (ga, ga_src), load, (erp, erp_asof, erp_why), archival = _archival_legs(d, sector)
@@ -197,6 +208,10 @@ def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None,
             stamps.append(f"beta_sector_only:{own['why']}")
         elif loading != raw_used:
             stamps.append(f"beta_clamped({raw_used:.3f})")
+        if insurer(sic) and loading < INSURER_BETA_MIN:
+            stamps.append(f"beta_insurer_minimum({loading:.3f})")
+            loading = INSURER_BETA_MIN
+            own.update(beta_used=loading, insurer_minimum=INSURER_BETA_MIN)
     r = max(rf, ga) + loading * erp
     prov = {"version": COE_OWN_VERSION if own else COE_VERSION, "rf": rf, "rf_source": rf_src, "g_anchor": ga, "g_source": ga_src, "loading_adjusted": load[0],
             "loading_raw": load[1], "closure_erp": erp, "closure_asof": str(erp_asof), "sector": sector, "stamps": stamps}

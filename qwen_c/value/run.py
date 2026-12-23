@@ -72,8 +72,10 @@ def prepare(packet, cik, sector, market_cap, *, online, family, root=None, allow
     bar = forecast.record_bar(b["record"]["op_margin"])
     record = forecast.record_items(f)
     r, prov = coe.cost_of_equity(sector, T, allow_after_T=allow_after_T,
-                                 **({"ticker": packet["ticker"], "online": online} if decided and packet.get("ticker") else {}))    # B1: the decided method's own beta
+                                 **({"ticker": packet["ticker"], "online": online, "sic": f.get("_sic")} if decided and packet.get("ticker") else {}))    # B1: the decided method's own beta
     b["g_anchor"] = prov["g_anchor"]                                      # N7: the long-run growth anchor the checks annotate against
+    if decided:
+        b["mid_year"] = True                                              # operator 2026-12-23: desk.roll_years
     fy_ends = [v["end"] for v in f["revenue"]["values"]]
     return f, b, bar, record, r, prov, fy_ends
 
@@ -89,7 +91,7 @@ def base_at_tax(f, b, market_cap, tau):
     a = inputs.base(f, market_cap=market_cap, bill_rate=b["bill_rate"], tau_override=tau,
                     interest_override=(b.get("interest_from_filing") or {}).get("value"),      # WO_NC8: the same interest at the second rate
                     **({"real_estate": True} if b.get("real_estate") else {}), **(b.get("options") or {}))
-    a.update({k: b[k] for k in ("bill_source", "stub_days", "g_anchor")})
+    a.update({k: b[k] for k in ("bill_source", "stub_days", "g_anchor", "mid_year") if k in b})
     return a
 
 
@@ -117,8 +119,10 @@ def _prepare_financial(f, T, sector, allow_after_T, decided=False, ticker=None, 
         raise desk.DeskRefusal("base_year_too_old", f"the base fiscal year ended {b['stub_days']} days before T")
     bar = forecast_fin.record_bar(b["record"]["roe"])
     record = forecast_fin.record_items(f, b)
-    r, prov = coe.cost_of_equity(sector, T, allow_after_T=allow_after_T, **({"ticker": ticker, "online": online} if decided and ticker else {}))   # B1
+    r, prov = coe.cost_of_equity(sector, T, allow_after_T=allow_after_T, **({"ticker": ticker, "online": online, "sic": f.get("_sic")} if decided and ticker else {}))   # B1
     b["g_anchor"] = prov["g_anchor"]
+    if decided:
+        b["mid_year"] = True
     fy_ends = sorted(b["record"]["common_equity"])                       # Q3c-8: the chained year-ends, not every instant
     return f, b, bar, record, r, prov, fy_ends
 

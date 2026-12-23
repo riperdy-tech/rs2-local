@@ -899,5 +899,6 @@ def build(cik, T, *, online, root=None, years=8, substitute_revenue=False, subst
     cf, subs, prov = fetch(cik, T, online=online, root=root)
     out = annual_facts(cf, subs, T, years=years, substitute_revenue=substitute_revenue, substitute_items=substitute_items,
                        ix=(lambda: ix_figures.load(cik, subs, T, online=online, root=root)) if ix else None)
+    out["_sic"] = subs.get("sic")
     out["_provenance"] = dict(prov, facts_version=FACTS_VERSION, T=T.astimezone(timezone.utc).isoformat(), **({"ix_document": out["_ix"]} if "_ix" in out else {}))
     return out
