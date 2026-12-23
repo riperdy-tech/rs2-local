@@ -1318,6 +1318,12 @@ def seen_by_read(b):
     return {**{k: r9(b[k]) for k in SEEN if k in b and k not in skip}, "nonop": {e: r9(v) for e, v in sorted(((b.get("nonop") or {}).get("history") or {}).items())}}
 
 
+def as_quoted(texts, stored):
+    """`texts` for checking a stored reply: the record also holds the lines of the earlier record it quoted, found word for word then. The record shows the
+    required return of the day, so a reason that quotes that line would fail a day later and the judgement be asked again (found 2026-12-23)."""
+    return dict(texts, REC="\n".join([texts["REC"], *(stored.get("quotes") or [])]))
+
+
 def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=runner.SEED_BASE, out_root=vrun.RUNS, online=True, root=None,
           allow_after_T=False, interest_override=None, news=None, stored=None):
     """`stored` (2026-12-23; None: exactly as before): {"reply": the checked reply of an earlier run on the same evidence, "shown": seen_by_read of the
@@ -1403,7 +1409,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
                 result.update(status="no_call", reason=ref[0], detail=ref[1], attempts=attempts, decided={"situation": obj["situation"]})
                 return _write(run_dir, result)
             if not problems:
-                verified = verify_quotes(obj, texts)
+                verified = verify_quotes(obj, texts if n else as_quoted(texts, stored))
                 problems = numeric_problems(obj, r) + quote_problems(verified)
                 bt, taxed = tax_adjusted(f, b, market_cap, obj, code_ev)
                 ep, read_ev = read_events(obj, b, texts, interim, xbrl=bool(code_ev and code_ev.get("found")))  # WO_NC10a

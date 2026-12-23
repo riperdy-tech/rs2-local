@@ -1440,5 +1440,9 @@ def test_a_stored_reply_is_checked_and_valued_again_without_a_call_and_asked_ane
     assert len(sent) == 1
     again = run(tmp_path / "2", packet, stored=kept)
     assert len(sent) == 1 and again["values"] == first["values"] and again["checked_attempt"] == 0 and again["attempts"][0]["done_reason"] == "stored"
+    line = json.loads(json.dumps(first["inputs"]))                                                       # a reason that quotes the record's rate of another day
+    line["reasons"]["terminal_growth"]["quotes"] = [{"id": "REC", "quote": "Cost of equity r 0.0123 of another day"}]
+    day = run(tmp_path / "4", packet, stored=dict(kept, reply=json.dumps(line), quotes=["Cost of equity r 0.0123 of another day"]))
+    assert len(sent) == 1 and day["checked_attempt"] == 0 and day["values"] == first["values"]
     other = run(tmp_path / "3", packet, stored=dict(kept, shown=dict(kept["shown"], R0=1.0)))           # the read would be shown other figures
     assert len(sent) == 2 and other["checked_attempt"] == 1

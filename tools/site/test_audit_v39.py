@@ -196,8 +196,9 @@ def test_the_worker_finds_the_reply_behind_a_report(tmp_path, monkeypatch):
     for seed, status in ((1000, "ok"), (3000, "no_call")):
         d = tmp_path / "cache" / "m3q_x" / "runs" / f"AAA_20261220T000000Z_a_decided_{seed}"
         d.mkdir(parents=True)
-        (d / "result.json").write_text(json.dumps({"seed": seed, "status": status, "base": {"R0": 1.0}, "inputs": {"a": 1}}), encoding="utf-8")
-    assert G.stored_reply("AAA", 1000) == {"reply": '{"a": 1}', "shown": D.seen_by_read({"R0": 1.0})}
+        (d / "result.json").write_text(json.dumps({"seed": seed, "status": status, "base": {"R0": 1.0}, "inputs": {"a": 1},
+                                                   "decided": {"reasons": {"x": {"quotes": [{"id": "REC", "quote": "r 0.09"}, {"id": "f1", "quote": "z"}]}}}}), encoding="utf-8")
+    assert G.stored_reply("AAA", 1000) == {"reply": '{"a": 1}', "shown": D.seen_by_read({"R0": 1.0}), "quotes": ["r 0.09"]}
     assert G.stored_reply("AAA", 3000) is None and G.stored_reply("NONE", 1000) is None
 
 

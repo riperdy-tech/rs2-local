@@ -695,13 +695,14 @@ def judged_by(results, prev):
 
 
 def stored_reply(t, seed):
-    """{"reply", "shown"} of the checked reply behind the report's valuation run of `seed`, or None: what decided_value.value checks and values again
+    """{"reply", "shown", "quotes": its verified quotes of the filed record} of the checked reply behind the report's valuation run of `seed`, or None: what decided_value.value checks and values again
     where the figures the read was shown are the same. A model's judgement is asked again only when what it judged has changed (2026-12-23)."""
     p = ONDEMAND / f"{t}.json"
     rep = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     for r in own_runs(rep) if rep.get("ticker") else []:
         if r.get("seed") == seed and r.get("status") == "ok" and r.get("inputs"):
-            return {"reply": json.dumps(r["inputs"]), "shown": decided_value.seen_by_read(r["base"])}
+            quotes = [q["quote"] for x in ((r.get("decided") or {}).get("reasons") or {}).values() for q in x["quotes"] if q["id"] == "REC"]
+            return {"reply": json.dumps(r["inputs"]), "shown": decided_value.seen_by_read(r["base"]), "quotes": quotes}
     return None
 
 

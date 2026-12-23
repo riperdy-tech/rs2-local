@@ -378,7 +378,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
         else:
             problems = shape_problems(obj)
             if not problems:
-                verified = verify_quotes(obj, texts)
+                verified = verify_quotes(obj, texts if n else D.as_quoted(texts, stored))
                 problems = numeric_problems(obj, r, rec) + D.quote_problems(verified)
             if not problems:
                 try:
