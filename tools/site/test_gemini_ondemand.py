@@ -335,14 +335,24 @@ def test_the_glm_arm_has_no_meter_and_answers_through_the_api(tmp_path, monkeypa
         G.set_arm("gemini")
 
 
-def test_a_name_on_the_ask_again_list_waits_with_the_stale_names_until_it_was_tried(tmp_path, monkeypatch):
+def test_the_ask_again_names_are_one_arms_and_no_other_stale_only_worker_takes_them(tmp_path, monkeypatch):
     monkeypatch.setattr(G, "SITE", tmp_path)
     monkeypatch.setattr(G, "ONDEMAND", tmp_path / "ondemand")
     monkeypatch.setattr(G, "decided", lambda: True)
-    assert G.ask_again() == set() and G.ask_again(drop="AAA") == set() and G.method_stale() == set()
+    monkeypatch.setattr(G, "CLAIMS", tmp_path / "claims")
+    monkeypatch.setattr(G, "STALE_ONLY", True)
+    monkeypatch.setattr(G, "method_stale", lambda: {"AAA", "OLD"})
+    monkeypatch.setattr(G, "published_buys", lambda: set())
+    monkeypatch.setattr(G.Q, "list_names", lambda: ["AAA", "BBB", "OLD"])
+    monkeypatch.setattr(G.Q.book_paths, "operator_excluded", lambda: [])
+    assert G.ask_again() == set() and G.ask_again(drop="AAA") == set()
     (tmp_path / "ask_again.json").write_text(json.dumps(["AAA", "BBB"]), encoding="utf-8")
-    assert G.method_stale() == {"AAA", "BBB"}
-    assert G.ask_again(drop="AAA") == {"BBB"} == G.method_stale() and G.ask_again(drop="AAA") == {"BBB"}
+    monkeypatch.setattr(G, "ARM", "glm")
+    assert G.next_name() == ("OLD", "method_changed", False) and G.next_name() is None
+    monkeypatch.setattr(G, "ARM", G.ASK_AGAIN_ARM)
+    assert {G.next_name()[0], G.next_name()[0]} == {"AAA", "BBB"} and G.next_name() is None
+    assert G.ask_again(drop="AAA") == {"BBB"} == G.ask_again(drop="AAA")
+    assert G.ARMS[G.ASK_AGAIN_ARM]["effort"] == "medium" and G.ARMS["sonnet"].get("effort", "high") == "high"
 
 
 def test_a_stale_only_worker_takes_only_method_stale_names(tmp_path, monkeypatch):

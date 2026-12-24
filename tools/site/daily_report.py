@@ -93,7 +93,7 @@ def task_problems(tasks, now):
     return out
 
 
-ARM_NAMES = {"gemini": "Gemini", "sonnet": "Sonnet", "glm": "GLM", "helium": "Gemini Helium", "haiku": "Haiku", "opus": "Opus"}
+ARM_NAMES = {"gemini": "Gemini", "sonnet": "Sonnet", "sonnet_medium": "Sonnet 5.6 (medium)", "glm": "GLM", "helium": "Gemini Helium", "haiku": "Haiku", "opus": "Opus"}
 DAILY_TASK, NO_RUNNERS = "RS2-Daily-Site", "no runners"
 STALE_TASKS = {"RS2-GLM-Site": "glm", "RS2-Helium-Site": "helium", "RS2-Haiku-Site": "haiku"}          # launchers with --stale-only
 FULL_TASKS = {"RS2-Gemini-Site": "gemini", "RS2-Sonnet-Site": "sonnet", "RS2-Opus-Site": "opus"}

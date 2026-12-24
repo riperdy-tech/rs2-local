@@ -1,6 +1,6 @@
 """gemini_ondemand.py - the screener list analysed with Gemini answering in Qwen's place (operator 2026-11-16).
 
-    python tools/site/gemini_ondemand.py [--arm gemini|opus|sonnet|haiku|glm] work [--max-names N] [--no-publish] [--stale-only]   # one worker per arm, no GPU
+    python tools/site/gemini_ondemand.py [--arm gemini|opus|sonnet|sonnet_medium|haiku|glm] work [--max-names N] [--no-publish] [--stale-only]   # one worker per arm, no GPU
     python tools/site/gemini_ondemand.py [--arm gemini|opus] build | publish | status | meter
     python tools/site/gemini_ondemand.py check-filings      # NC10b: queue every name whose SEC list holds a filing newer than its report (run daily)
 
@@ -81,6 +81,8 @@ ARMS = {"gemini": {"model": "gemini-4-hydrogen-high", "floors": {"gemini-5h": 0.
         # sonnet: the same route as opus with the smaller model, at the same effort (operator 2026-11-17: test whether it gets close
         # at less quota). Not scheduled; an arm only so a test runs the worker's own code.
         "sonnet": {"model": "claude-sonnet-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
+        # sonnet_medium: operator 2026-12-24, "Use sonnet 5.6 medium effort ... For the 25": the names of ask_again() only, with its own lock and runs
+        "sonnet_medium": {"model": "claude-sonnet-5-6", "effort": "medium", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
         # haiku: operator 2026-12-18, the rest of the v3.6 re-review on Claude Haiku (same messages, same effort, its own lock and runs)
         # Operator 2026-12-22, "Use haiku until 100%": it waits only at the last 1%, so no call is cut off by a spent allowance
         "haiku": {"model": "claude-haiku-5-5", "floors": {"claude-5h": 0.01, "claude-weekly": 0.01}},
@@ -95,7 +97,7 @@ ARMS = {"gemini": {"model": "gemini-4-hydrogen-high", "floors": {"gemini-5h": 0.
         # once a fifth of the Gemini week is left
         "helium": {"model": "gemini-helium-medium", "effort": "medium", "floors": {"gemini-5h": 0.08, "gemini-weekly": 0.20}}}
 TOP_ARMS = ("gemini", "helium")                 # take due names from the top of the list; any other arm from the bottom
-CLAUDE_ARMS = ("opus", "sonnet", "haiku")      # answered through the Claude Code command line, paced on the Claude subscription's meter
+CLAUDE_ARMS = ("opus", "sonnet", "sonnet_medium", "haiku")      # answered through the Claude Code command line, paced on the Claude subscription's meter
 API_ARMS = ("glm",)                             # answered through a paid API: no allowance meter
 GLM_URL = "https://api.z.ai/api/paas/v4/chat/completions"
 GLM_EFFORT = "max"                              # Z.ai's reasoning_effort scale; the trial ran at it
@@ -163,6 +165,7 @@ def set_arm(arm):
 DAILY_ARMS = (("sonnet", "2027-01-03"), ("glm", None))          # (arm, its last day, local time)
 DAILY = False
 STALE_ARM = "glm"
+ASK_AGAIN_ARM = "sonnet_medium"                                  # the names of ask_again() are its own, and it takes no others
 
 
 def daily_arm(today=None):
@@ -1260,8 +1263,8 @@ def refused_for_an_empty_figure(rep):
 
 def ask_again(drop=None):
     """The names in SITE/ask_again.json: reports whose forecast is asked again under the reader's present instructions, though the figures it was shown are the
-    same (operator 2026-12-24: a change of the instructions is asked again of the names it concerns, not of all). They wait with the method-stale names;
-    `drop` takes one off, once it was tried."""
+    same (operator 2026-12-24: a change of the instructions is asked again of the names it concerns, not of all). ASK_AGAIN_ARM's --stale-only worker takes
+    them and the other --stale-only workers leave them; `drop` takes one off, once that worker tried it."""
     p = SITE / "ask_again.json"
     names = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
     if drop in names:
@@ -1277,7 +1280,7 @@ def method_stale():
     if not decided():
         return set()
     current = {decided_value.DECIDED_VERSION, decided_financial.DECIDED_VERSION}
-    out = ask_again()
+    out = set()
     for p in ONDEMAND.glob("*.json") if ONDEMAND.exists() else []:
         d = json.loads(p.read_text(encoding="utf-8"))
         v = (d.get("decided") or {}).get("version")
@@ -1334,10 +1337,10 @@ def next_name():
     """(ticker, source, from_queue) claimed for this arm, or None: a queued request first (oldest first; from_queue True), then a name with
     a new filing (from_queue "filing", source its reason; an entry whose name was analysed since it was queued is dropped), then the next
     due list name (30 days old, or valued on a method version that is no longer current): gemini from the top of the list, any other arm from the bottom.
-    STALE_ONLY: the method-stale names only, those published as BUY first; requests, filings and list refreshes are left to the other workers.
+    STALE_ONLY: the method-stale names only (ASK_AGAIN_ARM: the ask_again names only), those published as BUY first; requests, filings and list refreshes are left to the other workers.
     The everyday worker leaves the method-stale names to GLM (leaves_stale_names)."""
     if STALE_ONLY:
-        names, stale = Q.list_names(), method_stale()
+        names, stale = Q.list_names(), ask_again() if ARM == ASK_AGAIN_ARM else method_stale() - ask_again()
         due = [t for t in (names if ARM in TOP_ARMS else reversed(names)) if t in stale] + sorted(stale - set(names) - set(Q.book_paths.operator_excluded()))
         buys = published_buys()
         for t in sorted(due, key=lambda t: t not in buys):         # the AI book trades on the BUY names: their corrections first (2026-12-22)
@@ -1546,7 +1549,8 @@ def work(max_names, do_publish):
                 Q.QUEUE = queue_file()
                 Q.pop(t)
             (CLAIMS / f"{t}.json").unlink(missing_ok=True)
-            ask_again(drop=t)
+            if home == ASK_AGAIN_ARM:
+                ask_again(drop=t)
             done += 1
             log(f"{t} {st}")
             if st == "ok":
