@@ -640,7 +640,7 @@ def analyze(t, source):
     nw = {"news": {"packet": read_packet, "cause": news_watch.cause_lines(news_read["warnings"])}} if news_read and use_decided else {}
     for seed in (() if why_reason else Q.SEEDS):
         STATE["label"] = f"{t}:value{seed}"
-        kept = {"stored": stored_reply(t, seed)} if q1_reused and source == "method_changed" and use_decided else {}
+        kept = {"stored": stored_reply(t, seed)} if q1_reused and source == "method_changed" and use_decided and t not in ask_again() else {}
         if use_decided:
             res = (decided_financial if n["family"] in decided_financial.FAMILIES else decided_value).value(packet, str(cik), str(n["sector"]), float(n["market_cap"] or 0), family=str(n["family"]), analysis=an, seed=seed, out_root=out_root, **ov, **nw, **kept)
         else:
@@ -1258,6 +1258,18 @@ def refused_for_an_empty_figure(rep):
     return False
 
 
+def ask_again(drop=None):
+    """The names in SITE/ask_again.json: reports whose forecast is asked again under the reader's present instructions, though the figures it was shown are the
+    same (operator 2026-12-24: a change of the instructions is asked again of the names it concerns, not of all). They wait with the method-stale names;
+    `drop` takes one off, once it was tried."""
+    p = SITE / "ask_again.json"
+    names = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+    if drop in names:
+        names.remove(drop)
+        p.write_text(json.dumps(names), encoding="utf-8")
+    return set(names)
+
+
 def method_stale():
     """Names whose report was valued by the decided method on a version that is no longer the current one (WO_NC10: a change of method re-values
     every name it touched through the worker, never by a hand-run batch), or was left without a value by a cause fixed since (FIXED_REFUSALS).
@@ -1265,7 +1277,7 @@ def method_stale():
     if not decided():
         return set()
     current = {decided_value.DECIDED_VERSION, decided_financial.DECIDED_VERSION}
-    out = set()
+    out = ask_again()
     for p in ONDEMAND.glob("*.json") if ONDEMAND.exists() else []:
         d = json.loads(p.read_text(encoding="utf-8"))
         v = (d.get("decided") or {}).get("version")
@@ -1534,6 +1546,7 @@ def work(max_names, do_publish):
                 Q.QUEUE = queue_file()
                 Q.pop(t)
             (CLAIMS / f"{t}.json").unlink(missing_ok=True)
+            ask_again(drop=t)
             done += 1
             log(f"{t} {st}")
             if st == "ok":

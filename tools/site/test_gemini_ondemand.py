@@ -335,6 +335,16 @@ def test_the_glm_arm_has_no_meter_and_answers_through_the_api(tmp_path, monkeypa
         G.set_arm("gemini")
 
 
+def test_a_name_on_the_ask_again_list_waits_with_the_stale_names_until_it_was_tried(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, "SITE", tmp_path)
+    monkeypatch.setattr(G, "ONDEMAND", tmp_path / "ondemand")
+    monkeypatch.setattr(G, "decided", lambda: True)
+    assert G.ask_again() == set() and G.ask_again(drop="AAA") == set() and G.method_stale() == set()
+    (tmp_path / "ask_again.json").write_text(json.dumps(["AAA", "BBB"]), encoding="utf-8")
+    assert G.method_stale() == {"AAA", "BBB"}
+    assert G.ask_again(drop="AAA") == {"BBB"} == G.method_stale() and G.ask_again(drop="AAA") == {"BBB"}
+
+
 def test_a_stale_only_worker_takes_only_method_stale_names(tmp_path, monkeypatch):
     monkeypatch.setattr(G, "ONDEMAND", tmp_path)
     monkeypatch.setattr(G, "CLAIMS", tmp_path / "claims")
