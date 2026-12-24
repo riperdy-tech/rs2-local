@@ -202,12 +202,26 @@ def reference_value(t, root, cap_mod, estimates, anchors, erp, today):
     return out.get("value"), ri["shares_default"]
 
 
+def earnings_above_revenue(estimates, shares):
+    """True when the vendor's own consensus earnings (EPS x shares) of the current or next fiscal year exceed its consensus revenue: the per-share
+    series is on another share basis (a reverse split it has not followed) or holds a one-time gain, and the levels method would value it as earned
+    for ever. 2026-12-24: one name of $0.06M of market value carried $2.1T of value that way and raised the premium from 5.45% to 5.70%."""
+    for key in ("0y", "+1y"):
+        rec = (estimates or {}).get(key) or {}
+        eps, rev = (rec.get("eps") or {}).get("avg"), (rec.get("revenue") or {}).get("avg")
+        if _num(eps) and _num(rev) and rev > 0 and eps * shares > rev:
+            return True
+    return False
+
+
 def select_members(constituents, estimates_of, mri_erp, value_at):
     """C: the aggregate's names that have consensus estimates, a positive share count and a reference value above 0 at MRI's
-    implied premium `mri_erp` (a name with no sector loading has no cost of equity and so no value). Fixed for the solve.
+    implied premium `mri_erp` (a name with no sector loading has no cost of equity and so no value), less the names whose
+    consensus earnings exceed their consensus revenue (`earnings_above_revenue`). Fixed for the solve.
     Returns (members, counts): members are {ticker, cap, shares, estimates}; counts say why the others are out (no names)."""
     members = []
-    counts = {"no_consensus_estimates": 0, "no_share_count": 0, "no_value_at_mri_premium": 0, "value_not_positive_at_mri_premium": 0}
+    counts = {"no_consensus_estimates": 0, "no_share_count": 0, "no_value_at_mri_premium": 0, "value_not_positive_at_mri_premium": 0,
+              "consensus_earnings_above_revenue": 0}
     for c in constituents:
         est = estimates_of(c["ticker"])
         if not est:
@@ -216,6 +230,9 @@ def select_members(constituents, estimates_of, mri_erp, value_at):
         v, shares = value_at(c["ticker"], est, mri_erp)
         if not (_num(shares) and shares > 0):
             counts["no_share_count"] += 1
+            continue
+        if earnings_above_revenue(est, shares):
+            counts["consensus_earnings_above_revenue"] += 1
             continue
         if v is None:
             counts["no_value_at_mri_premium"] += 1

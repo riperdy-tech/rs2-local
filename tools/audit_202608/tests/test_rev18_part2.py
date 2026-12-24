@@ -125,7 +125,7 @@ def test_members_are_the_names_with_estimates_a_share_count_and_a_positive_value
     members, counts = rc.select_members(constituents, est.get, 0.045, value_at)
     assert [m["ticker"] for m in members] == [names[0]["ticker"], names[5]["ticker"]]
     assert counts == {"no_consensus_estimates": 1, "no_share_count": 1, "no_value_at_mri_premium": 1,
-                      "value_not_positive_at_mri_premium": 1}
+                      "value_not_positive_at_mri_premium": 1, "consensus_earnings_above_revenue": 0}
 
 
 # ---- the aggregate: MRI's rules and amendment A1 ------------------------------------------------------------------------
