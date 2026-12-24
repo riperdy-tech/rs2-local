@@ -127,6 +127,7 @@ RETRY_REFUSED_HOURS = 24
 # A packet or pipeline error of this kind is the network or SEC, not the company: the stock keeps its earlier report (refusal). The sweep of
 # 2026-12-07 found 3 valued reports in 14 days (SEC timeouts and a 502) overwritten by a refusal and published as no call.
 TRANSIENT = re.compile(r"TimeoutError|timed out|status=None|status=5\d\d|IncompleteRead|ConnectionError|URLError|getaddrinfo|RemoteDisconnected")
+NO_MARKET_VALUE = "the screener's row holds no market value"        # a gap of the day's quotes, not the company: the earlier report is kept (2026-12-24: one was overwritten by a no call)
 FLOORS = ARMS[ARM]["floors"]
 SITE_FILES = ("public/data/gemini_c_overlay.json", "public/data/gemini_c_reports")
 STATE = {"label": ""}
@@ -556,6 +557,9 @@ def analyze(t, source):
     stop = stopped_trading(t, T)
     if stop:
         return refusal(t, source, T, stop)
+    prev = ONDEMAND / f"{t}.json"
+    if prev.exists() and json.loads(prev.read_text(encoding="utf-8")).get("valued") and not (FV.stocks_rows(commit).get(t) or {}).get("marketCap"):
+        return refusal(t, source, T, NO_MARKET_VALUE)
     r = subprocess.run([PY, "-m", "qwen_c.packet", "--ticker", t, "--T", T, "--commit", commit, "--verified-record", record,
                         "--screener-repo", str(Q.book_paths.screener_repo()), "--online", "--no-profile-ok", "--release-cap", str(CLOUD_RELEASE_CAP)], cwd=ROOT, capture_output=True, text=True,
                        encoding="utf-8", errors="replace")
@@ -677,15 +681,17 @@ def analyze(t, source):
 
 
 def refusal(t, source, T, why):
-    """Writes the stock's refusal, except that an error of the network or SEC (TRANSIENT) leaves a report that was read in place: it gets
-    `retry` {at, why} and is tried again in RETRY_REFUSED_HOURS (last_analysed), and an hour of such errors is told (alerts)."""
+    """Writes the stock's refusal, except that an error of the network or SEC (TRANSIENT) or a missing market value leaves a report that was read
+    in place: it gets `retry` {at, why} and is tried again in RETRY_REFUSED_HOURS (last_analysed, resting), and an hour of network errors is told (alerts)."""
     prev = ONDEMAND / f"{t}.json"
     old = json.loads(prev.read_text(encoding="utf-8")) if prev.exists() else None
-    if TRANSIENT.search(why) and old and old.get("analysis") != "not run":
+    network = TRANSIENT.search(why)
+    if (network or why == NO_MARKET_VALUE) and old and old.get("analysis") != "not run":
         _write_report({**old, "retry": {"at": T, "why": why}})
         log(f"{t} not read now ({why}); its report of {old['date']} is kept and tried again in {RETRY_REFUSED_HOURS} hours")
-        alerts.flag("sec_fetch", f"Site worker: SEC filings cannot be fetched ({why[:120]}); stocks keep their earlier reports meanwhile.",
-                    after=timedelta(hours=1))
+        if network:
+            alerts.flag("sec_fetch", f"Site worker: SEC filings cannot be fetched ({why[:120]}); stocks keep their earlier reports meanwhile.",
+                        after=timedelta(hours=1))
         return "kept"
     _write_report({"ticker": t, "date": T, "source": "screener list refresh" if source == "list" else f"new filing ({source})" if source.startswith("new_filing:") else f"news warning ({source})" if source.startswith("news:") else f"on request ({source})",
                    "based_on": None, "release_truncated": [],
@@ -1210,6 +1216,13 @@ def publish():
         qwen_site.LOCK.unlink(missing_ok=True)
 
 
+def resting(now=None):
+    """The names whose report was kept through an error less than RETRY_REFUSED_HOURS ago: not taken again before then (a stale-only worker took such a name at once, again and again)."""
+    since = ((now or datetime.now(timezone.utc)) - timedelta(hours=RETRY_REFUSED_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    reps = (json.loads(p.read_text(encoding="utf-8")) for p in (ONDEMAND.glob("*.json") if ONDEMAND.exists() else []))
+    return {d["ticker"] for d in reps if (d.get("retry") or {}).get("at", "") > since}
+
+
 def last_analysed():
     """{ticker: newest Gemini analysis date}; a refusal counts as RETRY_REFUSED_HOURS old-age less (retried the next day)."""
     out = {}
@@ -1340,7 +1353,7 @@ def next_name():
     STALE_ONLY: the method-stale names only (ASK_AGAIN_ARM: the ask_again names only), those published as BUY first; requests, filings and list refreshes are left to the other workers.
     The everyday worker leaves the method-stale names to GLM (leaves_stale_names)."""
     if STALE_ONLY:
-        names, stale = Q.list_names(), ask_again() if ARM == ASK_AGAIN_ARM else method_stale() - ask_again()
+        names, stale = Q.list_names(), (ask_again() if ARM == ASK_AGAIN_ARM else method_stale() - ask_again()) - resting()
         due = [t for t in (names if ARM in TOP_ARMS else reversed(names)) if t in stale] + sorted(stale - set(names) - set(Q.book_paths.operator_excluded()))
         buys = published_buys()
         for t in sorted(due, key=lambda t: t not in buys):         # the AI book trades on the BUY names: their corrections first (2026-12-22)
@@ -1359,7 +1372,7 @@ def next_name():
     cutoff = (datetime.now(timezone.utc) - timedelta(days=REFRESH_DAYS)).isoformat()
     seen = last_analysed()
     names = Q.list_names()
-    stale = set() if leaves_stale_names() else method_stale()
+    stale = set() if leaves_stale_names() else method_stale() - resting()
     for t in names if ARM in TOP_ARMS else reversed(names):
         if t in stale and claim(t):
             return t, "method_changed", False
@@ -1549,7 +1562,7 @@ def work(max_names, do_publish):
                 Q.QUEUE = queue_file()
                 Q.pop(t)
             (CLAIMS / f"{t}.json").unlink(missing_ok=True)
-            if home == ASK_AGAIN_ARM:
+            if home == ASK_AGAIN_ARM and st != "kept":
                 ask_again(drop=t)
             done += 1
             log(f"{t} {st}")

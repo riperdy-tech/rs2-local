@@ -51,6 +51,35 @@ def test_analyze_refuses_a_stopped_name_before_any_packet_or_call(tmp_path, monk
     assert "AAA" not in G.method_stale() or not G.decided()                         # a refused report is not re-valued by a method change
 
 
+def test_a_missing_market_value_keeps_the_valued_report_and_rests_the_name_for_a_day(tmp_path, monkeypatch):
+    import formation_value as FV
+    od = tmp_path / "ondemand"
+    od.mkdir()
+    for k, v in (("SITE", tmp_path), ("ONDEMAND", od), ("LOG", tmp_path / "worker.log"), ("CLAIMS", tmp_path / "claims"), ("STALE_ONLY", True), ("ARM", "glm")):
+        monkeypatch.setattr(G, k, v)
+    now = G.Q.now_z()
+    monkeypatch.setattr(G.Q, "verified_commit", lambda: ("c0ffee", "rec"))
+    monkeypatch.setattr(G.Q, "now_z", lambda: now)
+    monkeypatch.setattr(G, "stopped_trading", lambda t, when: None)
+    monkeypatch.setattr(FV, "stocks_rows", lambda c: {"AAA": {"marketCap": 0}, "NEW": {"marketCap": 0}})
+    (od / "AAA.json").write_text(json.dumps({"ticker": "AAA", "date": "2026-12-01T00:00:00Z", "valued": True, "analysis": "complete"}), encoding="utf-8")
+    monkeypatch.setattr(G.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("reached the packet")))
+    assert G.analyze("AAA", "method_changed") == "kept"
+    rep = json.loads((od / "AAA.json").read_text(encoding="utf-8"))
+    assert rep["valued"] is True and rep["retry"] == {"at": now, "why": G.NO_MARKET_VALUE}
+    monkeypatch.setattr(G, "method_stale", lambda: {"AAA"})
+    monkeypatch.setattr(G, "published_buys", lambda: set())
+    monkeypatch.setattr(G.Q, "list_names", lambda: ["AAA"])
+    monkeypatch.setattr(G.Q.book_paths, "operator_excluded", lambda: [])
+    assert G.next_name() is None and G.resting(G._dt(now) + G.timedelta(hours=25)) == set()       # not at once again; the next day it is
+    try:
+        G.analyze("NEW", "web")
+    except AssertionError as e:
+        assert "reached the packet" in str(e)                                          # no earlier value to keep: read as before
+    else:
+        raise AssertionError("a name without an earlier value is read as before")
+
+
 def test_the_daily_status_lists_stopped_names(tmp_path):
     d = tmp_path / "ondemand"
     d.mkdir()
