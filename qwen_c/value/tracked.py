@@ -1,0 +1,173 @@
+"""tracked.py - the operating valuation of the decided method with a debt that adds up, a tax rate that goes where such rates go, and other items that stay flat
+(operator and outside review 2026-12-24; evidence in stocks-workspace docs/VALUATION_CHECKLIST.md, Designs 2 and 3, scripts/valuation_checks). desk.py is untouched:
+the menu method values as before.
+
+What was wrong in the frame of desk.value_operating for this use: interest grew with revenue while the borrowing that pays for growth was counted as if it raised the
+return on equity, so the debt implied by the two never met; old cheap coupons were held for ever; the filed tax rate was held for ever.
+
+The equity flow of year t, everything in dollars:
+    P_t  operating profit after tax = (margin_t R_t + A_t - other - nci R_t)(1 - tau_t)       A_t amortization, its tax shield added apart; `other` = the
+                                       non-operating items besides interest and the minority share, flat in dollars for ever
+    I_t  net investment             = capex_t - D&A_t + w (R_t - R_t-1) in years 1 to 5; g_t+1 P_t / RONIC_t in the fade, with the gap between the two at year 5 fading out
+    D_t  debt                       = max(0, D_t-1 + delta I_t), also where I_t is negative: a release of capital repays its share of the debt
+    Flow_t = P_t - I_t + (D_t - D_t-1) - kd_t (1 - tau_t) (D_t-1 + D_t) / 2 - lease_t + tau_t A_t
+    kd_t moves in ten equal steps from the filed rate to rf + spread(coverage), and stays there. Coverage: operating profit of years 3 to 5 over the interest the
+         debt of those years costs at that very rate (a fixed point, from the Treasury yield up), so that cheap old coupons cannot make a deep debt look safe
+    tau_t moves in five equal steps from the base year's rate to `tau_long` (tax_long)
+    terminal: the year after the fade, growing at g_T for ever, less `other` flat for ever
+Real estate: capex is upkeep, and depreciation above it is no loss of capital (desk.py): it goes to equity whole and repays no debt; coverage counts it."""
+import functools
+import math
+
+from qwen_c.value import desk
+
+VERSION = "m3q.tracked.v1"     # v1 2026-12-24
+DeskRefusal = desk.DeskRefusal
+REFI_YEARS = 10                # how long until the whole debt has been refinanced
+TAX_YEARS = 5
+NO_DEBT_RATE = 0.02            # a debt that starts at 0 and grows: the rate above the Treasury until it is refinanced
+# Pretax interest coverage -> spread over the Treasury: Damodaran, ratings.xls, January 2026; companies of $5 billion of market value or more, and smaller ones.
+# Below the last line the spread is SPREAD_MAX (his B-): a weaker rating prices a default, which the low case holds already
+SPREAD_LARGE = ((8.5, .0040), (6.5, .0055), (5.5, .0070), (4.25, .0078), (3, .0089), (2.5, .0111), (2.25, .0138), (2, .0184), (1.75, .0275), (1.5, .0321))
+SPREAD_SMALL = ((12.5, .0040), (9.5, .0055), (7.5, .0070), (6, .0078), (4.5, .0089), (4, .0111), (3.5, .0138), (3, .0184), (2.5, .0275), (2, .0321))
+SPREAD_MAX, LARGE_CAP = .0509, 5e9
+# How much of a tax rate lasts (3,230 pairs of 1,089 companies from 2018 on, 3 and 5 years later, companies held out by fifths; check12_tax_fit.py): the weight on today's
+# rate is exp(-spread / TAX_DECAY), spread = the highest less the lowest of its last three yearly rates; the rest goes to TAX_LEVEL. The statutory rate the company
+# files, tried in the place of the level, missed by as much or more, also for companies whose statutory rate is not 21%
+TAX_DECAY, TAX_LEVEL = .15, .209
+TAX_WEIGHT_SHORT = {0: .15, 1: .15, 2: .35}      # fewer than three usable years, fitted the same way (0: not measured, as 1)
+TAX_MAX_FITTED = .60                             # a rate above every rate of that history is kept
+TAX_MIN_MARGIN = .03                             # a year whose pretax profit is under this share of sales gives no usable rate
+TONNAGE_SIC = (4400, 4412)                       # shipping: taxed by the ship's tonnage
+
+
+def spread(coverage, market_cap):
+    table = SPREAD_LARGE if (market_cap or 0) >= LARGE_CAP else SPREAD_SMALL
+    return next((s for c, s in table if coverage > c), SPREAD_MAX)
+
+
+def tax_long(tau, revenue, pretax, tax, fy0, *, own_law=False):
+    """(the tax rate reached after TAX_YEARS years, the record of it). revenue, pretax, tax: {fiscal year end: filed value}; own_law: real estate or shipping."""
+    ends = [e for e in sorted(set(revenue) & set(pretax) & set(tax)) if e <= fy0 and fy0[:4].isdigit() and int(fy0[:4]) - int(e[:4]) <= 2][-3:]
+    rates = [min(.8, max(-.2, tax[e] / pretax[e])) for e in ends if pretax[e] > TAX_MIN_MARGIN * revenue[e] > 0]
+    gap = max(rates) - min(rates) if len(rates) == 3 else None
+    if own_law or tau > TAX_MAX_FITTED:
+        w, why = 1.0, "own_law" if own_law else "outside_history"
+    elif gap is not None:
+        w, why = math.exp(-gap / TAX_DECAY), "three_years"
+    else:
+        w, why = TAX_WEIGHT_SHORT[len(rates)], "short_history"
+    return w * tau + (1 - w) * TAX_LEVEL, {"from": tau, "to": w * tau + (1 - w) * TAX_LEVEL, "weight": w, "basis": why, "yearly_rates": rates, "spread": gap}
+
+
+@functools.lru_cache(maxsize=4096)
+def _fit(da0, gross, net, prior):
+    return desk.vintages_fit({"da_org_0": da0, "gross": gross, "net": net, "gross_prior": prior})
+
+
+def _da_path(rev, capex, d_ratio, ppe):
+    """desk.da_org_path for years 1 to 5, the fit of the vintages kept between calls (one company is valued some hundred times)."""
+    if not ppe or not (ppe["da_org_0"] > 0 and ppe["gross"] > 0 and ppe["gross_prior"] > 0):
+        return desk.da_org_path(5, rev, capex, d_ratio, ppe)
+    life, _, vint = _fit(ppe["da_org_0"], ppe["gross"], ppe["net"], ppe["gross_prior"])
+    flat = ppe.get("amort_flat", 0.0)
+    return [sum(c / life for a, c in enumerate(vint) if a + t <= life) + sum(capex[j - 1] / life for j in range(1, t) if 0 < t - j <= life) + flat
+            for t in range(1, 6)], ppe.get("rule") or "vintages"
+
+
+def value(d):
+    """d: revenue R_0..R_5, op_margin 1..5, op_margin_long, capex 1..5, d_ratio, ppe, w, p_ratio, rou_ratio, amort_schedule, amort_thereafter, other, nci (share of
+    revenue), interest0, kd (or None), delta, tau, tau_long, rf (or None), market_cap, r, g_T, F, ronic0, ronic_T, shares, excess_cash, stub_days, mid_year, real_estate.
+    Returns the value per share and the schedule, in desk.value_operating's names where the two share a thing."""
+    R, m, cx, F = [float(x) for x in d["revenue"]], [float(x) for x in d["op_margin"]], [float(x) for x in d["capex"]], int(d["F"])
+    r, gT, delta, tau, tau_l = (float(d[k]) for k in ("r", "g_T", "delta", "tau", "tau_long"))
+    rf = d.get("rf")                                           # None: no Treasury yield on record, the debt keeps its filed rate
+    if len(R) != 6 or len(m) != 5 or len(cx) != 5:
+        raise DeskRefusal("input_shape", "revenue needs 6 values, op_margin and capex 5")
+    if F < 1 or not (0 <= delta < 1 and 0 <= tau < 1 and 0 <= tau_l < 1):
+        raise DeskRefusal("input_invalid", "F must be at least 1, delta and the tax rates in [0, 1)")
+    if not r > gT:
+        raise DeskRefusal("rate_not_above_terminal_growth", f"r = {r} must exceed g_T = {gT}")
+    if not (d["ronic0"] > 0 and d["ronic_T"] > 0):
+        raise DeskRefusal("ronic_not_positive", "RONIC_0 and RONIC_T must be positive")
+    if not d["ronic_T"] > gT:
+        raise DeskRefusal("ronic_not_above_growth", f"the long-run return {d['ronic_T']:.6g} does not exceed g_T {gT}")
+    if not d["shares"] > 0:
+        raise DeskRefusal("shares_unavailable", "a positive share count is required")
+    if not 0 <= d["stub_days"] <= 800:
+        raise DeskRefusal("input_invalid", "stub_days (fiscal-year end to T) must be in [0, 800]")
+    n, re, other, nci, w = 5 + F, bool(d.get("real_estate")), float(d["other"]), float(d["nci"]), float(d["w"])
+    A, left = desk.amortization_path(d["amort_schedule"], d["amort_thereafter"], n)
+    da, da_rule = _da_path(R, cx, float(d["d_ratio"]), d.get("ppe"))
+    lease = float(d["p_ratio"]) - float(d["rou_ratio"])
+    tau_t = lambda t: tau + (tau_l - tau) * min(1.0, t / TAX_YEARS)                                     # noqa: E731
+    pre = [m[t - 1] * R[t] + A[t - 1] - other - nci * R[t] for t in range(1, 6)]                        # operating profit before interest and tax, amortization added back
+    keep = [max(0.0, da[t] - cx[t]) if re else 0.0 for t in range(5)]                                   # real estate: depreciation above upkeep
+    net = [cx[t - 1] - da[t - 1] + w * (R[t] - R[t - 1]) for t in range(1, 6)]
+    inv = [x + k for x, k in zip(net, keep)]                                                            # what debt helps to pay for
+    # the debt and its price
+    kd0 = float(d["kd"]) if d.get("kd") and d["kd"] > 0 else (r if rf is None else rf + NO_DEBT_RATE)
+    debt = [float(d["interest0"]) / kd0]
+    for x in inv:
+        debt.append(max(0.0, debt[-1] + delta * x))
+    owed, profit, kd1 = (debt[2] / 2 + debt[3] + debt[4] + debt[5] / 2) / 3, sum(pre[t] + (da[t] if re else 0.0) for t in (2, 3, 4)) / 3, kd0
+    if rf is not None and d["interest0"] > 0 and owed > 0:
+        kd1 = rf
+        for _ in range(30):
+            kd1 = rf + spread(profit / (kd1 * owed), d.get("market_cap"))
+    kd_t = lambda t: kd0 + (kd1 - kd0) * min(1.0, t / REFI_YEARS)                                       # noqa: E731
+    # years 1 to 5
+    P = [pre[t - 1] * (1 - tau_t(t)) for t in range(1, 6)]
+    flows = [P[t - 1] - net[t - 1] + debt[t] - debt[t - 1] - kd_t(t) * (1 - tau_t(t)) * (debt[t - 1] + debt[t]) / 2 - lease * R[t] + tau_t(t) * A[t - 1] for t in range(1, 6)]
+    # the fade: growth, margin and return move to their long-run figures; the year-5 gap between the investment above and g P / RONIC fades out
+    g5 = R[5] / R[4] - 1
+    g = lambda t: gT if t > n else g5 + (gT - g5) * (t - 5) / F                                         # noqa: E731
+    gap = (inv[4] - g(6) * P[4] / desk.ronic_at(d["ronic0"], d["ronic_T"], 0.0)) / R[5]
+    k5, m5, mL = keep[4] / R[5], m[4] + A[4] / R[5], float(d["op_margin_long"])
+    rt, dt = R[5], debt[5]
+    for t in range(6, n + 1):
+        s = (t - 5) / F
+        rt *= 1 + g(t)
+        p = (rt * (m5 + (mL - m5) * s - nci) - other) * (1 - tau_t(t))
+        i = g(t + 1) * p / desk.ronic_at(d["ronic0"], d["ronic_T"], s) + gap * (1 - s) * rt
+        new = max(0.0, dt + delta * i)
+        flows.append(p - i + k5 * rt + new - dt - kd_t(t) * (1 - tau_t(t)) * (dt + new) / 2 - lease * (1 - s) * rt + tau_t(t) * A[t - 1])
+        P.append(p)
+        dt = new
+        debt.append(new)
+    # for ever after
+    r1 = rt * (1 + gT)
+    p1 = r1 * (mL - nci) * (1 - tau_l)
+    grows = p1 * (1 - gT / d["ronic_T"]) + k5 * r1 + gT * dt - kd1 * (1 - tau_l) * dt * (1 + gT / 2)                 # the refinanced rate, never the filed one
+    tv = grows / (r - gT) - other * (1 - tau_l) / r
+    disc = [(1 + r) ** -t for t in range(1, n + 1)]
+    pv5, pvf, tv_pv = sum(f * q for f, q in zip(flows[:5], disc)), sum(f * q for f, q in zip(flows[5:], disc[5:])), tv * disc[-1]
+    shield = desk.shield_after(left, A[-1] if A else 0.0, tau_l, r, n)
+    equity, factor = pv5 + pvf + tv_pv + shield, (1 + r) ** desk.roll_years(d)
+    return {"route": "operating", "desk": VERSION, "da_rule": da_rule, "pv_levels": pv5, "pv_flows": pvf, "tv": tv, "tv_pv": tv_pv, "shield_after_n_pv": shield, "equity_value": equity,
+            "rollforward_factor": factor, "flows_all": flows, "x_all": P, "da_path": da, "amort_path": A, "depreciation_kept": keep, "depreciation_kept_rate": k5, "wedge_rate_5": gap,
+            "seam_ratio": flows[5] / flows[4] if flows[4] else None, "n_years": n, "levels_years": 5, "debt": debt, "kd_from": kd0, "kd_to": kd1,
+            "coverage": profit / (kd1 * owed) if owed > 0 and kd1 > 0 else None, "tau_from": tau, "tau_to": tau_l,
+            "value_per_share": (equity * factor + float(d["excess_cash"])) / float(d["shares"])}
+
+
+def recompute(d, v):
+    """V1 of this frame: the value again as (the business without debt) less (what the lenders get, at the shareholders' rate), from the schedule alone."""
+    r, n, debt, R0 = d["r"], v["n_years"], v["debt"], d["revenue"]
+    tau_t = lambda t: d["tau"] + (d["tau_long"] - d["tau"]) * min(1.0, t / TAX_YEARS)                    # noqa: E731
+    kd_t = lambda t: v["kd_from"] + (v["kd_to"] - v["kd_from"]) * min(1.0, t / REFI_YEARS)                # noqa: E731
+    lenders = [kd_t(t) * (1 - tau_t(t)) * (debt[t - 1] + debt[t]) / 2 - (debt[t] - debt[t - 1]) for t in range(1, n + 1)]
+    after = (v["kd_to"] * (1 - d["tau_long"]) * debt[n] * (1 + d["g_T"] / 2) - d["g_T"] * debt[n]) / (r - d["g_T"]) / (1 + r) ** n
+    pv = sum((f + x) / (1 + r) ** t for t, (f, x) in enumerate(zip(v["flows_all"], lenders), 1)) + v["tv_pv"] + after + v["shield_after_n_pv"]
+    out = ((pv - sum(x / (1 + r) ** t for t, x in enumerate(lenders, 1)) - after) * v["rollforward_factor"] + d["excess_cash"]) / d["shares"]
+    ok = lambda a, c: abs(a - c) <= 1e-9 * max(1.0, abs(a), abs(c))                                       # noqa: E731
+    for t in range(1, 6):                                                                                 # the unlevered flow of each of the first five years from the inputs
+        a, da, cx = v["amort_path"][t - 1], v["da_path"][t - 1], d["capex"][t - 1]
+        u = (d["op_margin"][t - 1] * R0[t] - d["other"] - d["nci"] * R0[t]) * (1 - tau_t(t)) + a - (cx - da) - d["w"] * (R0[t] - R0[t - 1]) - (d["p_ratio"] - d["rou_ratio"]) * R0[t]
+        if not ok(u, v["flows_all"][t - 1] + lenders[t - 1]):
+            raise AssertionError(f"V1: the year-{t} flow before debt {v['flows_all'][t - 1] + lenders[t - 1]} != {u} recomputed")
+        want = max(0.0, debt[t - 1] + d["delta"] * (cx - da + d["w"] * (R0[t] - R0[t - 1]) + (max(0.0, da - cx) if d.get("real_estate") else 0.0)))
+        if not ok(want, debt[t]):
+            raise AssertionError(f"V1: the year-{t} debt {debt[t]} != {want} recomputed")
+    if min(debt) < 0 or not ok(out, v["value_per_share"]):
+        raise AssertionError(f"V1: value per share {v['value_per_share']} != {out} recomputed, or a debt under 0")

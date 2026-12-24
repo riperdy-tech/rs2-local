@@ -1,0 +1,104 @@
+"""tracked.py: the debt that adds up, its refinancing, the tax path and the flat other items (operator and outside review 2026-12-24). Synthetic numbers only."""
+import math
+
+import pytest
+
+from qwen_c.value import desk, tracked as T
+
+R0, G = 100.0, 0.05
+
+
+def d(**over):
+    rev = [R0 * (1 + G) ** t for t in range(6)]
+    x = {"revenue": rev, "op_margin": [0.15] * 5, "op_margin_long": 0.14, "capex": [0.06 * v for v in rev[1:]], "d_ratio": 0.04, "ppe": None, "w": 0.10, "p_ratio": 0.0, "rou_ratio": 0.0,
+         "amort_schedule": [2.0, 1.0], "amort_thereafter": 0.0, "other": 0.0, "nci": 0.0, "interest0": 2.0, "kd": 0.04, "delta": 0.3, "tau": 0.25, "tau_long": 0.21, "rf": 0.045,
+         "market_cap": 1e9, "r": 0.09, "g_T": 0.03, "F": 8, "ronic0": 0.20, "ronic_T": 0.13, "shares": 10.0, "excess_cash": 5.0, "stub_days": 100, "real_estate": False, "mid_year": True}
+    return dict(x, **over)
+
+
+def run(**over):
+    x = d(**over)
+    v = T.value(x)
+    T.recompute(x, v)
+    return v
+
+
+def test_interest_is_paid_on_what_is_owed_and_debt_grows_by_its_share_of_the_investment():
+    v = run()
+    x = d()
+    assert v["debt"][0] == pytest.approx(2.0 / 0.04)
+    net = [x["capex"][t] - v["da_path"][t] + 0.10 * (x["revenue"][t + 1] - x["revenue"][t]) for t in range(5)]
+    for t in range(5):
+        assert v["debt"][t + 1] - v["debt"][t] == pytest.approx(0.3 * net[t])
+    t, kd, tau = 1, v["kd_from"] + (v["kd_to"] - v["kd_from"]) / 10, 0.25 - 0.04 / 5
+    want = (0.15 * x["revenue"][1] + 2.0) * (1 - tau) - net[0] + v["debt"][1] - v["debt"][0] - kd * (1 - tau) * (v["debt"][0] + v["debt"][1]) / 2 + tau * 2.0
+    assert v["flows_all"][0] == pytest.approx(want)
+
+
+def test_a_release_of_capital_repays_debt_and_debt_never_goes_under_zero():
+    v = run(capex=[1.0] * 5)
+    assert v["debt"][5] < v["debt"][1] < v["debt"][0]
+    assert min(run(capex=[0.0] * 5, delta=0.95, d_ratio=0.2)["debt"]) == 0.0
+
+
+def test_the_new_rate_comes_from_the_coverage_at_that_rate_so_a_cheap_old_coupon_cannot_make_a_deep_debt_look_safe():
+    safe, deep = run(), run(interest0=9.0, kd=0.02)                     # 450 of debt on about 17 of operating profit
+    assert safe["kd_to"] == pytest.approx(0.045 + T.spread(safe["coverage"], 1e9)) and safe["coverage"] > 5
+    assert deep["kd_to"] == pytest.approx(0.045 + T.SPREAD_MAX) and deep["coverage"] < 1
+    assert T.spread(3.2, 6e9) == .0089 and T.spread(3.2, 4e9) == .0184   # a small company pays more for the same coverage
+
+
+def test_no_debt_and_no_growth_of_it_is_the_menus_own_arithmetic():
+    x = d(interest0=0.0, delta=0.0, tau_long=0.25)
+    v = T.value(x)
+    T.recompute(x, v)
+    one = 1 - 0.25
+    m = desk.value_operating({"H": 0, "revenue": x["revenue"], "margin": [(0.15 * x["revenue"][t] + a) * one / x["revenue"][t] for t, a in enumerate((2.0, 1.0, 0.0, 0.0, 0.0), 1)], "m_long": 0.14 * one, "capex": x["capex"], "d_ratio": 0.04, "ppe": None, "w": 0.10, "p_ratio": 0.0,
+                              "rou_ratio": 0.0, "amort_schedule": [2.0, 1.0], "amort_thereafter": 0.0, "delta": 0.0, "kd": 0.04, "tau": 0.25, "r": 0.09, "g_T": 0.03, "F": 8, "ronic0": 0.20,
+                              "ronic_T": 0.13, "shares": 10.0, "excess_cash": 5.0, "stub_days": 100, "real_estate": False, "mid_year": True})
+    assert v["value_per_share"] == pytest.approx(m["value_per_share"], rel=1e-12)
+
+
+def test_other_items_stay_flat_in_dollars_for_ever():
+    a, b = run(interest0=0.0, delta=0.0), run(interest0=0.0, delta=0.0, other=1.0)        # without debt: what is left is the item itself
+    n, r = a["n_years"], 0.09
+    grown = [1.0 * (1 - (0.25 - 0.04 * min(1.0, t / 5))) for t in range(1, n + 1)]
+    flat = sum(x / (1 + r) ** t for t, x in enumerate(grown[:5], 1))
+    assert b["pv_levels"] == pytest.approx(a["pv_levels"] - flat)
+    assert a["tv"] - b["tv"] == pytest.approx(0.79 / r)                  # not 0.79 / (r - g)
+
+
+def test_a_negative_debt_or_a_broken_schedule_is_an_engine_defect():
+    x, v = d(), T.value(d())
+    for bad in (dict(v, value_per_share=v["value_per_share"] * 1.001), dict(v, debt=[v["debt"][0]] + [y * 1.01 for y in v["debt"][1:]]), dict(v, flows_all=[v["flows_all"][0] + 1] + v["flows_all"][1:])):
+        with pytest.raises(AssertionError):
+            T.recompute(x, bad)
+
+
+@pytest.mark.parametrize("over,code", [({"g_T": 0.09}, "rate_not_above_terminal_growth"), ({"ronic_T": 0.03}, "ronic_not_above_growth"), ({"shares": 0}, "shares_unavailable"), ({"F": 0}, "input_invalid")])
+def test_refusals(over, code):
+    with pytest.raises(T.DeskRefusal) as e:
+        T.value(d(**over))
+    assert e.value.code == code
+
+
+ENDS = ["2023-12-31", "2024-12-31", "2025-12-31"]
+
+
+def rates(*xs, pre=10.0):
+    return {e: 100.0 for e in ENDS}, {e: pre for e in ENDS}, {e: pre * x for e, x in zip(ENDS, xs) if x is not None}
+
+
+def test_a_steady_tax_rate_lasts_and_one_that_jumps_goes_to_the_level():
+    to, rec = T.tax_long(0.12, *rates(0.12, 0.12, 0.12), "2025-12-31")
+    assert to == pytest.approx(0.12) and rec["weight"] == 1.0
+    to, rec = T.tax_long(0.05, *rates(0.05, 0.20, 0.35), "2025-12-31")
+    w = math.exp(-0.30 / 0.15)
+    assert to == pytest.approx(w * 0.05 + (1 - w) * 0.209) and rec["basis"] == "three_years"
+
+
+def test_a_short_or_thin_tax_record_a_tax_law_of_its_own_and_a_rate_outside_the_history():
+    assert T.tax_long(0.10, *rates(None, 0.1, 0.1), "2025-12-31")[1]["weight"] == 0.35
+    assert T.tax_long(0.10, *rates(0.1, 0.1, 0.1, pre=1.0), "2025-12-31")[1]["weight"] == 0.15      # a pretax margin of 1%: its rates say nothing
+    assert T.tax_long(0.02, *rates(0.0, 0.3, 0.1), "2025-12-31", own_law=True)[0] == 0.02
+    assert T.tax_long(0.70, *rates(0.7, 0.3, 0.1), "2025-12-31")[0] == 0.70

@@ -7,7 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import alerts  # noqa: E402
-from qwen_c.value import distributions  # noqa: E402
+from qwen_c.value import distributions, tracked  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -27,10 +27,16 @@ def _v39_steps_apart(tmp_path, monkeypatch, request):
     monkeypatch.setattr(distributions, "yahoo_dividends", lambda symbol: [])
     if request.node.get_closest_marker("net_cash") is None:
         monkeypatch.setattr(decided_value, "net_cash", lambda b, r: (b, r))
+    if request.node.get_closest_marker("tracked") is None:         # the hand calculations keep the filed tax rate and the filed cost of debt; test_tracked.py moves both
+        real, check = tracked.value, tracked.recompute
+        still = lambda d: dict(d, rf=None, tau_long=d["tau"])  # noqa: E731
+        monkeypatch.setattr(tracked, "value", lambda d: real(still(d)))
+        monkeypatch.setattr(tracked, "recompute", lambda d, v: check(still(d), v))
     if request.node.get_closest_marker("dividends") is None:
         monkeypatch.setattr(distributions, "paid_since", lambda symbol, fy0, T, *, online: ({"per_share": 0.0, "payments": [], "from": fy0, "to": str(T.date())}, None))
 
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "net_cash: the test runs decided_value.net_cash itself")
+    config.addinivalue_line("markers", "tracked: the test runs tracked.value with its refinancing and its tax path")
     config.addinivalue_line("markers", "dividends: the test runs distributions.paid_since itself")

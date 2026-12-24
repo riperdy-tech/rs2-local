@@ -107,10 +107,11 @@ def run(tmp_path, packet, seed=1000, family="operating", **k):
 
 def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
-    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "23d50b7592d17a42f79a5b2f1e5272ea90dbfcc534a15351025c32624cd67964"
+    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "f0f47cb4362ff2480934cb798dc3fd6e8c0b48f29078f5839bcd093db5cfc41e"
     assert "1 in 4 chance of being undershot" in D.TASK and "1 in 4 chance of being overshot" in D.TASK and "Do not quote the PRIOR READ" in D.TASK
-    assert D.METHOD == "decided.v1" and D.DECIDED_VERSION.startswith("decided.v3")        # WO_NC10a: the label stays, the prompt version moves
+    assert D.METHOD == "decided.v1" and D.DECIDED_VERSION.startswith("decided.v4")        # WO_NC10a: the label stays, the prompt version moves
     assert "cash_not_free" in D.TASK and "non_operating_recurring" in D.TASK and "tax_rate_representative" in D.TASK and "debt_level_representative" in D.TASK
+    assert "organic growth only" in D.TASK and "neither bought nor sold businesses: ordinary companies 3.5%" in D.BASE_RATES and "counted up to their last report" in D.BASE_RATES      # v4.0
     assert "since_base_year" in D.TASK and "you neither leave an acquisition out of your inputs nor lower them for its cost" in D.TASK        # WO_NC10a
 
 
@@ -143,7 +144,7 @@ def test_a_record_with_no_operating_income_uses_pretax_plus_interest_and_says_so
 
 def test_the_menus_own_numbers_through_the_numeric_route_give_the_menus_value():
     f = C.facts()
-    b = dict(inputs.base(f, market_cap=180e6, bill_rate=0.04), stub_days=0, g_anchor=0.03)
+    b = dict(inputs.base(f, market_cap=180e6, bill_rate=0.04), stub_days=0, g_anchor=0.03, delta=0.0, k0=0.0, k0_interest=0.0, k0_nci=0.0)      # no debt and nothing held in dollars: the one case in which the two engines are the same arithmetic
     bar = forecast.record_bar(b["record"]["op_margin"])
     m = menu.menus(b, bar, C.R, "operating")
     nb = menu.neutral_base("operating", m)
@@ -165,12 +166,15 @@ def test_a_valid_reply_is_valued_at_base_bear_and_bull_and_nothing_the_read_gave
     res = run(tmp_path, packet)
     inp, rng = reply()["inputs"], reply()["ranges"]
     assert res["status"] == "ok" and len(sent) == 1 and res["versions"]["method"] == "decided.v1" and res["checks"]["prob"] == checks.PROB
-    assert res["cost_of_equity"] == C.R and {k: v for k, v in res["base"].items() if k != "capital"} == b and res["seed"] == 1000 and res["checked_attempt"] == 1 and res["authority"] == "diagnostic_only"
+    assert res["cost_of_equity"] == C.R and {k: v for k, v in res["base"].items() if k not in ("capital", "range_key")} == b and res["seed"] == 1000 and res["checked_attempt"] == 1 and res["authority"] == "diagnostic_only"
     assert prepared[0]["family"] == "operating" and prepared[0]["online"] is False
     v = res["values"]
     bear_in = dict(inp, rev_growth=[g + (0.02 - 0.04) for g in inp["rev_growth"]], long_run_op_margin=0.10, terminal_growth=0.02)      # the year-3 growth becomes the bound
     bull_in = dict(inp, rev_growth=[g + (0.07 - 0.04) for g in inp["rev_growth"]], long_run_op_margin=0.16, terminal_growth=0.035)
-    assert v["base"] == D.value_inputs(b, C.R, inp)[0] and v["bear"] == D.value_inputs(b, C.R, bear_in)[0] and v["bull"] == D.value_inputs(b, C.R, bull_in)[0]
+    assert v["base"] == D.value_inputs(b, C.R, inp)[0]
+    dist = res["decided"]["distribution"]                                       # low and high: a quarter of the similar cases below and above, not the read's three ends at once
+    assert v["bear"] == pytest.approx(dist["grid"][25], rel=1e-5) and v["bull"] == pytest.approx(dist["grid"][75], rel=1e-5) and len(dist["grid"]) == 101
+    assert D.values(res["base"], C.R, inp, rng)[0] == v                         # nothing is drawn at random
     assert v["bear"] < v["base"] < v["bull"]
     d = res["decided"]
     assert d["inputs"] == inp and d["ranges"] == rng and res["inputs"] == reply() and d["scenarios"]["bear"]["rev_growth"] == pytest.approx(bear_in["rev_growth"])
@@ -183,10 +187,11 @@ def test_a_valid_reply_is_valued_at_base_bear_and_bull_and_nothing_the_read_gave
     assert json.loads(path.read_text(encoding="utf-8"))["values"] == v and (path.parent / "raw" / "attempt_1.json").exists()
 
 
-def test_a_range_equal_to_the_input_gives_one_value(tmp_path, monkeypatch):
+def test_a_read_that_gives_no_width_still_gets_the_width_of_the_similar_cases(tmp_path, monkeypatch):
     packet, *_ = arrange(tmp_path, monkeypatch, [reply(**{"ranges.long_run_op_margin": [0.13, 0.13], "ranges.rev_growth_y3": [0.04, 0.04], "ranges.terminal_growth": [0.03, 0.03]})])
     v = run(tmp_path, packet)["values"]
-    assert v["bear"] == v["base"] == v["bull"]
+    wide = run(tmp_path / "b", arrange(tmp_path, monkeypatch, [reply()])[0])["values"]
+    assert wide["bear"] < v["bear"] < v["base"] < v["bull"] < wide["bull"]
 
 
 def test_the_quote_of_the_record_and_of_an_item_are_checked_word_for_word(tmp_path, monkeypatch):
@@ -275,7 +280,7 @@ def test_a_desk_refusal_goes_back_to_the_model_like_any_other_problem(tmp_path, 
 
 def test_an_engine_defect_is_recorded_not_raised_and_not_retried(tmp_path, monkeypatch):
     packet, b, bar, sent, _ = arrange(tmp_path, monkeypatch, [reply(), reply()])
-    monkeypatch.setattr(D.checks, "_recompute", lambda *a, **k: (_ for _ in ()).throw(AssertionError("V1: broken")))
+    monkeypatch.setattr(D.tracked, "recompute", lambda *a, **k: (_ for _ in ()).throw(AssertionError("V1: broken")))
     res = run(tmp_path, packet)
     assert res["status"] == "engine_defect" and res["reason"] == "engine_defect" and "V1: broken" in res["detail"] and len(sent) == 1 and "values" not in res
 
@@ -409,11 +414,12 @@ def test_the_report_row_is_the_mean_of_the_two_runs_each_runs_base_is_kept_and_t
     d = rep["decided"]
     assert d["run_gap"] == pytest.approx(abs(a["base"] - c["base"]) / ((abs(a["base"]) + abs(c["base"])) / 2)) and 0 < d["run_gap"] < 1
     assert set(d) == {"version", "method", "runs", "run_gap", "situation_unclear", "flags", "value_at_old_defaults", "old_defaults_inputs",
-                      "rate", "rate_band"}                                   # B1 (2026-12-08): the rate's legs and the value at +-1 point
+                      "rate", "rate_band", "distributions"}                                   # B1 (2026-12-08): the rate's legs and the value at +-1 point
     assert set(d["runs"]) == {"1000", "3000"} and d["runs"]["1000"]["values"] == a and d["runs"]["3000"]["inputs"]["long_run_op_margin"] == 0.12
     assert set(d["runs"]["1000"]) >= {"situation", "inputs", "ranges", "reasons", "risks", "confidence", "flags", "scenarios", "values"}
     assert d["situation_unclear"] is False and d["method"] == "decided.v1" and d["flags"][0].startswith("run 1000: ")
     assert d["value_at_old_defaults"] == rs["1000"]["decided"]["value_at_old_defaults"]
+    assert len(d["distributions"]) == 2 and "distribution" not in d["runs"]["1000"]
     json.dumps(rep)                                                                      # the report is plain JSON
 
 
@@ -675,11 +681,10 @@ def test_cash_not_free_reduces_excess_cash_and_returns_its_interest_to_the_earni
     hb = hand_base(b, excess_cash=4.5e6, k0=3.18e6, x0=10.256e6, w=b["w"] + 2.5e6 / b["R0"])
     inp, rng = reply()["inputs"], reply()["ranges"]
     assert res["values"]["base"] == pytest.approx(D.value_inputs(hb, C.R, inp)[0], rel=1e-12)
-    assert res["values"]["bear"] == pytest.approx(D.value_inputs(hb, C.R, D.scenario_inputs(inp, rng, 0))[0], rel=1e-12)
-    assert res["values"]["bull"] == pytest.approx(D.value_inputs(hb, C.R, D.scenario_inputs(inp, rng, 1))[0], rel=1e-12)
+    assert res["values"] == pytest.approx(D.values(dict(hb, range_key=res["base"]["range_key"]), C.R, inp, rng)[0], rel=1e-12)
     assert res["values"]["base"] != D.value_inputs(b, C.R, inp)[0]
     # the pinned base is stored unchanged, the reference value is on the unadjusted base
-    assert {k: v for k, v in res["base"].items() if k != "capital"} == b and res["decided"]["value_at_old_defaults"] == D.old_defaults(b, bar, C.R)[0]
+    assert {k: v for k, v in res["base"].items() if k not in ("capital", "range_key")} == b and res["decided"]["value_at_old_defaults"] == D.old_defaults(b, bar, C.R)[0]
     # the bridge stays exact: the base-year operating margin bridges to the adjusted x0
     ab, adj = D.adjust_base(b, a["cash_not_free"], 0.0)
     assert inputs.bridge_x_margin(ab, [b["op_margin0"]], [b["R0"]])[0] * b["R0"] == pytest.approx(ab["x0"], rel=1e-12) and ab["m0"] == pytest.approx(ab["x0"] / b["R0"])
@@ -881,10 +886,9 @@ def test_each_event_from_the_xbrl_is_taken_off_the_excess_cash_and_the_arithmeti
     hb = hand_base(b, excess_cash=3.4e6)
     inp, rng = reply()["inputs"], reply()["ranges"]
     assert res["values"]["base"] == pytest.approx(D.value_inputs(hb, C.R, inp)[0], rel=1e-12)
-    assert res["values"]["bear"] == pytest.approx(D.value_inputs(hb, C.R, D.scenario_inputs(inp, rng, 0))[0], rel=1e-12)
-    assert res["values"]["bull"] == pytest.approx(D.value_inputs(hb, C.R, D.scenario_inputs(inp, rng, 1))[0], rel=1e-12)
+    assert res["values"] == pytest.approx(D.values(dict(hb, range_key=res["base"]["range_key"]), C.R, inp, rng)[0], rel=1e-12)
     assert res["values"]["base"] == pytest.approx(D.value_inputs(b, C.R, inp)[0] - 3.6e6 / b["shares"], rel=1e-12)       # value / share = (equity x factor + excess cash) / shares
-    assert {k: v for k, v in res["base"].items() if k != "capital"} == b and res["decided"]["value_at_old_defaults"] == D.old_defaults(b, bar, C.R)[0]                 # pinned base stored; the reference stays unadjusted
+    assert {k: v for k, v in res["base"].items() if k not in ("capital", "range_key")} == b and res["decided"]["value_at_old_defaults"] == D.old_defaults(b, bar, C.R)[0]                 # pinned base stored; the reference stays unadjusted
     ad = res["decided"]["adjustments"]
     assert ad["k0_after"] == b["k0"] and ad["x0_after"] == b["x0"]                                                       # no flow moved
 
@@ -994,7 +998,7 @@ def test_the_interim_share_count_replaces_the_base_count_only_above_1_percent_an
     big, b, *_ = ev_run(tmp_path, monkeypatch, [reply()], code=xb({}, shares=10.2e6), pk=PK)
     ce = ce_of(big)
     assert ce["shares"]["replaced"] is True and ce["shares"]["after"] == 10.2e6 and "shares_from_latest_interim" in ce["stamps"]
-    assert big["values"]["base"] == pytest.approx(D.value_inputs(hand_base(b, shares=10.2e6), C.R, reply()["inputs"])[0], rel=1e-12) and {k: v for k, v in big["base"].items() if k != "capital"} == b
+    assert big["values"]["base"] == pytest.approx(D.value_inputs(hand_base(b, shares=10.2e6), C.R, reply()["inputs"])[0], rel=1e-12) and {k: v for k, v in big["base"].items() if k not in ("capital", "range_key")} == b
 
 
 def test_a_share_count_change_the_events_do_not_explain_is_flagged_and_one_they_explain_is_not(tmp_path, monkeypatch):
@@ -1355,7 +1359,7 @@ def test_a_news_re_read_is_shown_the_press_reports_and_the_cause_and_may_quote_a
     assert n == {"version": D.NEWS_VERSION, "items": ["N1"], "cited": ["N1"], "inputs": ["rev_growth"], "cause": CAUSE, "left_out_for_length": []}
     assert "press_reports_cited: N1 for rev_growth" in res["decided"]["flags"]
     assert res["decided"]["reasons"]["rev_growth"]["quotes"] == [{"id": "N1", "quote": "chief executive and founder will step down at once"}]
-    assert {k: v for k, v in res["base"].items() if k != "capital"} == b and len(prepared) == 1                                  # every figure of the base is the SEC packet's
+    assert {k: v for k, v in res["base"].items() if k not in ("capital", "range_key")} == b and len(prepared) == 1                                  # every figure of the base is the SEC packet's
 
 
 def test_a_quote_that_is_not_in_the_press_report_fails_as_any_other_and_an_uncited_report_is_recorded_as_such(tmp_path, monkeypatch):

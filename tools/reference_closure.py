@@ -266,6 +266,32 @@ def solve_closure(members, value_at):
             "gap": closure_gap(total, target) if target > 0 else None, "none_evaluations": none_n[0]}
 
 
+TRIM = 0.10                                     # the share of the members' capitalisation left out at each end of solve_trimmed
+
+
+def trimmed_ratio(pairs, trim=TRIM):
+    """The capitalisation-weighted mean of value / capitalisation over `pairs` [(ratio, cap)], the lowest and the highest `trim` of the capitalisation left out."""
+    total, seen, num, den = sum(c for _, c in pairs), 0.0, 0.0, 0.0
+    for x, c in sorted(pairs):
+        kept = max(0.0, min(seen + c, (1 - trim) * total) - max(seen, trim * total))
+        num, den, seen = num + kept * x, den + kept, seen + c
+    return num / den
+
+
+def solve_trimmed(members, value_at, rate_at):
+    """{"erp", "flag", "trim"}: the premium at which the members are worth their price with the extreme tenths left out, so that no one company sets it, and with a year's
+    cash in the middle of the year (`rate_at(ticker, erp)`: the rate the value was discounted at). tools/market_premium.py's own figure of the month (2026-12-24)."""
+    def ratio_at(erp):
+        pairs = []
+        for m in members:
+            v, _sh = value_at(m["ticker"], m["estimates"], erp)
+            if v is not None:
+                pairs.append((max(v, 0.0) * m["shares"] / m["cap"] * (1 + rate_at(m["ticker"], erp)) ** 0.5, m["cap"]))
+        return trimmed_ratio(pairs)
+    erp, flag = solve_erp(ratio_at, 1.0, iterations=30)
+    return {"erp": erp, "flag": flag, "trim": TRIM}
+
+
 def sha256_file(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
@@ -327,6 +353,7 @@ def build_closure(*, root, cap_mod, rs2_mod, enrich_dir, asof, today=None):
     coverage = member_cap / agg_cap if agg_cap else 0.0
     check_floor(len(members), coverage)
     sol = solve_closure(members, value_at)
+    trimmed = solve_trimmed(members, value_at, lambda t, erp: max(rf, ga) + sectors[rs2_mod.sector_lookup(t)[0]] * erp)
     manifest = enrich_dir / "manifest.json"
     inputs = {}
     for name in ("fundamentals_history.json", "fundamentals_ttm.json", "cik_map.json"):
@@ -340,7 +367,7 @@ def build_closure(*, root, cap_mod, rs2_mod, enrich_dir, asof, today=None):
     inputs["capability_test.py"] = sha256_file(cap_mod.__file__)
     inputs["consensus_reference.py"] = sha256_file(Path(__file__).resolve().parent / "consensus_reference.py")
     man = json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
-    return {"asof": asof, "erp": sol["erp"], "rf": rf, "rf_eff": max(rf, ga), "gA": ga, "mri_universe_premium": mri_erp,
+    return {"asof": asof, "erp": sol["erp"], "trimmed_mid_year": trimmed, "rf": rf, "rf_eff": max(rf, ga), "gA": ga, "mri_universe_premium": mri_erp,
             "members": len(members), "coverage_share": coverage, "sum_cap": sol["sum_cap"], "sum_value": sol["sum_value"],
             "gap": sol["gap"], "flag": sol["flag"], "none_evaluations": sol["none_evaluations"],
             "aggregate": dict(stats), "members_excluded_counts": counts,

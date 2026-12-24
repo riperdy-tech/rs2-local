@@ -1,6 +1,7 @@
 """G2 (decided.v3.8, inputs v24): the non-operating items other than interest. The history's checks (spike, a series swinging around zero, a
 trend), the read's non_operating_recurring (null, zero, historical_anchor, itemized) and its refusals and flags, the held amount applied through
 adjust_base, the per-year history inputs.nonop_history builds, and the seeds' disagreement on it. Generic names only."""
+import json
 import sys
 from pathlib import Path
 
@@ -266,14 +267,15 @@ def test_codes_own_figure_follows_the_check_that_tripped():
 def _run(seed, k, base, code_base=40.0, alt=True):
     vals = {"bear": base - 10, "base": base, "bull": base + 10}
     cvals = {"bear": code_base - 10, "base": code_base, "bull": code_base + 10}
+    dist = lambda v: {"grid": [v] * 101, "zero": 0.0}  # noqa: E731
+    band = lambda v, x: {"ke_low": 0.08, "ke_high": 0.12, "half_width": 0.02, "values_low": v, "values_high": v, "distribution_low": dist(x), "distribution_high": dist(x)}  # noqa: E731
     nr = {"mode": "itemized", "k_recur": k, "value_slope": -1e-6, "profile": {"price": PRICE},
           "at_code_figure": {"k_recur": 0.0, "rule": "zero: the series swings around zero", "values": cvals,
-                             "rate_band": {"ke_low": 0.08, "ke_high": 0.12, "half_width": 0.02, "values_low": cvals, "values_high": cvals},
-                             "values_alt": cvals} if alt else None}
-    return {"status": "ok", "seed": seed, "values": vals, "tax_range": {"values": vals, "values_alt": vals, "status_alt": "ok"},
+                             "distribution": dist(code_base), "rate_band": band(cvals, code_base), "values_alt": cvals, "distribution_alt": dist(code_base)} if alt else None}
+    return {"status": "ok", "seed": seed, "values": vals, "tax_range": {"values": vals, "values_alt": vals, "distribution_alt": dist(base), "status_alt": "ok"},
             "decided": {"situation": {"cyclical": "no"}, "flags": [], "adjustments": {"non_operating": nr, "capital_events": None},
                         "value_at_old_defaults": 1.0, "old_defaults_inputs": {}, "rate": {},
-                        "rate_band": {"ke_low": 0.08, "ke_high": 0.12, "half_width": 0.02, "values_low": vals, "values_high": vals}},
+                        "distribution": dist(base), "rate_band": band(vals, base)},
             "base": {"shares": 10.0}}
 
 
@@ -288,6 +290,8 @@ def test_runs_split_on_the_held_amount_are_valued_at_codes_figure():
         assert x["decided"]["flags"][-1].startswith("non_operating_tiebreak_code_figure: the runs' non-operating amounts moved the value 18.2% apart")
     valued, v = D.combine_runs(out)
     assert valued and v["values"]["base"] == 40.0
+    assert [d["grid"][0] for d in v["decided"]["distributions"] + v["decided"]["rate_band"]["distributions_low"]] == [40.0] * 4 and D.tax_range_alt(out)[3][0]["grid"][0] == 40.0      # the chance follows the values
+    assert "distribution" not in json.dumps(v["decided"]["runs"])
     assert [a for a in v["annotations"] if a.startswith("non_operating_seed_disagreement: resolved to code's figure 0")]
 
 

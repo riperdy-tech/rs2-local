@@ -69,7 +69,7 @@ import qwen_site  # noqa: E402
 import why_losses  # noqa: E402
 import interest_from_filing  # noqa: E402
 from qwen_c import packet as P, runner, sec_store  # noqa: E402
-from qwen_c.value import desk, facts as vfacts, inputs as vinputs, run as vrun  # noqa: E402
+from qwen_c.value import desk, facts as vfacts, inputs as vinputs, ranges, run as vrun  # noqa: E402
 
 PY = sys.executable
 EFFORT = "high"                       # operator 2026-11-16: thinking effort is not negotiable
@@ -835,6 +835,9 @@ def _write_report(rep):
 # ruled by the operator); they are repeated here because nothing imports across repositories.
 H_YEARS = 3
 BUY_ALPHA_PTS = 4.0
+# F2 (operator 2026-12-24): a BUY's value must also lie above its price in 65% or more of what happened to companies like it (ranges.chance, the mean of the two
+# runs). An expected return carried by a few very high values is not enough: of 71 names over 4 points on 182, 27 were worth less than their price in over 35% of cases
+BUY_CHANCE = 0.65
 
 
 def alpha_pts(value, price, ke):
@@ -977,6 +980,21 @@ UNPRICED_REASON = ("the interest line in the accounts covers only a small part o
                    "so this value counts the cash in full and leaves most of the debt out")
 
 
+def quoted_per_filed(row):
+    """How many times a value per filed share is the value per quoted share (qwen_site.quote_units), or None."""
+    filed = (row.get("value_per_filed_share") or {}).get("base")
+    return row["value_base"] / filed if filed else None
+
+
+def chance_of(row):
+    """(the chance that the value is above the price, the highest price at which that chance is BUY_CHANCE), in the quoted unit; (None, None) for a value made
+    before the method had them (it is valued again: method_stale)."""
+    dists, price, k = (row.get("decided") or {}).get("distributions"), row.get("price_at_publish"), quoted_per_filed(row)
+    if not dists or not price or not k:
+        return None, None
+    return ranges.chance(dists, price / k), ranges.price_at(dists, BUY_CHANCE) * k
+
+
 def verdict(row, ke, prob):
     """(verdict, reason, alpha in points or None) in the quoted unit. A label, paper only."""
     if not row.get("valued"):
@@ -993,14 +1011,18 @@ def verdict(row, ke, prob):
         return "AVOID", why, a
     if a < BUY_ALPHA_PTS:
         return "WATCH", why + f" (BUY needs {BUY_ALPHA_PTS:g} or more)", a
-    filed = (row.get("value_per_filed_share") or {}).get("base")
-    k = vals["base"] / filed if filed else None                      # filed share -> quoted share, as quote_units scaled it
+    k = quoted_per_filed(row)
     seeds = [v for v in (row.get("seed_base") or {}).values() if v is not None]
     if k is None or len(seeds) < 2 or any(alpha_pts(v * k, price, ke) < BUY_ALPHA_PTS for v in seeds):
         return "WATCH", why + "; the two runs do not both reach BUY", a
     gap = decided_value.run_gap(*seeds) if len(seeds) == 2 else None
     if gap is not None and gap > decided_value.SEED_GAP_MAX:         # operator 2026-12-22: too far apart to act on
         return "WATCH", why + f"; the two runs are {gap:.1%} apart (BUY needs {decided_value.SEED_GAP_MAX:.0%} or less)", a
+    chance = chance_of(row)[0]
+    if chance is not None:
+        why += f"; the value is above the price in {chance:.0%} of similar cases"
+        if chance < BUY_CHANCE:
+            return "WATCH", why + f" (BUY needs {BUY_CHANCE:.0%} or more)", a
     return "BUY", why, a
 
 
@@ -1012,7 +1034,8 @@ def verdict_differs_at_alt_tax_rate(row, ke, prob, v):
     if not alt:
         return None
     return verdict(dict(row, value_bear=alt["bear"], value_base=alt["base"], value_bull=alt["bull"],
-                        value_per_filed_share=tr["value_per_filed_share_alt"], seed_base=tr["seed_base_alt"]), ke, prob)[0] != v
+                        value_per_filed_share=tr["value_per_filed_share_alt"], seed_base=tr["seed_base_alt"],
+                        decided={"distributions": tr.get("distributions_alt")}), ke, prob)[0] != v
 
 
 def verdicts_across_rate_band(row, band, prob, v):
@@ -1020,14 +1043,16 @@ def verdicts_across_rate_band(row, band, prob, v):
     in the quoted unit as the row's; None when there is no band. Annotation only: the verdict itself is the one at the measured rate."""
     if not band or not band.get("values_low") or not band.get("values_high"):
         return None
-    filed = (row.get("value_per_filed_share") or {}).get("base")
-    k = row["value_base"] / filed if filed else None
+    k = quoted_per_filed(row)
     if not k:
         return None
     out = {}
     for side in ("low", "high"):
-        vals = {n: x * k for n, x in band[f"values_{side}"].items()}
-        out[side] = verdict(dict(row, value_bear=vals["bear"], value_base=vals["base"], value_bull=vals["bull"]), band[f"ke_{side}"], prob)[0]
+        at = band[f"values_{side}"]
+        move = at["base"] / row["value_per_filed_share"]["base"]                      # each run's own value moves with the mean of the two
+        out[side] = verdict(dict(row, value_bear=at["bear"] * k, value_base=at["base"] * k, value_bull=at["bull"] * k, value_per_filed_share=at,
+                                 seed_base={s: None if v is None else v * move for s, v in (row.get("seed_base") or {}).items()},
+                                 decided={"distributions": band.get(f"distributions_{side}")}), band[f"ke_{side}"], prob)[0]
     return out
 
 
@@ -1054,7 +1079,9 @@ def fill_state(have):
 def overlay_row(row):
     """The overlay's row of a name: the row, with the decided method's detail (tens of kilobytes a name; the stock page reads it from the
     per-name report) cut to the two fields that say the name was valued by it."""
-    d = row.get("decided")
+    d, tr = row.get("decided"), row.get("tax_range")
+    if tr:
+        row = dict(row, tax_range={k: v for k, v in tr.items() if k != "distributions_alt"})
     return dict(row, decided={k: d.get(k) for k in ("method", "version")}) if d else row
 
 
@@ -1075,6 +1102,10 @@ def build():
             v, why = "NO_CALL", held + (f" (on the value alone: {v}, {why})" if a is not None else "")
         for d in (row, rep):
             d.update(verdict=v, verdict_reason=why, alpha_pts=a, ke=ke, pending_offer=offer)
+        dists = (rep.get("decided") or {}).get("distributions")
+        chance, at = chance_of(row) if a is not None else (None, None)
+        for d in (row, rep):                    # F2: shown beside the value; price_at_buy_chance is what news_watch sizes a move of the verdict by
+            d.update(chance_above_price=chance, price_at_buy_chance=at, share_worth_nothing=sum(x["zero"] for x in dists) / len(dists) if dists else None)
         if row.get("tax_range"):
             for d in (row, rep):
                 d["verdict_differs_at_alt_tax_rate"] = verdict_differs_at_alt_tax_rate(row, ke, prob, v)
@@ -1103,9 +1134,10 @@ def build():
           # the first fill is complete when every list name has a report (analysed, or refused and on retry): the screener's
           # Claude paper books then follow these verdicts (track_paper_portfolios.ai_verdicts; operator 2026-11-16)
           "list_names": listed, "list_covered": covered, "fill_complete": listed is not None and listed > 0 and covered == listed,
-          "verdict_rule": f"Expected value = the bear, base and bull values weighted by the valuation's probabilities. BUY: its "
-                          f"return over {H_YEARS} years is {BUY_ALPHA_PTS:g} points a year or more above the required return, in "
-                          "both runs, which lie within 20% of each other. WATCH: above zero. AVOID: zero or less. NO_CALL: not valued.",
+          "verdict_rule": f"Expected value = the low, middle and high values weighted 25/50/25; low and high are the 25th and 75th percentiles of the value over what "
+                          f"happened to similar companies. BUY: its return over {H_YEARS} years is {BUY_ALPHA_PTS:g} points a year or more above the required return, "
+                          f"in both runs, which lie within 20% of each other, and the value is above the price in {BUY_CHANCE:.0%} or more of the similar cases. "
+                          "WATCH: above zero. AVOID: zero or less. NO_CALL: not valued.",
           "note": "Gemini reading of SEC filings in the place of the local model; values per share from code using Gemini's "
                   "choices, where both seeds agree. Paper only, not investment advice.",
           "tickers": {t: overlay_row(r) for t, (r, _) in sorted(rows.items())}}

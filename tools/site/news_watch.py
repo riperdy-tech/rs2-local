@@ -430,7 +430,8 @@ def verdict_moves(standing):
     (up) or below (down), or None where there is none (a BUY has no up, an AVOID no down). From gemini_ondemand's verdict rule: alpha(v) =
     ((1+v)^(1/H) (1 + ke + a/100) - 1 - ke) x 100 for the value scaled by (1+v), so the change that takes alpha a to a boundary b is
     ((1 + ke + b/100) / (1 + ke + a/100))^H - 1. BUY needs both runs at BUY_ALPHA_PTS, so for BUY the lower of the expected alpha and the
-    two runs' alphas binds (as G.verdict tests it). None for a stock with no verdict or without its figures."""
+    two runs' alphas binds (as G.verdict tests it), and a chance of G.BUY_CHANCE that the value is above the price: price_at_buy_chance, which moves with the
+    value, must not fall under the price. up None for a WATCH: no change of its value alone makes it a BUY. None for a stock with no verdict or without its figures."""
     s = standing or {}
     v, a, ke = s.get("verdict"), s.get("alpha_pts"), s.get("ke")
     if v not in ("BUY", "WATCH", "AVOID") or not isinstance(a, (int, float)) or not isinstance(ke, (int, float)):
@@ -442,6 +443,13 @@ def verdict_moves(standing):
     low = min([a] + runs)
     up = need(low, G.BUY_ALPHA_PTS) if v == "WATCH" else need(a, 0.0) if v == "AVOID" else None
     down = need(low, G.BUY_ALPHA_PTS) if v == "BUY" else need(a, 0.0) if v == "WATCH" else None
+    at = s.get("price_at_buy_chance")
+    if at is not None and price and v in ("BUY", "WATCH"):
+        by_chance = price / at - 1 if at > 0 else None
+        if v == "WATCH":
+            up = None if by_chance is None else max(up, by_chance)
+        else:
+            down = max(down, by_chance)
     return {"verdict": v, "up": up, "down": down}
 
 

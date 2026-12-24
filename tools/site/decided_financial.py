@@ -28,9 +28,9 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(HERE))
 import decided_value as D  # noqa: E402
 from qwen_c import contract, runner, tasks  # noqa: E402
-from qwen_c.value import checks, coe, desk, distributions, facts, forecast_fin, inputs, menu, run as vrun, task as vtask  # noqa: E402
+from qwen_c.value import checks, coe, desk, distributions, facts, forecast_fin, inputs, menu, ranges, run as vrun, task as vtask  # noqa: E402
 
-DECIDED_VERSION = "decided.fin.v6 2026-12-23 mid-year"   # v6 (operator 2026-12-23) mid-year cash and the insurers' minimum beta, as decided.v3.10   # v5 the value at the rate lower and higher by the beta's error (rate_band), as the operating route: whether a verdict rests on the rate was never known here   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
+DECIDED_VERSION = "decided.fin.v7 2026-12-24 one-roll-out"   # v7: the market premium of two methods (coe v6), low and high from what happened to similar companies (ranges.py), as decided.v4.0. v6 (operator 2026-12-23) mid-year cash and the insurers' minimum beta, as decided.v3.10   # v5 the value at the rate lower and higher by the beta's error (rate_band), as the operating route: whether a verdict rests on the rate was never known here   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
 METHOD = D.METHOD                          # "decided.v1": the report reads both families' results by this name; the route is `financial`
 ROUTE = "financial"
 FAMILIES = vrun.FINANCIAL
@@ -60,7 +60,7 @@ TASK = """TASK. Decide the valuation inputs for this company and return ONE JSON
 Use fractions, not percents: 0.05 means 5%, 0.5059 means 50.59%. Return on equity is on the same basis as the return on opening common equity in the FILED RECORD (income to common / common equity at the start of the year; preferred stock is out of both). Year 1 is the fiscal year after the base year in the FILED RECORD; years 1 to 5 are five consecutive fiscal years.
 What each input means: roe = return on opening common equity of years 1..5 (list of 5); book_growth = growth of common book equity DURING years 1..5 (list of 5; year 1 starts from the base year's closing common equity in the FILED RECORD); long_run_roe = the return on opening common equity the company fades to over fade_years after year 5 and keeps for ever; terminal_growth = growth of common book equity for ever after that fade (growth fades linearly from year 5's to this); fade_years = the number of years (a whole number, 1 to 25) of that fade.
 What follows from them: the company is worth the present value of what it can pay out to its common shareholders, which is each year's income to common less the growth of common equity. Growth below the return on equity is paid out; growth above it needs new equity to be issued. Growth adds value only where the return on equity is above the cost of equity r. Say in situation.capital_constrained whether regulatory capital or the company's payout limits how fast its book equity can grow.
-Ranges: for long_run_roe, book_growth_y3 (the growth of year 3; code moves all five yearly growths together by the difference between your bound and your year-3 growth) and terminal_growth, give [low, high]: the values you judge have about a 1 in 4 chance of being undershot (low) and about a 1 in 4 chance of being overshot (high). Your own input lies between them.
+Ranges: for long_run_roe, book_growth_y3 (the growth of year 3, standing for the level of all five years) and terminal_growth, give [low, high]: the values you judge have about a 1 in 4 chance of being undershot (low) and about a 1 in 4 chance of being overshot (high). Your own input lies between them.
 Every reason needs at least one exact quote copied character for character from the evidence item it cites (id = the id in brackets at the head of the item, e.g. F1 or P2; the FILED RECORD has id REC and any reason may cite it). Do not quote the PRIOR READ: it is not evidence. biggest_risks: the largest risks to your inputs; bear_value = the number that input would have if the risk happened.
 Schema:
 {"situation": {"institution": "bank|insurer|other", "roe_position": "<plain words: why the return on equity is where it is: the credit cycle, interest rates, reserves, one-off items>", "base_year_representative": "yes|no|unclear", "capital_constrained": "yes|no|unclear", "why": "<2-4 sentences>"},
@@ -248,17 +248,19 @@ def value_inputs(b, r, inp):
     return v["value_per_share"], v
 
 
+RANGE_NAMES = ("book_growth", "roe", "long_run_roe", "book_growth_y3")
+
+
+def range_key(f, b):
+    """What the similar cases are chosen by (ranges.key_of): net income over the year-end book equity of the last five years, as the table's own margin."""
+    ni, eq = D._by_end(f, "net_income"), D._by_end(f, "equity")
+    return ranges.key_of("financial", [ni[e] / eq[e] for e in sorted(set(ni) & set(eq)) if e <= b["fy0"] and eq[e] > 0 and int(b["fy0"][:4]) - int(e[:4]) < 5],
+                         inputs._ytd(f, b["fy0"]).get("quarter"))
+
+
 def values(b, r, inp, rng):
-    """({base, bear, bull: value per share}, [what the desk could not value], the base's desk result)."""
-    out, problems, base_v = {}, [], None
-    for name, i in (("base", inp), ("bear", scenario_inputs(inp, rng, 0)), ("bull", scenario_inputs(inp, rng, 1))):
-        try:
-            out[name], v = value_inputs(b, r, i)
-        except (desk.DeskRefusal, ArithmeticError) as e:
-            problems.append(f"the desk could not value the {name} inputs: {e}")
-        else:
-            base_v = v if name == "base" else base_v
-    return out, problems, base_v
+    """decided_value.values on this route."""
+    return D.range_values(value_inputs, RANGE_NAMES, b, r, inp, rng)
 
 
 def old_defaults(b, bar, r):
@@ -345,7 +347,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     paid = div["per_share"] * market_cap / price if div and market_cap and price else 0.0
     now = current_shares(f, b, D.code_capital_events(cik, runner._parse_t(packet["decision_time_utc"]), b["fy0"], root), price)
     b = dict(b, excess_cash=b["excess_cash"] - paid - now["cost"], shares=now["shares"],
-             capital={"market_cap": market_cap, "price": price, "dividends": div, "dividends_absent": why_div, "taken_off": paid, "shares": now})
+             range_key=range_key(f, b), capital={"market_cap": market_cap, "price": price, "dividends": div, "dividends_absent": why_div, "taken_off": paid, "shares": now})
     result.update(family=family, base=b, bar=bar, cost_of_equity=r, coe=prov, facts_provenance=f.get("_provenance"),
                   stamps=b["stamps"] + prov.get("stamps", []) + list(checks.FIN_STAMPS))     # capital_constraint_not_modeled: as the menu route
     old_value, old_how = old_defaults(b, bar, r)                       # code only: before any call
@@ -416,6 +418,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
            "diagnostics": {"equity_value": base_v["equity_value"], "tv_share": base_v["tv_pv"] / base_v["equity_value"] if base_v["equity_value"] else None,
                            "seam_ratio": base_v["seam_ratio"], "implied_pb": vals["base"] / (b["R1"] / b["shares"])}}
     dec["rate"] = {k: prov.get(k) for k in ("version", "rf", "closure_erp", "loading_adjusted", "beta")} | {"ke": r}
+    dec["distribution"] = base_v["distribution"]
     dec["rate_band"] = D.rate_band(b, r, inp, rng, prov["closure_erp"], values)
     if news:
         dec["news"] = D.news_record(news, texts, verified, news_out)
@@ -443,7 +446,7 @@ def combine_runs(results):
     return True, {"values": {k: (a["values"][k] + c["values"][k]) / 2 for k in ("bear", "base", "bull")},
                   "annotations": [f"seeds_disagree: situation.{k} ({', '.join(f'{s} {y}' for s, y in d.items())})" for k, d in diff.items()]
                                  + D.gap_annotations(a["values"]["base"], c["values"]["base"]),
-                  "decided": {"version": DECIDED_VERSION, "method": METHOD, "route": ROUTE, "runs": {s: dict(x["decided"], values=x["values"]) for s, x in ok.items()},
+                  "decided": {"version": DECIDED_VERSION, "method": METHOD, "route": ROUTE, "runs": {s: D.reported(x) for s, x in ok.items()}, "distributions": [x["decided"]["distribution"] for x in (a, c)],
                               "run_gap": D.run_gap(a["values"]["base"], c["values"]["base"]), "situation_unclear": unclear, "flags": flags,
                               "value_at_old_defaults": d1["value_at_old_defaults"], "old_defaults_inputs": d1["old_defaults_inputs"],
                               "rate": d1.get("rate"), "rate_band": D.band_of_runs(a, c)}}

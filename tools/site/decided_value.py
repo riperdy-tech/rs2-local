@@ -11,9 +11,9 @@ and the menu method are not touched.
     code checks           shape and counts, margins inside (-1, 1), long-run growth below the cost of equity, the long-run return above 0 and
                           above long-run growth, low <= input <= high, a verified quote for every input. A failure gets ONE repair turn
                           naming what was wrong; a second failure is `decision_invalid`, no value. Code never changes a number the read gave.
-    code values           desk.value_operating on the pinned base with the read's numbers: base; bear = every ranged input at its low, bull =
-                          every ranged input at its high (a growth bound moves all five yearly growths by the same amount, so that the
-                          year-3 growth is the bound); the weights 25/50/25 are checks.PROB
+    code values           tracked.value on the pinned base with the read's numbers: base; bear and bull (v4.0) = the values with a quarter of the
+                          similar companies' cases below and above, the read's ranges scaling how far the cases move it (ranges.py), and the
+                          share of the cases worth more than the price; the weights 25/50/25 are checks.PROB
     flags, not clamps     a margin or growth outside the company's own filed record, a long-run return above the base year's, a base year
                           judged not representative, a low confidence, quotes verified n of m
     reference number      the value at the code's old defaults (the record-neutral menu value), code only, kept beside the new one
@@ -43,10 +43,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from qwen_c import contract, runner, sec_store, tasks  # noqa: E402
-from qwen_c.value import checks, coe, desk, distributions, facts, inputs, menu, run as vrun, task as vtask  # noqa: E402
+from qwen_c.value import checks, coe, desk, distributions, facts, inputs, menu, ranges, run as vrun, task as vtask, tracked  # noqa: E402
 import interest_from_filing as IFF  # noqa: E402                    # WO_NC9a: the digit-in-quote rule and the scales
 
-DECIDED_VERSION = "decided.v3.10 2026-12-23 mid-year"     # v3.10 (operator 2026-12-23): a year's cash counts from the middle of the year (desk.roll_years); an insurer's beta is at least 0.72 (coe v5); a run names the model that judged it. v3.9 (own audit 2026-12-23, record docs/RR_valuation_audit_2026-12-23.md): dividends paid since the base year leave the value (capital_position); cash first pays the debt, and net cash left is at face beside an operating equity discounted at the stock's beta unlevered for it (net_cash); the proceeds of a large sale are held to the interim's filed balance (tax and other payments left it); where the read says the filed tax rate will not last, the current year's filed rate, between the filed and the statutory one (tax_adjusted). Inputs v29, facts v22.   # v3.8.7 (operator 2026-12-22): cash interest paid is interest also where cash covers the debt (inputs v28); v3.8.6 reports it does not touch are kept (KEPT_BY_COVERED_DEBT).   # v3.8.6 (outside audit 2026-12-22): a substituted interest is no longer inside the non-operating items (it was zeroed with them), depreciation is never negative (inputs v27); the newest interim's basic share count carries the dilution (interim_dilution); a broker-dealer or exchange funded by its customers' balances takes the financial route (value_family v3). Earlier v3.8 reports none of these touches are kept (KEPT_BY_AUDIT).   # v3.8.5 (outside review and operator 2026-12-20): a base year whose negative minority share dominates while pretax income is at or below 0 in most filed years is not valued (nci_negative_loss_dominant: a GAAP residual-earnings value is not reliable there); an Up-C whose all-class count is far above the share count used is flagged upc_share_classes_unresolved (inputs v26). Reports valued on v3.8.4 (and those kept from earlier versions) that neither touches are kept (UNCHANGED_BY_NCI_LOSS).   # v3.8.4 (QC 2026-12-20): a non-operating history too short to test (under OP_PERSISTENT years) counts as a leak where the operating-income check persists and the base year's non-operating cost offsets at least OP_OFFSET of the excess; reports valued on v3.8.3 that this does not touch are kept (UNCHANGED_BY_SHORT_LEAK).   # v3.8.3 (operator 2026-12-20): the operating-income check (filed operating income against gross profit less SG&A): stamped and stated in the record only where it trips; where the excess persists and the items below are a net cost, mode zero is refused and code's figure never 0 (inputs v25, facts v20). Reports valued on v3.8.2 that the check does not trip are kept (UNCHANGED_BY_OP_CHECK).   # v3.8.2 (operator 2026-12-20): where the two runs' non-operating amounts alone move the value 5% or more apart, both are valued at code's own amount (nonop_tiebreak), the reads' kept and stamped.   # v3.8.1 (GLM trial 2026-12-20): where a history of 3+ years trips no check the base year is held whatever the read answers (a shorter history keeps the read's checked answer); an answer still refused at the last attempt falls back to code's figure (0 on a swinging series, else the earlier years' median), flagged; wider ended and transient terms.   # v3.8 (G2 and the outside review 2026-12-19): the non-operating items other than interest are the read's non_operating_recurring (zero, itemized or a filed anchor), checked against their filed history; null keeps the base year where no check trips; the record shows the history and its tagged lines; a negative minority share is 0; the preferred charge follows the year-end balance; dilution is added to the year-end count (inputs v24, facts v19).   # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
+DECIDED_VERSION = "decided.v4.0 2026-12-24 one-roll-out"     # v4.0 (operator and outside review 2026-12-24, record stocks-workspace docs/VALUATION_CHECKLIST.md): the market premium of two methods over 12 months (coe v6); debt that adds up, its refinancing, other items flat in dollars, a tax rate that goes where such rates go (tracked.py); low and high from what happened to similar companies (ranges.py); the prompt's base rates of organic growth and of commodity margins, failed companies included. v3.10 (operator 2026-12-23): a year's cash counts from the middle of the year (desk.roll_years); an insurer's beta is at least 0.72 (coe v5); a run names the model that judged it. v3.9 (own audit 2026-12-23, record docs/RR_valuation_audit_2026-12-23.md): dividends paid since the base year leave the value (capital_position); cash first pays the debt, and net cash left is at face beside an operating equity discounted at the stock's beta unlevered for it (net_cash); the proceeds of a large sale are held to the interim's filed balance (tax and other payments left it); where the read says the filed tax rate will not last, the current year's filed rate, between the filed and the statutory one (tax_adjusted). Inputs v29, facts v22.   # v3.8.7 (operator 2026-12-22): cash interest paid is interest also where cash covers the debt (inputs v28); v3.8.6 reports it does not touch are kept (KEPT_BY_COVERED_DEBT).   # v3.8.6 (outside audit 2026-12-22): a substituted interest is no longer inside the non-operating items (it was zeroed with them), depreciation is never negative (inputs v27); the newest interim's basic share count carries the dilution (interim_dilution); a broker-dealer or exchange funded by its customers' balances takes the financial route (value_family v3). Earlier v3.8 reports none of these touches are kept (KEPT_BY_AUDIT).   # v3.8.5 (outside review and operator 2026-12-20): a base year whose negative minority share dominates while pretax income is at or below 0 in most filed years is not valued (nci_negative_loss_dominant: a GAAP residual-earnings value is not reliable there); an Up-C whose all-class count is far above the share count used is flagged upc_share_classes_unresolved (inputs v26). Reports valued on v3.8.4 (and those kept from earlier versions) that neither touches are kept (UNCHANGED_BY_NCI_LOSS).   # v3.8.4 (QC 2026-12-20): a non-operating history too short to test (under OP_PERSISTENT years) counts as a leak where the operating-income check persists and the base year's non-operating cost offsets at least OP_OFFSET of the excess; reports valued on v3.8.3 that this does not touch are kept (UNCHANGED_BY_SHORT_LEAK).   # v3.8.3 (operator 2026-12-20): the operating-income check (filed operating income against gross profit less SG&A): stamped and stated in the record only where it trips; where the excess persists and the items below are a net cost, mode zero is refused and code's figure never 0 (inputs v25, facts v20). Reports valued on v3.8.2 that the check does not trip are kept (UNCHANGED_BY_OP_CHECK).   # v3.8.2 (operator 2026-12-20): where the two runs' non-operating amounts alone move the value 5% or more apart, both are valued at code's own amount (nonop_tiebreak), the reads' kept and stamped.   # v3.8.1 (GLM trial 2026-12-20): where a history of 3+ years trips no check the base year is held whatever the read answers (a shorter history keeps the read's checked answer); an answer still refused at the last attempt falls back to code's figure (0 on a swinging series, else the earlier years' median), flagged; wider ended and transient terms.   # v3.8 (G2 and the outside review 2026-12-19): the non-operating items other than interest are the read's non_operating_recurring (zero, itemized or a filed anchor), checked against their filed history; null keeps the base year where no check trips; the record shows the history and its tagged lines; a negative minority share is 0; the preferred charge follows the year-end balance; dilution is added to the year-end count (inputs v24, facts v19).   # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
 # v3.1 2026-11-20 WO_NC10a: a checked read figure above the XBRL one is used (the XBRL concept is narrower);
 # where the XBRL is there, a read figure that fails its check is dropped and stamped, not a repair turn or a no call; a cover page with one
 # count per class of stock keeps the base share count (the read's figure is not used); so does a count only the read gives that moves more
@@ -104,13 +104,19 @@ SYSTEM = ("You are an equity analyst setting the inputs of a discounted cash flo
 
 BASE_RATES = ("BASE RATES (measured on filed history of many companies; information, not instructions)\n"
               "Ordinary companies: about half of the gap between the latest margin and the 5-year median is still there 2 to 10 years later. "
-              "Cyclical/commodity companies: a margin ABOVE the company's own long-run median keeps roughly 40 to 60% of that gap 5 to 10 "
-              "years later (wide uncertainty); a margin BELOW it has returned to the median by about year 2.")
+              "Cyclical/commodity companies (oil, gas, mining, metals, chemicals, fertilizer, shipping), the ones that later failed or were bought counted up to "
+              "their last report: 6 to 10 years after a year with a margin of 9% (the middle company) the margin was 6%; for one company in four it was under -2%, for one in "
+              "four above 18%. A margin 3 points or more ABOVE the company's own 5-year median (middle: 20% against 9%) was 7% later: nothing of the gap was left after years "
+              "of high prices, a fifth of it after years of low ones. A margin as far BELOW it (middle: -2% against 14%) was 6% later: about 60% of the way back.\n"
+              "Revenue growth a year over the next five years, companies that neither bought nor sold businesses: ordinary companies 3.5% in the middle, one in four "
+              "under -0.6%, one in four above 8.1%. By their latest year's growth: shrinking 1.9%, 0 to 5% 2.5%, 5 to 10% 4.1%, 10 to 20% 5.4%, above 20% 7.1%. "
+              "Commodity companies 3.4%, one in four under -4%, one in four above 11%, whatever the latest year was. All ordinary companies, the businesses they "
+              "bought included: 5.0%.")
 
 TASK = """TASK. Decide the valuation inputs for this company and return ONE JSON object and nothing else (no text before or after it).
 Use fractions, not percents: 0.05 means 5%, 0.5059 means 50.59%. Operating margin is on the same GAAP basis as the operating margin in the FILED RECORD (operating income / revenue). Year 1 is the fiscal year after the base year in the FILED RECORD; years 1 to 5 are five consecutive fiscal years.
-What each input means: rev_growth = revenue growth of years 1..5 (list of 5); op_margin = operating margin of years 1..5 (list of 5); long_run_op_margin = the operating margin the company fades to over fade_years after year 5 and keeps for ever; terminal_growth = revenue growth for ever after that fade (growth fades linearly from year 5's to this); fade_years = the number of years (a whole number, 1 to 25) of that fade; return_on_new_investment_long_run = the after-tax return on tangible capital earned on new investment in the long run (same basis as the return on tangible capital in the FILED RECORD, which also prints the return at which growth adds no value); capex_to_revenue = all capital spending / revenue, held in years 1..5: purchases of property and equipment, and every other cash outlay the company capitalizes and then depreciates or amortizes inside its operating costs (capitalized software and development costs, capitalized contract, customer-acquisition or subscriber costs, purchased customer accounts), including the spending your revenue growth needs; it leaves out acquisitions of businesses (code takes those from since_base_year). The capital expenditure of the FILED RECORD is usually the property-and-equipment line alone: where the cash flow statement shows other such outlays, add them and quote their lines. Where the depreciation includes right-of-use assets (leases capitalized under IFRS 16, or finance leases), the leases the company takes on in years 1..5 (new and renewed leases, chartered vessels or aircraft, leased stores or networks) count as capital spending too, though no cash leaves on the investing line: the code deducts only the lease liabilities already on the balance sheet, as debt; quote the right-of-use additions where filed. Depreciation in years 1..5 follows this capex.
-Ranges: for long_run_op_margin, rev_growth_y3 (the growth of year 3; code moves all five yearly growths together by the difference between your bound and your year-3 growth) and terminal_growth, give [low, high]: the values you judge have about a 1 in 4 chance of being undershot (low) and about a 1 in 4 chance of being overshot (high). Your own input lies between them.
+What each input means: rev_growth = revenue growth of years 1..5 (list of 5), organic growth only: your capex_to_revenue leaves out the purchase of businesses, so do not carry forward past growth that came from buying them (the revenue of an acquisition listed in since_base_year does belong in it: code takes its price off the value); op_margin = operating margin of years 1..5 (list of 5); long_run_op_margin = the operating margin the company fades to over fade_years after year 5 and keeps for ever; terminal_growth = revenue growth for ever after that fade (growth fades linearly from year 5's to this); fade_years = the number of years (a whole number, 1 to 25) of that fade; return_on_new_investment_long_run = the after-tax return on tangible capital earned on new investment in the long run (same basis as the return on tangible capital in the FILED RECORD, which also prints the return at which growth adds no value); capex_to_revenue = all capital spending / revenue, held in years 1..5: purchases of property and equipment, and every other cash outlay the company capitalizes and then depreciates or amortizes inside its operating costs (capitalized software and development costs, capitalized contract, customer-acquisition or subscriber costs, purchased customer accounts), including the spending your revenue growth needs; it leaves out acquisitions of businesses (code takes those from since_base_year). The capital expenditure of the FILED RECORD is usually the property-and-equipment line alone: where the cash flow statement shows other such outlays, add them and quote their lines. Where the depreciation includes right-of-use assets (leases capitalized under IFRS 16, or finance leases), the leases the company takes on in years 1..5 (new and renewed leases, chartered vessels or aircraft, leased stores or networks) count as capital spending too, though no cash leaves on the investing line: the code deducts only the lease liabilities already on the balance sheet, as debt; quote the right-of-use additions where filed. Depreciation in years 1..5 follows this capex.
+Ranges: for long_run_op_margin, rev_growth_y3 (the growth of year 3, standing for the level of all five years) and terminal_growth, give [low, high]: the values you judge have about a 1 in 4 chance of being undershot (low) and about a 1 in 4 chance of being overshot (high). Your own input lies between them.
 Two optional items for the earnings base; each is null where the filings do not say, and you do not estimate either. cash_not_free: cash INSIDE the figure the FILED RECORD counts as excess (its cash line names the filed line it is) that the company cannot spend freely: cash held for customers, a minimum operating cash the company itself states, restricted cash only where the filing says it is part of that line; never cash the company reports on a line outside it (code already leaves that out); code counts all other cash in that figure as excess and adds it to the value at face. value = the amount as printed in the filing, digits only; scale = the unit the filing states for that line. non_operating_recurring: the non-operating items other than interest (the FILED RECORD shows their history: everything between operating income and pretax income except the interest on debt and the interest on cash) that the company will keep bearing every year; code holds that amount flat in dollars for ever. Where the FILED RECORD says no check tripped on a history it could test, answer null: code holds the base year's amount whatever you answer. Where a check tripped, choose a mode (null is refused). Where the history is too short to test, null keeps the base year's amount; choose a mode only where the filings show the base year's items will not recur at that amount. "zero": the items are one-offs or swing around zero (foreign-exchange gains and losses, investments or warrants marked to market, gains and losses on disposals, impairments, debt extinguishment); code holds 0. "historical_anchor": the line is a steady recurring stream; anchor = base_year or median_5y, and code takes that figure from the FILED RECORD (you give no number). "itemized": specific recurring streams sit under one-offs; list each recurring item: label, category (equity_method, pension_non_service, recurring_fee_or_royalty or other_recurring), sign (cost or income), value = the pre-tax annual amount as printed, scale, and quotes that contain the number; code sums them. Never list the interest on debt, the minority share or preferred dividends (code holds each apart), a one-off, or an operating item (your margins hold those). base_year_explanation_quote: an exact quote {id, quote} saying what the base year's main non-operating items were; required for zero where they are material and for an amount outside the range of the filed years; a zero for items filed with the same sign every year needs a quote that the business or contract behind them ended or was sold. rationale: one or two sentences. since_base_year: the capital events from the end of the base year to the newest interim report in the evidence (a 10-Q, or a 6-K interim report), read from that report; null only where the evidence holds no interim report dated after the base year. interim_date = that report's period end, YYYY-MM-DD. Each figure is {value, scale, quotes} (value = the amount as printed, digits only, a positive number in the currency of the FILED RECORD; null for a figure the filings do not state): acquisitions_paid = cash paid for businesses net of cash acquired, plus debt assumed; buybacks_paid = cash paid to repurchase shares; shares_issued_proceeds = cash received from issuing shares; special_distributions = distributions to shareholders beyond the regular dividend; disposals_received = cash received from selling businesses; shares_outstanding = the shares outstanding at the interim date or on its cover page. Acquired businesses belong in your forecast inputs, and code takes their price off the value from these figures, so you neither leave an acquisition out of your inputs nor lower them for its cost. Likewise a business sold since the base year leaves your forecast inputs (its earnings are gone; code adds the cash received from these figures). Ordinary earnings, capital spending and regular dividends of the period are not events: year 1 already holds them. Two further judgements, flags only (no number moves): tax_rate_representative = whether the tax rate in the FILED RECORD is one the company can keep paying; debt_level_representative = whether the total debt in the FILED RECORD is the level the company will keep relative to its size; each is yes, no or unclear with one sentence.
 Every reason needs at least one exact quote copied character for character from the evidence item it cites (id = the id in brackets at the head of the item, e.g. F1 or P2; the FILED RECORD has id REC and any reason may cite it). Do not quote the PRIOR READ: it is not evidence. biggest_risks: the largest risks to your inputs; bear_value = the number that input would have if the risk happened.
 Schema:
@@ -794,7 +800,7 @@ def tax_adjusted(f, b, market_cap, obj, code_ev):
         a = vrun.base_at_tax(f, b, market_cap, tau)
     except desk.DeskRefusal:
         return b, None
-    a.update({k: b[k] for k in ("nonop", "nonop_profile", "capital") if k in b})
+    a.update({k: b[k] for k in ("nonop", "nonop_profile", "capital", "range_key") if k in b})
     return a, {"from": b["tau"], "to": tau, "current_year_rate": y1["rate"], "statutory": stat[0]}
 
 
@@ -1210,38 +1216,66 @@ def value_inputs(b, r, inp):
 
 
 def desk_value(b, r, inp):
-    """(value per share, desk result) from numeric inputs, through desk.value_operating on the pinned base: forecast.assemble's own arithmetic with
-    the five yearly paths typed instead of blended. Raises desk.DeskRefusal; AssertionError when V1 (checks._recompute) disagrees."""
+    """(value per share, desk result) from numeric inputs, through tracked.value on the pinned base. Raises desk.DeskRefusal; AssertionError when V1
+    (tracked.recompute) disagrees. `tau_long` and `capital` are on every base value() prepares; without them the tax rate and the cost of debt stay."""
     rev = [float(b["R0"])]
     for g in inp["rev_growth"]:
         rev.append(rev[-1] * (1 + float(g)))
-    amort, _ = desk.amortization_path(b["amort_schedule"], b["amort_thereafter"], 5)
-    x_m = inputs.bridge_x_margin(b, [float(m) for m in inp["op_margin"]], rev[1:], amort[:5])
-    capex = [float(inp["capex_to_revenue"]) * R for R in rev[1:]]
-    m_long = inputs.bridge_x_margin(b, [float(inp["long_run_op_margin"])], [rev[-1]])[0]
+    if b.get("k0") is None:
+        raise desk.DeskRefusal("bridge_unavailable", "no bridge constant: operating income or pretax income for the base year is not filed")
+    cap, ron = b.get("capital") or {}, float(inp["return_on_new_investment_long_run"])
+    interest, nci = b.get("k0_interest") or 0.0, b.get("k0_nci") or 0.0
     # DA1: a negative pooled ratio is a data fault (stamped da_pooled_ratio_negative), never a negative depreciation
-    d = {"revenue": rev, "margin": x_m, "capex": capex, "d_ratio": max(0.0, b["d_ratio"]), "w": b["w"], "p_ratio": b["p_ratio"], "rou_ratio": b["rou_ratio"],
-         "amort_schedule": b["amort_schedule"], "amort_thereafter": b["amort_thereafter"], "delta": b["delta"], "kd": b["kd"], "tau": b["tau"],
-         "r": float(r), "g_T": float(inp["terminal_growth"]), "F": int(inp["fade_years"]), "H": 0,
-         "ronic0": float(inp["return_on_new_investment_long_run"]) if inputs.E0_DEFERRED in b["stamps"] else b["ronic0"],      # no base-year return to start from: the read's long-run return throughout
-         "ronic_T": float(inp["return_on_new_investment_long_run"]), "m_long": m_long, "shares": b["shares"], "excess_cash": b["excess_cash"],
-         "stub_days": b["stub_days"], "ppe": b.get("ppe"), "real_estate": bool(b.get("real_estate")), "mid_year": bool(b.get("mid_year"))}
-    v = desk.value_operating(d)
-    checks._recompute(d, v)
+    d = {"revenue": rev, "op_margin": [float(m) for m in inp["op_margin"]], "op_margin_long": float(inp["long_run_op_margin"]),
+         "capex": [float(inp["capex_to_revenue"]) * R for R in rev[1:]], "d_ratio": max(0.0, b["d_ratio"]), "ppe": b.get("ppe"), "w": b["w"], "p_ratio": b["p_ratio"], "rou_ratio": b["rou_ratio"],
+         "amort_schedule": b["amort_schedule"], "amort_thereafter": b["amort_thereafter"], "other": b["k0"] - interest - nci, "nci": nci / b["R0"], "interest0": interest,
+         "kd": b["kd"], "delta": b["delta"], "tau": b["tau"], "tau_long": b.get("tau_long", b["tau"]), "rf": cap.get("rf"), "market_cap": cap.get("market_cap"),
+         "r": float(r), "g_T": float(inp["terminal_growth"]), "F": int(inp["fade_years"]),
+         "ronic0": ron if inputs.E0_DEFERRED in b["stamps"] else b["ronic0"],      # no base-year return to start from: the read's long-run return throughout
+         "ronic_T": ron, "shares": b["shares"], "excess_cash": b["excess_cash"], "stub_days": b["stub_days"], "real_estate": bool(b.get("real_estate")), "mid_year": bool(b.get("mid_year"))}
+    v = tracked.value(d)
+    tracked.recompute(d, v)
     return v["value_per_share"], v
 
 
+RANGE_NAMES = ("rev_growth", "op_margin", "long_run_op_margin", "rev_growth_y3")
+
+
+def tax_path(f, b, family):
+    """The base with the tax rate it moves to (tracked.tax_long) and the record of it, from the filed yearly rates."""
+    own = family == "real_estate" or (str(f.get("_sic") or "").strip().isdigit() and int(str(f["_sic"]).strip()) in tracked.TONNAGE_SIC)
+    to, rec = tracked.tax_long(b["tau"], *(_by_end(f, k) for k in ("revenue", "pretax_income", "tax_provision")), b["fy0"], own_law=own)
+    return dict(b, tau_long=to, tax_path=rec)
+
+
+def range_key(f, b, family):
+    """What the similar cases are chosen by (ranges.key_of): the filed operating margins of the last five years, and how much of year 1 is filed."""
+    rev, oi = _by_end(f, "revenue"), _by_end(f, "operating_income")
+    ends = [e for e in sorted(set(rev) & set(oi)) if e <= b["fy0"] and rev[e] > 0]
+    return ranges.key_of(family, [oi[e] / rev[e] for e in ends if int(b["fy0"][:4]) - int(e[:4]) < 5], (b.get("ytd") or {}).get("quarter"))
+
+
 def values(b, r, inp, rng):
-    """({base, bear, bull: value per share}, [what the desk could not value], the base's desk result)."""
-    out, problems, base_v = {}, [], None
-    for name, i in (("base", inp), ("bear", scenario_inputs(inp, rng, 0)), ("bull", scenario_inputs(inp, rng, 1))):
+    """({base, bear, bull: value per share}, [what the desk could not value], the base's desk result, its "distribution" the values of the similar cases)."""
+    return range_values(value_inputs, RANGE_NAMES, b, r, inp, rng)
+
+
+def range_values(value_of, names, b, r, inp, rng):
+    """values() of both routes: base = the read's own inputs; bear and bull = the values with 1 similar case in 4 below and above (ranges.spread)."""
+    try:
+        base, v = value_of(b, r, inp)
+    except (desk.DeskRefusal, ArithmeticError) as e:
+        return {}, [f"the desk could not value the base inputs: {e}"], None
+
+    def one(j):
         try:
-            out[name], v = value_inputs(b, r, i)
-        except (desk.DeskRefusal, ArithmeticError) as e:
-            problems.append(f"the desk could not value the {name} inputs: {e}")
-        else:
-            base_v = v if name == "base" else base_v
-    return out, problems, base_v
+            return value_of(b, r, j)[0]
+        except (desk.DeskRefusal, ArithmeticError):
+            return None
+    dist = ranges.spread(one, inp, rng, b["range_key"], names, r)
+    if dist is None:
+        return {"base": base}, ["the desk could not value half of the similar cases (bear, bull)"], v
+    return {"base": base, "bear": dist.pop("low"), "bull": dist.pop("high")}, [], dict(v, distribution=dist)
 
 
 def old_defaults(b, bar, r):
@@ -1280,19 +1314,20 @@ def flags_of(obj, b, rec, verified, vals):
     return out
 
 
-def _tax_range(f, b, market_cap, inp, rng, r, vals, cash=None, nonop_d=0.0, events=None):
+def _tax_range(f, b, market_cap, inp, rng, r, vals, cash=None, nonop_d=0.0, events=None, *, family):
     """The same read valued at the second rate of a statutory tax fallback, in the shape of run._tax_range. The first values are never touched.
     The same checked adjustments (cash, the held non-operating amount, capital events) are made on the second rate's base (WO_NC9a, WO_NC10a, G2)."""
     tf = b["tax_fallback"]
-    tr = {"rate": tf["rate"], "rate_alt": tf["rate_alt"], "values": vals, "values_alt": None, "status_alt": None}
+    tr = {"rate": tf["rate"], "rate_alt": tf["rate_alt"], "values": vals, "values_alt": None, "distribution_alt": None, "status_alt": None}
     try:
-        second = dict(vrun.alt_tax_base(f, b, market_cap), **({"capital": b["capital"]} if "capital" in b else {}))
-        alt, problems, _ = values(adjust_base(second, cash, nonop_d, events)[0], r, inp, rng)
+        second = tax_path(f, dict(vrun.alt_tax_base(f, b, market_cap), **{k: b[k] for k in ("capital", "range_key") if k in b}), family)
+        alt, problems, v = values(adjust_base(second, cash, nonop_d, events)[0], r, inp, rng)
     except desk.DeskRefusal as e:
         return dict(tr, status_alt=f"no_call: {e.code}: {e}")
     except AssertionError as e:
         return dict(tr, status_alt=f"engine_defect: {e}")
-    return dict(tr, values_alt=alt if not problems else None, status_alt="ok" if not problems else "no_call: " + "; ".join(problems))
+    return dict(tr, values_alt=alt if not problems else None, distribution_alt=v["distribution"] if not problems else None,
+                status_alt="ok" if not problems else "no_call: " + "; ".join(problems))
 
 
 # ---------------------------------------------------------------- one run
@@ -1373,6 +1408,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     div, why_div = distributions.paid_since(packet["ticker"], b["fy0"], T_, online=online)
     b = dict(b, capital={"market_cap": market_cap, "price": price, "rf": prov.get("rf"), "erp": prov.get("closure_erp"), "dividends": div,
                          "dividends_absent": why_div, "balance": (code_ev or {}).get("balance")})
+    b = dict(b, range_key=range_key(f, b, family))
     result["base"] = b
     f_all = facts.build(cik, runner._parse_t(packet["decision_time_utc"]), online=False, root=root, years=ALL_YEARS, substitute_revenue=True, substitute_items=True)
     rec_text, rec = (V.record_text if V else record_text)(f, f_all, b, r, prov)
@@ -1418,6 +1454,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
                 verified = verify_quotes(obj, texts if n else as_quoted(texts, stored))
                 problems = numeric_problems(obj, r) + quote_problems(verified)
                 bt, taxed = tax_adjusted(f, b, market_cap, obj, code_ev)
+                bt = tax_path(f, bt, family)
                 ep, read_ev = read_events(obj, b, texts, interim, xbrl=bool(code_ev and code_ev.get("found")))  # WO_NC10a
                 ev = None if ep else resolve_events(code_ev, read_ev, market_cap, price)
                 ap, b_adj, adj, cash, nonop_d = read_adjustments(obj, bt, texts, ev, r=r, inp=obj["inputs"], price=price, attempt=n or stored.get("attempt") or 1)       # WO_NC9a, G2
@@ -1474,6 +1511,9 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
                            "seam_ratio": base_v["seam_ratio"], "da_rule": base_v["da_rule"], "wedge_rate_5": base_v["wedge_rate_5"],
                            "depreciation_kept_rate": base_v["depreciation_kept_rate"]}}
     dec["rate"] = {k: prov.get(k) for k in ("version", "rf", "closure_erp", "loading_adjusted", "beta")} | {"ke": r}           # B1
+    dec["distribution"] = base_v["distribution"]
+    dec["debt"] = {k: base_v[k] for k in ("kd_from", "kd_to", "coverage")} | {"owed": [base_v["debt"][0], base_v["debt"][5], base_v["debt"][-1]]}
+    dec["tax_path"] = bt["tax_path"]
     dec["rate_band"] = rate_band(b_adj, r, inp, rng, prov["closure_erp"])                                                                              # B1
     dec["flags"] = dec["flags"] + ebitda_flags(f, b, base_v, inp) + capex_flags(b, inp, family)                                     # DA1, DA2
     if V:
@@ -1486,26 +1526,27 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
             dec["flags"] = dec["flags"] + [f"press_reports_left_out_for_length: {', '.join(news_out)}"]
     result.update(status="ok", values=vals, checks={"prob": dict(checks.PROB), "version": DECIDED_VERSION}, inputs=obj, checked_attempt=n, judged_by=judge(n, stored), judged_attempt=n or stored.get("attempt"), decided=dec)
     if b.get("tax_fallback"):
-        result["tax_range"] = _tax_range(f, bt, market_cap, inp, rng, r, vals, cash, nonop_d, ev)
+        result["tax_range"] = _tax_range(f, bt, market_cap, inp, rng, r, vals, cash, nonop_d, ev, family=family)
     if adj.get("non_operating") and adj["non_operating"]["mode"] != "base_year_default":
-        adj["non_operating"]["at_code_figure"] = at_code_figure(f, bt, market_cap, inp, rng, r, prov, cash, ev, adj["non_operating"]["profile"])
+        adj["non_operating"]["at_code_figure"] = at_code_figure(f, bt, market_cap, inp, rng, r, prov, cash, ev, adj["non_operating"]["profile"], family)
     return _write(run_dir, result)
 
 
-def at_code_figure(f, b, market_cap, inp, rng, r, prov, cash, ev, pf):
+def at_code_figure(f, b, market_cap, inp, rng, r, prov, cash, ev, pf, family):
     """v3.8.2: the same checked read valued with code's own non-operating amount (nonop_code_figure) in place of the read's: {k_recur, rule, values,
     rate_band, values_alt (the tax fallback's second rate, or None)}, kept for nonop_tiebreak; None where the desk refuses that amount."""
     k, rule = nonop_code_figure(pf)
     d = pf["k_other0"] - k
     try:
         bk = adjust_base(b, cash, d, ev)[0]
-        vals, problems, _ = values(bk, r, inp, rng)
+        vals, problems, v = values(bk, r, inp, rng)
     except (desk.DeskRefusal, AssertionError):
         return None
     if problems:
         return None
-    alt = _tax_range(f, b, market_cap, inp, rng, r, vals, cash, d, ev)["values_alt"] if b.get("tax_fallback") else None
-    return {"k_recur": k, "rule": rule, "values": vals, "rate_band": rate_band(bk, r, inp, rng, prov["closure_erp"]), "values_alt": alt}
+    alt = _tax_range(f, b, market_cap, inp, rng, r, vals, cash, d, ev, family=family) if b.get("tax_fallback") else {}
+    return {"k_recur": k, "rule": rule, "values": vals, "distribution": v["distribution"], "rate_band": rate_band(bk, r, inp, rng, prov["closure_erp"]),
+            "values_alt": alt.get("values_alt"), "distribution_alt": alt.get("distribution_alt")}
 
 
 # ---------------------------------------------------------------- B1 and DA1 (2026-12-08)
@@ -1523,10 +1564,11 @@ def rate_band(b, r, inp, rng, erp, values_of=None):
     out = {"ke_low": r - half, "ke_high": r + half, "half_width": half}
     for side, rr in (("low", r - half), ("high", r + half)):
         try:
-            vals, problems, _ = (values_of or values)(b, rr, inp, rng)
+            vals, problems, v = (values_of or values)(b, rr, inp, rng)
         except AssertionError as e:
             vals, problems = None, [str(e)]
         out[f"values_{side}"] = vals if not problems and len(vals) == 3 else None
+        out[f"distribution_{side}"] = v["distribution"] if out[f"values_{side}"] else None
         if out[f"values_{side}"] is None:
             out[f"why_{side}"] = "; ".join(problems)
     return out
@@ -1623,10 +1665,24 @@ def combine_runs(results):
                   "values": {k: (a["values"][k] + c["values"][k]) / 2 for k in ("bear", "base", "bull")},
                   "annotations": ([f"seeds_disagree: situation.cyclical ({', '.join(f'{s} {y}' for s, y in cyc.items())})"] if unclear else [])
                                  + gap_annotations(a["values"]["base"], c["values"]["base"]) + nonop_gap_annotations(a, c, base),
-                  "decided": {"version": DECIDED_VERSION, "method": METHOD, "runs": {s: dict(x["decided"], values=x["values"]) for s, x in ok.items()},
+                  "decided": {"version": DECIDED_VERSION, "method": METHOD, "runs": {s: reported(x) for s, x in ok.items()}, "distributions": [x["decided"]["distribution"] for x in (a, c)],
                               "run_gap": run_gap(a["values"]["base"], c["values"]["base"]), "situation_unclear": unclear, "flags": flags,
                               "value_at_old_defaults": d1["value_at_old_defaults"], "old_defaults_inputs": d1["old_defaults_inputs"],
                               "rate": d1.get("rate"), "rate_band": band_of_runs(a, c)}}
+
+
+def reported(x):
+    """A run's `decided` as the report keeps it: with its values, without the distributions behind the report's own (the run's result.json has them)."""
+    d = dict(x["decided"], values=x["values"])
+    d.pop("distribution")
+    if d.get("rate_band"):
+        d["rate_band"] = {k: v for k, v in d["rate_band"].items() if not k.startswith("distribution")}
+    nr = (d.get("adjustments") or {}).get("non_operating")
+    if nr and nr.get("at_code_figure"):
+        al = {k: v for k, v in nr["at_code_figure"].items() if not k.startswith("distribution")}
+        al["rate_band"] = {k: v for k, v in al["rate_band"].items() if not k.startswith("distribution")}
+        d["adjustments"] = dict(d["adjustments"], non_operating=dict(nr, at_code_figure=al))
+    return d
 
 
 def nonop_gap(a, c, base):
@@ -1661,10 +1717,10 @@ def nonop_tiebreak(results):
         note = (f"non_operating_tiebreak_code_figure: the runs' non-operating amounts moved the value {g:.1%} apart "
                 f"({'; '.join(f'run {t}: {m} {k:,.0f}' for t, (m, k) in reads.items())}); both valued at code's {al['k_recur']:,.0f} ({al['rule']})")
         nr2 = dict(nr, k_recur=al["k_recur"], read_mode=nr["mode"], read_k_recur=nr["k_recur"], mode="tiebreak_code_figure", read_values=x["values"])
-        dec = dict(x["decided"], adjustments=dict(x["decided"]["adjustments"], non_operating=nr2), rate_band=al["rate_band"], flags=x["decided"]["flags"] + [note])
+        dec = dict(x["decided"], adjustments=dict(x["decided"]["adjustments"], non_operating=nr2), rate_band=al["rate_band"], distribution=al["distribution"], flags=x["decided"]["flags"] + [note])
         y = dict(x, values=al["values"], decided=dec)
         if x.get("tax_range"):
-            y["tax_range"] = dict(x["tax_range"], values=al["values"], values_alt=al["values_alt"],
+            y["tax_range"] = dict(x["tax_range"], values=al["values"], values_alt=al["values_alt"], distribution_alt=al["distribution_alt"],
                                   status_alt="ok" if al["values_alt"] else x["tax_range"].get("status_alt"))
         out[s] = y
     return out
@@ -1691,13 +1747,14 @@ def band_of_runs(a, c):
     for side in ("low", "high"):
         va, vc = ba.get(f"values_{side}"), bc.get(f"values_{side}")
         out[f"values_{side}"] = {k: (va[k] + vc[k]) / 2 for k in ("bear", "base", "bull")} if va and vc else None
+        out[f"distributions_{side}"] = [x[f"distribution_{side}"] for x in (ba, bc)] if va and vc else None
     return out
 
 
 def tax_range_alt(ok):
-    """(the mean of the two runs' values at the second rate or None, status_alt, {seed: base value at the second rate})."""
+    """(the mean of the two runs' values at the second rate or None, status_alt, {seed: base value at the second rate}, the two runs' distributions at it)."""
     alts = {s: ((x.get("tax_range") or {}).get("values_alt")) for s, x in ok.items()}
     seed_base = {s: (a or {}).get("base") for s, a in alts.items()}
     if all(alts.values()):
-        return {k: sum(a[k] for a in alts.values()) / len(alts) for k in ("bear", "base", "bull")}, "ok", seed_base
-    return None, next((str((x.get("tax_range") or {}).get("status_alt")) for s, x in ok.items() if not alts[s]), "not_available"), seed_base
+        return {k: sum(a[k] for a in alts.values()) / len(alts) for k in ("bear", "base", "bull")}, "ok", seed_base, [x["tax_range"]["distribution_alt"] for x in ok.values()]
+    return None, next((str((x.get("tax_range") or {}).get("status_alt")) for s, x in ok.items() if not alts[s]), "not_available"), seed_base, None

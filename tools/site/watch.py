@@ -78,6 +78,17 @@ def closure(now, main):
     return None if old <= CLOSURE_DAYS else f"The reference closure is {old} days old (asof {d['asof']}); its monthly rebuild has not run."
 
 
+def market_premium(now, main):
+    f = main / "cache" / "market_premium.json"
+    if not f.exists():
+        return "The market premium file is missing: no stock can be valued."
+    d = json.loads(f.read_text(encoding="utf-8"))
+    old = (now.date() - datetime.strptime(d["asof"], "%Y-%m-%d").date()).days
+    if old > CLOSURE_DAYS:
+        return f"The market premium is {old} days old (asof {d['asof']}); its monthly update has not run."
+    return "; ".join(d["problems"]) or None
+
+
 def mri(now, outputs):
     """(problem of the run itself or None, {mri:<code>:<subject>: (severity, problem)})."""
     f = outputs / "health_watch.json"
@@ -104,7 +115,8 @@ def look(now=None, main=None, outputs=None, gh=None, notify=None):
         flag("workflow:gh", None)
     for key, part, kw in (("control_agent", lambda: control_agent(now, main), {}),
                           ("telegram_bot", lambda: telegram_bot(now, main), {}),
-                          ("closure", lambda: closure(now, main), {"every": timedelta(days=7)})):
+                          ("closure", lambda: closure(now, main), {"every": timedelta(days=7)}),
+                          ("market_premium", lambda: market_premium(now, main), {"every": timedelta(days=7)})):
         try:
             flag(key, part(), **kw)
         except Exception as e:  # noqa: BLE001

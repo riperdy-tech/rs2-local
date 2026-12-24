@@ -215,10 +215,10 @@ def _tax_range_decided(ok, shares):
     """WO_NC7: _tax_range for the decided method: the two runs' values at the second rate (decided_value._tax_range, per run) averaged like the first."""
     import decided_value
     tf = next(iter(ok.values()))["base"]["tax_fallback"]
-    alt, status, seed_base = decided_value.tax_range_alt(ok)
+    alt, status, seed_base, dists = decided_value.tax_range_alt(ok)
     return {"label": TAX_RANGE_LABEL, "rate": tf["rate"], "rate_alt": tf["rate_alt"], "source_tag": tf["source_tag"],
             "positive_pretax_years": tf["positive_pretax_years"], "pretax_years": tf["pretax_years"], "value_per_filed_share_alt": alt,
-            "equity_value_alt": alt["base"] * shares if alt and shares else None, "status_alt": status, "seed_base_alt": seed_base}
+            "equity_value_alt": alt["base"] * shares if alt and shares else None, "status_alt": status, "seed_base_alt": seed_base, "distributions_alt": dists}
 
 
 def report(t, source, T, q1, n, results, commit, interest_override=None):

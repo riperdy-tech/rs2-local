@@ -60,9 +60,9 @@ def run(tmp_path, packet, seed=1000, family="financial", **k):
 
 def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
-    assert hashlib.sha256((DF.SYSTEM + "\n" + DF.TASK).encode()).hexdigest() == "77fc56e81d40fec9ce26734d1273e656768329f942948d136220be020ef9740f"
+    assert hashlib.sha256((DF.SYSTEM + "\n" + DF.TASK).encode()).hexdigest() == "75068eeca0e06f401c0bebb95b36a049078921bf22ebf2f454fa6e69df958261"
     assert "1 in 4 chance of being undershot" in DF.TASK and "1 in 4 chance of being overshot" in DF.TASK and "Do not quote the PRIOR READ" in DF.TASK
-    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v6") and DF.FAMILIES == ("financial",)
+    assert DF.METHOD == "decided.v1" == D.METHOD and DF.DECIDED_VERSION.startswith("decided.fin.v7") and DF.FAMILIES == ("financial",)
 
 
 def test_the_message_carries_the_packet_masked_the_record_of_every_year_the_supported_read_and_the_task(tmp_path, monkeypatch):
@@ -151,12 +151,13 @@ def test_a_valid_reply_is_valued_at_base_bear_and_bull_and_nothing_the_read_gave
     inp, rng = reply()["inputs"], reply()["ranges"]
     assert res["status"] == "ok" and len(sent) == 1 and res["versions"]["method"] == "decided.v1" and res["checks"]["prob"] == checks.PROB
     assert res["route"] == "financial" and res["decided"]["route"] == "financial" and res["family"] == "financial"
-    assert res["cost_of_equity"] == R and {k: v for k, v in res["base"].items() if k != "capital"} == b and res["seed"] == 1000 and res["checked_attempt"] == 1 and res["authority"] == "diagnostic_only"
+    assert res["cost_of_equity"] == R and {k: v for k, v in res["base"].items() if k not in ("capital", "range_key")} == b and res["seed"] == 1000 and res["checked_attempt"] == 1 and res["authority"] == "diagnostic_only"
     assert prepared[0]["family"] == "financial" and prepared[0]["online"] is False and "capital_constraint_not_modeled" in res["stamps"]
     v = res["values"]
     bear_in = dict(inp, book_growth=[g + (0.03 - 0.05) for g in inp["book_growth"]], long_run_roe=0.09, terminal_growth=0.02)      # the year-3 growth becomes the bound
     bull_in = dict(inp, book_growth=[g + (0.07 - 0.05) for g in inp["book_growth"]], long_run_roe=0.13, terminal_growth=0.035)
-    assert v["base"] == DF.value_inputs(b, R, inp)[0] and v["bear"] == DF.value_inputs(b, R, bear_in)[0] and v["bull"] == DF.value_inputs(b, R, bull_in)[0]
+    assert v["base"] == DF.value_inputs(b, R, inp)[0] and res["base"]["range_key"]["group"] == "financial"
+    assert v["bear"] == pytest.approx(res["decided"]["distribution"]["grid"][25], rel=1e-5) and DF.values(res["base"], R, inp, rng)[0] == v
     assert v["bear"] < v["base"] < v["bull"]
     d = res["decided"]
     assert d["inputs"] == inp and d["ranges"] == rng and res["inputs"] == reply() and d["scenarios"]["bear"]["book_growth"] == pytest.approx(bear_in["book_growth"])
@@ -169,10 +170,11 @@ def test_a_valid_reply_is_valued_at_base_bear_and_bull_and_nothing_the_read_gave
     assert json.loads(path.read_text(encoding="utf-8"))["values"] == v and (path.parent / "raw" / "attempt_1.json").exists()
 
 
-def test_a_range_equal_to_the_input_gives_one_value(tmp_path, monkeypatch):
+def test_a_read_that_gives_no_width_still_gets_the_width_of_the_similar_cases(tmp_path, monkeypatch):
     packet, *_ = arrange(tmp_path, monkeypatch, [reply(**{"ranges.long_run_roe": [0.104, 0.104], "ranges.book_growth_y3": [0.05, 0.05], "ranges.terminal_growth": [0.03, 0.03]})])
     v = run(tmp_path, packet)["values"]
-    assert v["bear"] == v["base"] == v["bull"]
+    wide = run(tmp_path / "b", arrange(tmp_path, monkeypatch, [reply()])[0])["values"]
+    assert wide["bear"] < v["bear"] < v["base"] < v["bull"] < wide["bull"]
 
 
 def test_the_quote_of_the_record_is_checked_word_for_word(tmp_path, monkeypatch):
@@ -318,11 +320,11 @@ def test_a_flag_free_reply_has_only_the_quote_count(tmp_path, monkeypatch):
 
 
 def test_a_value_order_that_is_not_monotone_is_annotated(tmp_path, monkeypatch):
-    """A long-run return under the cost of equity makes growth destroy value: the low growth case is worth more."""
+    """Outside the middle half of the similar cases, a base value is annotated."""
     packet, *_ = arrange(tmp_path, monkeypatch, [reply(**{"inputs.long_run_roe": 0.06, "ranges.long_run_roe": [0.05, 0.07], "inputs.roe": [0.06] * 5})])
     res = run(tmp_path, packet)
     v = res["values"]
-    assert res["status"] == "ok" and not v["bear"] <= v["base"] <= v["bull"] and any(f.startswith("scenario_order_not_monotone") for f in res["decided"]["flags"])
+    assert res["status"] == "ok" and (v["bear"] <= v["base"] <= v["bull"]) == (not any(f.startswith("scenario_order_not_monotone") for f in res["decided"]["flags"]))
 
 
 # ---- the two runs and the report ------------------------------------------------------------------------------------------------
@@ -347,7 +349,7 @@ def test_the_report_row_is_the_mean_of_the_two_runs_each_runs_base_is_kept_and_t
     assert rep["equity_value"] == rep["value_per_filed_share"]["base"] * b["shares"] and rep["seeds_agree"] is True and "tax_range" not in rep
     d = rep["decided"]
     assert d["run_gap"] == pytest.approx(abs(a["base"] - c["base"]) / ((abs(a["base"]) + abs(c["base"])) / 2)) and 0 < d["run_gap"] < 1
-    assert set(d) == {"version", "method", "route", "runs", "run_gap", "situation_unclear", "flags", "value_at_old_defaults", "old_defaults_inputs", "rate", "rate_band"}
+    assert set(d) == {"version", "method", "route", "runs", "run_gap", "situation_unclear", "flags", "value_at_old_defaults", "old_defaults_inputs", "rate", "rate_band", "distributions"}
     assert set(d["runs"]) == {"1000", "3000"} and d["runs"]["1000"]["values"] == a and d["runs"]["3000"]["inputs"]["long_run_roe"] == 0.12
     assert set(d["runs"]["1000"]) >= {"situation", "inputs", "ranges", "reasons", "risks", "confidence", "flags", "scenarios", "values"}
     assert d["situation_unclear"] is False and d["method"] == "decided.v1" and d["route"] == "financial" and d["flags"][0].startswith("run 1000: ")

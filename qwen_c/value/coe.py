@@ -39,7 +39,7 @@ from qwen_c.value import beta as beta_mod
 from qwen_c.value.desk import DeskRefusal
 
 COE_VERSION = "m3q.coe.v1"
-COE_OWN_VERSION = "m3q.coe.v5"     # v5 2026-12-23: an insurer's beta is at least INSURER_BETA_MIN. v4 2026-12-15: the own beta is a daily winsorized beta with a one-year decay (beta.py v3). v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
+COE_OWN_VERSION = "m3q.coe.v6"     # v6 2026-12-24: the premium is market_premium.json (two methods, 12-month average), not one month's solve. v5 2026-12-23: an insurer's beta is at least INSURER_BETA_MIN. v4 2026-12-15: the own beta is a daily winsorized beta with a one-year decay (beta.py v3). v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
 ARCHIVAL_VERSION = "m3q.coe.archival.v2"     # v2 2026-11-09: the external premium (manifest "premium": "external")
 CLOSURE_ARCHIVAL_VERSION = "m3q.coe.archival.v1"   # what a closure-premium pinned set records: its computation is v1's, unchanged
 ARCHIVAL_ENV = "RS2_ARCHIVAL_COE_DIR"
@@ -71,6 +71,23 @@ def closure_path():
     common = subprocess.check_output(["git", "rev-parse", "--git-common-dir"], cwd=Path(__file__).resolve().parent, text=True).strip()
     root = (Path(__file__).resolve().parent / common).resolve().parent if not Path(common).is_absolute() else Path(common).resolve().parent
     return root / "cache" / "reference_closure.json"
+
+
+MARKET_PREMIUM_MAX_AGE = 45
+
+
+def market_premium():
+    """(premium, asof, record), or (None, asof or None, why): the decided method's market premium (tools/market_premium.py, 2026-12-24), the file beside the
+    closure artifact. No fallback to the closure's own premium: the two are made differently."""
+    p = closure_path().with_name("market_premium.json")
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        erp, asof = float(d["erp"]), date.fromisoformat(d["asof"])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return None, None, f"no usable {p.name} ({type(e).__name__})"
+    if not 0.02 < erp < 0.10 or (date.today() - asof).days > MARKET_PREMIUM_MAX_AGE:
+        return None, asof, f"{p.name}: premium {erp} of {asof}"
+    return erp, asof, {k: d.get(k) for k in ("version", "ours_months", "his_months", "held")}
 
 
 def _asof(src):
@@ -180,7 +197,7 @@ def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None,
         rf, rf_src = rs2_data.anchor_risk_free_rate()
         ga, ga_src = rs2_data.anchor_terminal_g()
         load = rs2_data.coe_loading(sector)
-        erp, erp_asof, erp_why = rs2_data.reference_closure(closure or closure_path())
+        erp, erp_asof, erp_why = market_premium() if ticker is not None and closure is None else rs2_data.reference_closure(closure or closure_path())
         archival = None
     legs = {"rf": (rf, _asof(rf_src)), "g_anchor": (ga, _asof(ga_src)), "loading": (load[0] if load else None, None),
             "closure_erp": (erp, _asof(erp_asof))}
@@ -217,6 +234,8 @@ def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None,
             "loading_raw": load[1], "closure_erp": erp, "closure_asof": str(erp_asof), "sector": sector, "stamps": stamps}
     if own:
         prov["beta"] = own
+    if ticker is not None and closure is None and not archival:
+        prov["market_premium"] = erp_why
     if archival:
         prov["archival"] = dict(archival, legs_after_T=late)
         if archival.get("premium") == "external":

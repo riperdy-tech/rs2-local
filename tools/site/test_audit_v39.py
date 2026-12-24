@@ -108,7 +108,7 @@ def test_the_value_of_an_indebted_company_no_longer_counts_the_cash_whole():
 
 @pytest.mark.net_cash
 def test_cash_is_never_worth_more_than_its_face():
-    dear = _b(k0=_b()["k0"] + 5 * M, k0_interest=6 * M)                                                               # 6 million of interest beside 20 of debt
+    dear = _b(k0=_b()["k0"] + 5 * M, k0_interest=6 * M, kd=0.30)                                                      # 6 million of interest on 20 of debt
     plain = {k: v for k, v in dear.items() if k != "capital"}
     assert D.desk_value(D.net_cash(dear, R)[0], R, INP)[0] > D.value_inputs(plain, R, INP)[0]                         # the interest saved would be worth more
     assert D.value_inputs(dear, R, INP)[0] == pytest.approx(D.value_inputs(plain, R, INP)[0])                         # so the cash stays at face
