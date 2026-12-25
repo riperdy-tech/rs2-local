@@ -1327,7 +1327,7 @@ def claim(t):
     if p.exists():
         import formation_run as FR
         try:
-            dead = not FR.pid_alive(int(json.loads(p.read_text(encoding="utf-8"))["pid"]))
+            dead = not FR.pid_alive(int(json.loads(p.read_text(encoding="utf-8"))["pid"]), p.stat().st_mtime)
         except (ValueError, KeyError, OSError):
             dead = False
         if dead or time.time() - p.stat().st_mtime > CLAIM_STALE_HOURS * 3600:     # its worker is gone, or it is too old
@@ -1516,7 +1516,7 @@ def take_lock():
     import formation_run as FR
     if LOCK.exists():
         try:
-            if FR.pid_alive(int(LOCK.read_text().strip())):
+            if FR.pid_alive(int(LOCK.read_text().strip()), LOCK.stat().st_mtime):
                 return False
         except ValueError:
             pass

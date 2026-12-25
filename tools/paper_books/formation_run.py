@@ -38,9 +38,10 @@ def ollama_up():
         return False
 
 
-def pid_alive(pid):
+def pid_alive(pid, since=None):
     """Whether a process with this pid is running. Not os.kill(pid, 0): on Windows that TERMINATES the process (found by WO_P2's builder;
-    copied from m3p_monitor.pid_alive)."""
+    copied from m3p_monitor.pid_alive). `since` (a time.time() value, the moment the pid was written down): a process that started later is another
+    program that was given the number of the dead one (2026-12-25: a stopped worker's lock held the next worker off)."""
     import ctypes
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.OpenProcess.restype = ctypes.c_void_p
@@ -50,9 +51,13 @@ def pid_alive(pid):
     h = k.OpenProcess(0x1000, False, int(pid))                         # PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
         return ctypes.get_last_error() == 5                            # access denied: it exists
-    code = ctypes.c_uint32()
+    code, t = ctypes.c_uint32(), [ctypes.c_uint64() for _ in range(4)]
     ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+    k.GetProcessTimes.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(ctypes.c_uint64)] * 4
+    timed = since is not None and k.GetProcessTimes(h, *(ctypes.byref(x) for x in t))
     k.CloseHandle(h)
+    if timed and t[0].value / 1e7 - 11644473600 > since + 2:           # started after the pid was written (2 s for the clocks): not the same process
+        return False
     return bool(ok) and code.value == 259                              # STILL_ACTIVE
 
 

@@ -1130,7 +1130,7 @@ def take_lock():
     import formation_run as FR
     if LOCK.exists():
         try:
-            if FR.pid_alive(int(LOCK.read_text().strip())):
+            if FR.pid_alive(int(LOCK.read_text().strip()), LOCK.stat().st_mtime):
                 return False
         except ValueError:
             pass

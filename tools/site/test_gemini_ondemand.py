@@ -1,6 +1,8 @@
 """The Gemini list worker's verdict label and its refresh rule (gemini_ondemand.verdict / last_analysed)."""
 import json
+import os
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -122,9 +124,9 @@ def test_a_claim_of_a_process_that_is_gone_is_taken_over(tmp_path, monkeypatch):
     import formation_run as FR
     monkeypatch.setattr(G, "CLAIMS", tmp_path)
     (tmp_path / "X.json").write_text(json.dumps({"arm": "gemini", "pid": 999999, "at": "2026-11-16T00:00:00Z"}), encoding="utf-8")
-    monkeypatch.setattr(FR, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(FR, "pid_alive", lambda pid, since=None: True)
     assert G.claim("X") is False                     # its worker is alive: not ours
-    monkeypatch.setattr(FR, "pid_alive", lambda pid: False)
+    monkeypatch.setattr(FR, "pid_alive", lambda pid, since=None: False)
     assert G.claim("X") is True                      # its worker is gone: taken over at once, not after three hours
 
 
@@ -445,3 +447,15 @@ def test_the_everyday_worker_ends_when_its_days_are_over_without_waiting_for_an_
     monkeypatch.setattr(G, "next_name", lambda: (_ for _ in ()).throw(AssertionError("no name is taken")))
     monkeypatch.setattr(G, "VALUE_METHOD", "decided")
     assert G.work(None, False) == 0 and "goes to glm" in (tmp_path / "w.log").read_text(encoding="utf-8")
+
+
+def test_a_dead_workers_number_given_to_another_program_holds_no_lock(tmp_path, monkeypatch):
+    import formation_run as FR
+    assert FR.pid_alive(os.getpid()) and FR.pid_alive(os.getpid(), time.time())                              # this process, started before its lock was written
+    assert not FR.pid_alive(os.getpid(), time.time() - 30 * 86400)                                           # a lock a month older than the process of that number
+    monkeypatch.setattr(G, "SITE", tmp_path)
+    monkeypatch.setattr(G, "LOCK", tmp_path / "w.lock")
+    G.LOCK.write_text(str(os.getpid()))
+    assert not G.take_lock()
+    os.utime(G.LOCK, (time.time() - 30 * 86400,) * 2)
+    assert G.take_lock()
