@@ -71,6 +71,26 @@ def test_long_term_loans_under_their_own_names_are_read_where_no_usual_long_term
     assert "debt_noncurrent_part_from_loan_tags" in b["stamps"]
 
 
+def test_a_total_that_is_only_the_long_term_line_leaves_out_what_is_due_within_a_year():
+    def base(f, **kw):
+        return inputs.base(f, market_cap=180.0, bill_rate=ti.BILL, **kw)
+    f = dict(ti.facts(), debt_total=series([19, 19], tag="LongTermDebt"))                        # beside a long-term line of 19 and a current part of 1
+    b = base(f, decided=True)
+    assert b["debt0"] == 20 and b["debt_basis"] == "components" and "debt_total_tag_ambiguous" not in b["stamps"]
+    assert base(f)["debt0"] == 19                                                                 # the decided method only
+    assert base(dict(f, debt_total=series([20, 20], tag="LongTermDebt")), decided=True)["debt_basis"] == "LongTermDebt"        # a total that holds the current part
+
+
+def test_ifrs_leases_already_inside_the_borrowings_are_not_added_again():
+    def base(f, **kw):
+        return inputs.base(f, market_cap=180.0, bill_rate=ti.BILL, **kw)
+    f = dict(ti.facts(), debt_total=series([20, 20], tag="Borrowings"), lease_interest_ifrs16=series([0.2, 0.2]), lease_liabilities_ifrs16=series([4, 4]))
+    assert base(f, decided=True)["debt0"] == 24
+    assert base(dict(f, financing_liabilities_ifrs=series([24, 24])), decided=True)["debt0"] == 24                              # IAS 7's total: the borrowings and the leases beside them
+    b = base(dict(f, financing_liabilities_ifrs=series([20, 20])), decided=True)                 # ... is the borrowings line: the leases are inside it
+    assert b["debt0"] == 20 and b["debt_basis"] == "Borrowings" and "debt_includes_ifrs16_lease_liabilities" not in b["stamps"]
+
+
 # ---- a dealer's floor plan ---------------------------------------------------------------------------------------------------------------
 
 def test_the_interest_on_floor_plan_notes_is_a_cost_that_grows_with_sales_and_not_the_debts():

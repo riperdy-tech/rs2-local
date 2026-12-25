@@ -354,7 +354,7 @@ def test_the_ask_again_names_are_one_arms_and_no_other_stale_only_worker_takes_t
     monkeypatch.setattr(G, "ARM", G.ASK_AGAIN_ARM)
     assert {G.next_name()[0], G.next_name()[0]} == {"AAA", "BBB"} and G.next_name() is None
     assert G.ask_again(drop="AAA") == {"BBB"} == G.ask_again(drop="AAA")
-    assert G.ARMS[G.ASK_AGAIN_ARM]["effort"] == "medium" and G.ARMS["sonnet"].get("effort", "high") == "high"
+    assert {(G.ARMS[a]["model"], G.ARMS[a]["effort"]) for a in (G.ASK_AGAIN_ARM, "sonnet")} == {("claude-sonnet-5-6", "medium")}         # one standard reader (operator 2026-12-25)
 
 
 def test_a_stale_only_worker_takes_only_method_stale_names(tmp_path, monkeypatch):

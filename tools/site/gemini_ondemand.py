@@ -80,8 +80,9 @@ EFFORT = "high"                       # operator 2026-11-16: thinking effort is 
 ARMS = {"gemini": {"model": "gemini-4-hydrogen-high", "floors": {"gemini-5h": 0.08, "gemini-weekly": 0.025}},
         "opus": {"model": "claude-opus-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
         # sonnet: the same route as opus with the smaller model, at the same effort (operator 2026-11-17: test whether it gets close
-        # at less quota). Not scheduled; an arm only so a test runs the worker's own code.
-        "sonnet": {"model": "claude-sonnet-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
+        # at less quota). The everyday reader. Operator 2026-12-25, "Lock Sonnet 5.6 medium as the standard reader": Sonnet 5.5 at high
+        # effort put values 10% above GLM's, 5.6 at medium effort within 1% (same instructions)
+        "sonnet": {"model": "claude-sonnet-5-6", "effort": "medium", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
         # sonnet_medium: operator 2026-12-24, "Use sonnet 5.6 medium effort ... For the 25": the names of ask_again() only, with its own lock and runs
         "sonnet_medium": {"model": "claude-sonnet-5-6", "effort": "medium", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
         # haiku: operator 2026-12-18, the rest of the v3.6 re-review on Claude Haiku (same messages, same effort, its own lock and runs)
