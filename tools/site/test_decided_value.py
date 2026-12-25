@@ -107,7 +107,7 @@ def run(tmp_path, packet, seed=1000, family="operating", **k):
 
 def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
-    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "f0f47cb4362ff2480934cb798dc3fd6e8c0b48f29078f5839bcd093db5cfc41e"
+    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "85c36a588ad47753e628c294a859b5bbec9e0a0b499f286041a9ce7f3424022d"
     assert "1 in 4 chance of being undershot" in D.TASK and "1 in 4 chance of being overshot" in D.TASK and "Do not quote the PRIOR READ" in D.TASK
     assert D.METHOD == "decided.v1" and D.DECIDED_VERSION.startswith("decided.v4")        # WO_NC10a: the label stays, the prompt version moves
     assert "cash_not_free" in D.TASK and "non_operating_recurring" in D.TASK and "tax_rate_representative" in D.TASK and "debt_level_representative" in D.TASK

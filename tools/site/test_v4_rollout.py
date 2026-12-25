@@ -160,3 +160,14 @@ def test_a_forecast_is_kept_where_only_the_debt_or_a_small_part_of_the_base_year
     s = lambda **k: D.seen_by_read(dict(b, **k))                                                                       # noqa: E731
     assert D.same_to_the_read(s(), s(ronic0=.23, debt0=60.0, w=.20)) and D.same_to_the_read(s(ronic0=.92), s(ronic0=.70))
     assert not D.same_to_the_read(s(), s(ronic0=.20)) and not D.same_to_the_read(s(), s(x0=8.9)) and not D.same_to_the_read(s(), D.seen_by_read(dict(R0=100.0, x0=9.0)))
+
+
+def test_the_record_prints_the_return_on_added_capital_only_where_the_capital_grew_by_a_quarter():
+    ends = [f"{y}-12-31" for y in range(2019, 2026)]
+    s = lambda vs: {"values": [{"end": e, "value": v * 1e6, "tag": "T"} for e, v in zip(ends, vs)]}                    # noqa: E731
+    f = lambda eq: dict(operating_income=s([10, 10, 12, 14, 16, 20, 20]), equity=s(eq), cash=s([0] * 7), goodwill=s([50] * 7))      # noqa: E731
+    b = dict(fy0="2025-12-31", tau=.25)
+    line = D.added_return_line(f([150, 150, 160, 170, 180, 190, 200]), b)
+    assert "5 years: 0.1500 (after-tax operating profit $7.5 million on $50.0 million of tangible capital); 10 years: not filed." in line
+    assert "5 years: tangible capital flat" in D.added_return_line(f([150] * 6 + [174]), b)                             # up 24%
+    assert "0 to 10%" in D.BASE_RATES and "ADDED tangible capital" in D.TASK
