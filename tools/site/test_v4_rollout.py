@@ -147,3 +147,16 @@ def test_the_hourly_look_tells_a_missing_an_old_and_a_held_premium(tmp_path):
     assert watch.market_premium(now, tmp_path) == "held"
     f.write_text(json.dumps({"asof": "2026-10-15", "problems": []}))
     assert "70 days old" in watch.market_premium(now, tmp_path)
+
+
+def test_interest_far_above_what_the_counted_debt_would_cost_is_flagged():
+    v = dict(kd_from=.18, kd_to=.06, debt=[1000.0], tau_to=.25)
+    assert D.debt_flags(v, .10, 2000.0)[0].startswith("interest_high_for_the_debt_counted: 18.0% on 1,000, refinanced at 6.0%; the saving is worth 45%")
+    assert D.debt_flags(v, .10, 20000.0) == [] and D.debt_flags(dict(v, kd_from=.05), .10, 2000.0) == [] and D.debt_flags(v, .10, None) == []
+
+
+def test_a_forecast_is_kept_where_only_the_debt_or_a_small_part_of_the_base_year_return_is_restated():
+    b = dict(R0=100.0, x0=9.0, ronic0=.26, debt0=20.0, w=.18)
+    s = lambda **k: D.seen_by_read(dict(b, **k))                                                                       # noqa: E731
+    assert D.same_to_the_read(s(), s(ronic0=.23, debt0=60.0, w=.20)) and D.same_to_the_read(s(ronic0=.92), s(ronic0=.70))
+    assert not D.same_to_the_read(s(), s(ronic0=.20)) and not D.same_to_the_read(s(), s(x0=8.9)) and not D.same_to_the_read(s(), D.seen_by_read(dict(R0=100.0, x0=9.0)))

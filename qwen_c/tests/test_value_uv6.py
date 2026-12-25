@@ -3,7 +3,7 @@ the readings a filed part contradicts (the old refusal stands), and that a compa
 import pytest
 
 from qwen_c.tests import test_value_inputs as ti
-from qwen_c.tests.test_value_inputs import base, series
+from qwen_c.tests.test_value_inputs import base, inputs, series
 from qwen_c.tests.test_value_uv2 import refusal
 
 
@@ -39,6 +39,33 @@ def test_a_company_with_a_debt_tag_is_unchanged_by_finance_lease_facts():
     f = ti.facts()
     f["finance_lease_total"] = series([5, 5])
     assert base(f) == base(ti.facts())
+
+
+def test_finance_leases_beside_a_debt_tag_are_debt_too_under_the_decided_method():
+    def base(f=None, **kw):
+        return inputs.base(f or ti.facts(), market_cap=180.0, bill_rate=ti.BILL, **kw)
+    f, b0 = ti.facts(), base(decided=True)
+    f["finance_lease_total"], f["finance_lease_current"], f["finance_lease_noncurrent"] = series([38, 40]), series([3, 4]), series([35, 36])
+    b = base(f, decided=True)
+    assert b["debt0"] == b0["debt0"] + 40 and b["debt_basis"] == "components+finance_leases" and "debt_includes_finance_lease_liability" in b["stamps"]
+    assert b["kd"] == pytest.approx(b0["kd"] * 20 / 59) and b["w"] == pytest.approx(b0["w"] + 4 / 100)          # one interest over all that bears it; the current part leaves working capital
+    for tag in ("LongTermDebtAndCapitalLeaseObligations", "LongTermDebtAndCapitalLeaseObligationsCurrent"):      # a debt line that holds the leases already
+        g = dict(f, debt_noncurrent=series([ti.facts()["debt_noncurrent"]["values"][-2]["value"], ti.facts()["debt_noncurrent"]["values"][-1]["value"]], tag=tag))
+        assert base(g, decided=True)["debt0"] == b0["debt0"]
+    f["finance_lease_total"] = series([40])                                                                       # no opening balance: left out
+    del f["finance_lease_current"], f["finance_lease_noncurrent"]
+    assert base(f, decided=True)["debt0"] == b0["debt0"]
+
+
+def test_long_term_loans_under_their_own_names_are_read_where_no_usual_long_term_line_is_filed():
+    def base(f):
+        return inputs.base(f, market_cap=180.0, bill_rate=ti.BILL, decided=True)
+    f = dict(ti.facts(), loans_noncurrent=series([30, 28]), unsecured_debt_noncurrent=series([10, 10]))
+    assert base(f)["debt0"] == 20                                                 # the usual line is filed: it is the long-term debt
+    del f["debt_noncurrent"]
+    b = base(f)
+    assert b["debt0"] == 1 + 28 + 10 and b["debt_basis"] == "components+noncurrent_loans" and b["kd"] == pytest.approx(1 / 40)
+    assert "debt_noncurrent_part_from_loan_tags" in b["stamps"]
 
 
 # ---- available-for-sale debt securities maturing within one year as the short-term investments -------------------------------------------
