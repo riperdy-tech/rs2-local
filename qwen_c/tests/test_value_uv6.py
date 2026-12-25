@@ -1,10 +1,13 @@
 """Finance-lease liabilities as the debt of a company with no other borrowing (2026-11-19), on synthetic facts only: the accepted readings,
 the readings a filed part contradicts (the old refusal stands), and that a company with a debt tag is unchanged."""
+from types import SimpleNamespace
+
 import pytest
 
 from qwen_c.tests import test_value_inputs as ti
 from qwen_c.tests.test_value_inputs import base, inputs, series
 from qwen_c.tests.test_value_uv2 import refusal
+from qwen_c.value import ix_figures
 
 
 def lease_facts(**lease):
@@ -66,6 +69,41 @@ def test_long_term_loans_under_their_own_names_are_read_where_no_usual_long_term
     b = base(f)
     assert b["debt0"] == 1 + 28 + 10 and b["debt_basis"] == "components+noncurrent_loans" and b["kd"] == pytest.approx(1 / 40)
     assert "debt_noncurrent_part_from_loan_tags" in b["stamps"]
+
+
+# ---- a dealer's floor plan ---------------------------------------------------------------------------------------------------------------
+
+def test_the_interest_on_floor_plan_notes_is_a_cost_that_grows_with_sales_and_not_the_debts():
+    def base(f, **kw):
+        return inputs.base(f, market_cap=180.0, bill_rate=ti.BILL, **kw)
+    b0 = base(ti.facts(), decided=True)
+    f = dict(ti.facts(), floor_plan_notes=series([30, 30]))
+    b = base(f, decided=True)                                                      # its interest is not filed apart: one rate over the notes and the debt
+    assert b["k0_floor_plan"] == pytest.approx(30 / 50) and b["k0_interest"] == pytest.approx(20 / 50) and b["kd"] == pytest.approx(1 / 50)
+    assert {k: b[k] for k in ("debt0", "k0", "w", "x0", "oi0")} == {k: b0[k] for k in ("debt0", "k0", "w", "x0", "oi0")} and b["ronic0"] < b0["ronic0"]
+    assert "floor_plan_interest_kept_apart_from_debt:by_balance" in b["stamps"]
+    b = base(dict(f, floor_plan_interest=series([0.7])), decided=True)
+    assert b["k0_floor_plan"] == 0.7 and b["k0_interest"] == pytest.approx(0.3) and "floor_plan_interest_kept_apart_from_debt" in b["stamps"]
+    assert base(dict(f, floor_plan_interest=series([1.4])), decided=True)["k0_floor_plan"] == pytest.approx(30 / 50)      # more than all the interest filed: not this year's figure
+    assert base(dict(ti.facts(), floor_plan_notes=series([30])), decided=True) == b0                       # no opening balance: left as it was
+    assert base(f) == base(ti.facts())                                                                    # the decided method only
+    x = inputs.bridge_x_margin(b, [0.16], [100.0], [b["amort_schedule"][0]]), inputs.bridge_x_margin(b0, [0.16], [100.0], [b0["amort_schedule"][0]])
+    assert x[0] == pytest.approx(x[1])                                                                    # the same company in the base year
+
+
+def test_floor_plan_figures_are_read_under_the_names_dealers_give_them():
+    def fact(name, value, start=None, end="2025-12-31", dims=(), unit="USD"):
+        return SimpleNamespace(name=name, value=value, start=start, end=end, dims=dims, unit=unit)
+    year = {"start": "2025-01-01"}
+    doc = SimpleNamespace(facts=[fact("x:VehicleFloorPlanPayableTrade", 18.0), fact("x:VehicleFloorPlanPayableNonTrade", 175.0), fact("x:VehicleFloorPlanPayableNonTrade", 177.0, end="2024-12-31"),
+                                 fact("x:VehicleFloorPlanPayableNonTrade", 9.0, dims=(("a", "b"),)), fact("x:FloorPlanDepositBalance", 30.0), fact("x:IncreaseDecreaseInFloorPlanPayableNet", 5.0, **year),
+                                 fact("x:FloorPlanInterestExpense", -8.5, **year), fact("x:ReductionInInterestExpenseFloorPlan", 1.6, **year), fact("x:WeightedAverageInterestRateFloorPlan", 0.05, **year, unit="pure")])
+    s = ix_figures.floor_plan_series(doc, "10-K")
+    assert [(v["end"], v["value"]) for v in s["floor_plan_notes"]["values"]] == [("2024-12-31", 177.0), ("2025-12-31", 193.0)]
+    assert [(v["end"], v["value"]) for v in s["floor_plan_interest"]["values"]] == [("2025-12-31", 8.5)]
+    total = SimpleNamespace(facts=[fact("x:FloorPlanNotesPayable", 193.0), fact("x:FloorPlanNotesPayableTrade", 18.0), fact("x:FloorPlanNotesPayableNonTrade", 175.0)])
+    assert ix_figures.floor_plan_series(total, "10-K")["floor_plan_notes"]["values"][0]["value"] == 193.0                       # a total beside its parts
+    assert ix_figures.floor_plan_series(SimpleNamespace(facts=[fact("x:NotesPayable", 3.0)]), "10-K") == {}
 
 
 # ---- available-for-sale debt securities maturing within one year as the short-term investments -------------------------------------------

@@ -68,6 +68,14 @@ def test_a_new_filing_new_questions_or_an_unfit_reading_reads_again(tmp_path, mo
     assert len(runs) == 1 and rep["reading"]["reused"] is False and rep["reading"]["run_dir"] == "fresh"
 
 
+def test_a_filing_that_only_left_the_window_reads_nothing_again_and_its_text_stays_quotable(tmp_path, monkeypatch):
+    old = EVIDENCE + [{"fact_id": "P9", "kind": "other_8k", "form": "8-K", "source": {"accession": "A-0"}, "text": "an old notice"}]
+    runs, seeds, run = arrange(tmp_path, monkeypatch, old_evidence=old)
+    assert G.analyze("TEST", "method_changed") == "ok"
+    assert runs == [] and seeds == [1000, 3000] and written(tmp_path)["reading"]["reused"] is True
+    assert G.gone_items({"run_dir": str(run)}, {"evidence": EVIDENCE}) == {"P9": "an old notice"}
+
+
 @pytest.mark.parametrize("source", ["list", "new_filing:10-Q:A-3", "web"])
 def test_only_a_method_change_reuses(tmp_path, monkeypatch, source):
     runs, seeds, run = arrange(tmp_path, monkeypatch)

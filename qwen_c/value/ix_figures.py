@@ -91,6 +91,47 @@ def load(cik, subs, T, *, online, root=None):
     return Source(ixbrl.parse(html), row["accession"], row["form"], row["filed"], row["report_date"], url)
 
 
+# ---------------------------------------------------------------------------------------------------------------- floor plans (A5, 2026-12-25)
+FLOOR_NOTES = re.compile(r"floorplan\w*(payable|notes)|(payable|notes)\w*floorplan", re.I)
+FLOOR_NOT_NOTES = re.compile(r"increase|decrease|deposit|assistance|interest|rate|proceeds|repay|policy|text|maximum|capacity", re.I)
+FLOOR_INTEREST = re.compile(r"(interestexpense\w*floorplan|floorplan\w*interestexpense)\w*", re.I)
+
+
+def floor_plan(cik, subs, T, *, online, root=None):
+    """{"floor_plan_notes": series, "floor_plan_interest": series} of the newest annual filing, {} where it has none: what a dealer owes the lenders of its
+    inventory, and the interest on it. Dealers file both under names of their own, which companyfacts leaves out. A document that names no floor plan
+    is not parsed. A network error is the caller's: without the reading the interest would be taken for the debt's."""
+    row = filing_row(subs, T)
+    if row is None or not row.get("primary_document"):
+        return {}
+    try:
+        html = sec_store.get(document_url(cik, row), online=online, root=root).decode("utf-8", "ignore")
+    except (sec_store.StoreError, ValueError):
+        if online:
+            raise
+        return {}
+    return floor_plan_series(ixbrl.parse(html), row["form"]) if "floorplan" in html.lower() else {}
+
+
+def floor_plan_series(doc, form):
+    """The figures without dimensions: every balance by year end (trade and non-trade notes added up; a total filed beside its parts is taken alone) and
+    the annual interest."""
+    notes, paid = {}, {}
+    for f in doc.facts:
+        name = f.name.split(":")[-1]
+        if f.dims or f.value is None or f.unit != "USD":
+            continue
+        if f.start is None and FLOOR_NOTES.search(name) and not FLOOR_NOT_NOTES.search(name):
+            notes.setdefault(f.end, {})[name] = abs(f.value)
+        elif _is_flow(f) and FLOOR_INTEREST.fullmatch(name):
+            paid.setdefault(f.end, {})[name] = abs(f.value)
+    def total(parts):
+        big, whole = max(parts.values()), sum(parts.values())
+        return big if len(parts) > 1 and abs(whole - 2 * big) <= 0.001 * big else whole
+    series = lambda d, pick: {"values": [{"end": e, "value": pick(p), "tag": "+".join(sorted(p)), "form": form} for e, p in sorted(d.items())]}      # noqa: E731
+    return {k: series(d, pick) for k, d, pick in (("floor_plan_notes", notes, total), ("floor_plan_interest", paid, lambda p: max(p.values()))) if d}
+
+
 # ---------------------------------------------------------------------------------------------------------------- helpers
 def _is_flow(f):
     d = ixbrl.duration_days(f)

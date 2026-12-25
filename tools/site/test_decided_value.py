@@ -1448,5 +1448,8 @@ def test_a_stored_reply_is_checked_and_valued_again_without_a_call_and_asked_ane
     line["reasons"]["terminal_growth"]["quotes"] = [{"id": "REC", "quote": "Cost of equity r 0.0123 of another day"}]
     day = run(tmp_path / "4", packet, stored=dict(kept, reply=json.dumps(line), quotes=["Cost of equity r 0.0123 of another day"]))
     assert len(sent) == 1 and day["checked_attempt"] == 0 and day["values"] == first["values"]
+    line["reasons"]["terminal_growth"]["quotes"] = [{"id": "P99", "quote": "the plant was sold in August"}]               # a filing that has left the packet since
+    left = run(tmp_path / "5", packet, stored=dict(kept, reply=json.dumps(line), gone={"P99": "It was announced that the plant was sold in August."}))
+    assert len(sent) == 1 and left["checked_attempt"] == 0 and left["values"] == first["values"]
     other = run(tmp_path / "3", packet, stored=dict(kept, shown=dict(kept["shown"], R0=1.0)))           # the read would be shown other figures
     assert len(sent) == 2 and other["checked_attempt"] == 1

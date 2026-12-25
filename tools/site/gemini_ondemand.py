@@ -656,7 +656,7 @@ def analyze(t, source):
     nw = {"news": {"packet": read_packet, "cause": news_watch.cause_lines(news_read["warnings"])}} if news_read and use_decided else {}
     for seed in (() if why_reason else Q.SEEDS):
         STATE["label"] = f"{t}:value{seed}"
-        kept = {"stored": stored_reply(t, seed)} if q1_reused and source == "method_changed" and use_decided and t not in ask_again() else {}
+        kept = {"stored": stored_reply(t, seed, gone_items(q1, pkj))} if q1_reused and source == "method_changed" and use_decided and t not in ask_again() else {}
         if use_decided:
             res = (decided_financial if n["family"] in decided_financial.FAMILIES else decided_value).value(packet, str(cik), str(n["sector"]), float(n["market_cap"] or 0), family=str(n["family"]), analysis=an, seed=seed, out_root=out_root, **ov, **nw, **kept)
         else:
@@ -738,8 +738,8 @@ def judged_by(results, prev):
     return " and ".join(dict.fromkeys(n for n in names if n)) or GEM_MODEL
 
 
-def stored_reply(t, seed):
-    """{"reply", "shown", "quotes": its verified quotes of the filed record, "judge", "attempt"} of the checked reply behind the report's valuation run of `seed`, or
+def stored_reply(t, seed, gone=None):
+    """{"reply", "shown", "quotes": its verified quotes of the filed record, "judge", "attempt", "gone": gone_items where there are any} of the checked reply behind the report's valuation run of `seed`, or
     None: what decided_value.value checks and values again where the figures the read was shown are the same. A model's judgement is asked again only when
     what it judged has changed (2026-12-23), or when it is a retired model's (RETIRED_JUDGES)."""
     p = ONDEMAND / f"{t}.json"
@@ -750,7 +750,7 @@ def stored_reply(t, seed):
             if judge and any(x in judge for x in RETIRED_JUDGES):
                 return None
             quotes = [q["quote"] for x in ((r.get("decided") or {}).get("reasons") or {}).values() for q in x["quotes"] if q["id"] == "REC"]
-            return {"reply": json.dumps(r["inputs"]), "shown": decided_value.seen_by_read(r["base"]), "quotes": quotes, "judge": judge, "attempt": attempt}
+            return {"reply": json.dumps(r["inputs"]), "shown": decided_value.seen_by_read(r["base"]), "quotes": quotes, "judge": judge, "attempt": attempt, **({"gone": gone} if gone else {})}
     return None
 
 
@@ -800,7 +800,7 @@ def reusable_reading(t, pkj):
         old = json.loads((d / "packet.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None, "the earlier reading's packet is not on disk"
-    if filed(old) != filed(pkj):
+    if filed(pkj) - filed(old):                   # one that only left the window (an old 8-K) is no news: the reading stands (2026-12-25, two stocks were read again for it)
         return None, "a filing is new since the earlier reading"
     try:
         model = json.loads((d / "manifest.json").read_text(encoding="utf-8"))["model"]["tag"]
@@ -808,6 +808,12 @@ def reusable_reading(t, pkj):
         model = None
     return {"run_id": an.get("run_id"), "run_dir": str(d), "status": an["status"], "support_summary": an.get("support_summary"),
             "date": an["decision_time_utc"], "model": model, "reused": True}, None
+
+
+def gone_items(q1, pkj):
+    """{fact id: text} of the items a reused reading's packet held and today's leaves out: a stored reply may quote them."""
+    old, now = (json.loads((Path(q1["run_dir"]) / "packet.json").read_text(encoding="utf-8")), {e.get("fact_id") for e in pkj.get("evidence") or []})
+    return {e["fact_id"]: e.get("text") or "" for e in old.get("evidence") or [] if e.get("fact_id") not in now}
 
 
 def reading_record(q1, pkj):
