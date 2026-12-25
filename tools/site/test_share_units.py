@@ -7,6 +7,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1])]
+import gemini_ondemand as G  # noqa: E402
 import qwen_site  # noqa: E402
 from qwen_c.value import distributions  # noqa: E402
 
@@ -38,3 +39,11 @@ def test_the_splits_are_read_newest_first_and_a_spin_off_is_none(tmp_path):
     boom = lambda s: (_ for _ in ()).throw(ValueError("no price record"))              # noqa: E731
     assert distributions.split_units("BBB", online=True, fetch=boom, root=tmp_path) == (None, "split_download_failed:ValueError")
     assert distributions.split_units("BBB", online=False, root=tmp_path) == (None, "no_split_record_offline")
+
+
+def test_the_publisher_asks_the_split_record_and_goes_on_without_it(monkeypatch):
+    said = []
+    monkeypatch.setattr(G, "log", said.append)
+    monkeypatch.setattr(distributions, "split_units", lambda t, *, online: ([1.5], None) if t == "AAA" else (None, "split_download_failed:ValueError"))
+    assert G.splits("AAA") == [1.5] and not said
+    assert G.splits("BBB") == () and "split_download_failed" in said[0]

@@ -70,7 +70,7 @@ import why_losses  # noqa: E402
 import interest_from_filing  # noqa: E402
 import countries  # noqa: E402
 from qwen_c import packet as P, runner, sec_store  # noqa: E402
-from qwen_c.value import desk, facts as vfacts, inputs as vinputs, ranges, run as vrun  # noqa: E402
+from qwen_c.value import desk, distributions, facts as vfacts, inputs as vinputs, ranges, run as vrun  # noqa: E402
 
 PY = sys.executable
 EFFORT = "high"                       # operator 2026-11-16: thinking effort is not negotiable
