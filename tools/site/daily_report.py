@@ -116,10 +116,10 @@ def runner_lines(tasks, now, env, waiting=0):
         return ["\U0001F916 Runners: the Windows scheduler could not be read"]
     on, today = {t["name"] for t in tasks}, now.date().isoformat()
     daily = [ARM_NAMES[a] for t, a in FULL_TASKS.items() if t in on]
-    shared = bool(daily)                                        # a full worker re-reviews too; the everyday one only on GLM
+    shared = bool(daily)                                        # a full worker re-reviews too; the everyday one on its arm's days (stale_arm)
     if DAILY_TASK in on:
         arm = G.daily_arm(today)
-        shared = shared or arm == G.STALE_ARM
+        shared = shared or arm == G.stale_arm(today)
         last = dict(G.DAILY_ARMS)[arm]
         after = G.daily_arm((datetime.fromisoformat(last) + timedelta(days=1)).date().isoformat()) if last else None
         daily.insert(0, ARM_NAMES[arm] + (f" (until {last[5:]}, then {ARM_NAMES[after]})" if last else ""))

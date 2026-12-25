@@ -7,6 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import alerts  # noqa: E402
+from qwen_c.tests.conftest import _no_country_charge  # noqa: E402,F401
 from qwen_c.value import distributions, tracked  # noqa: E402
 
 
@@ -16,6 +17,14 @@ def _quiet_alerts(tmp_path, monkeypatch):
     monkeypatch.setattr(alerts, "STATE", tmp_path / "alerts.json")
     monkeypatch.setattr(alerts, "notify_telegram", lambda text: sent.append(text) or True)
     return sent
+
+
+@pytest.fixture(autouse=True)
+def _countries_on_file(monkeypatch, request):
+    """No test asks where a company sells unless its marker `country` says so."""
+    if request.node.get_closest_marker("country") is None:
+        import countries
+        monkeypatch.setattr(countries, "ensure", lambda *a, **k: {"status": "read", "rows": []})
 
 
 @pytest.fixture(autouse=True)
@@ -39,4 +48,5 @@ def _v39_steps_apart(tmp_path, monkeypatch, request):
 def pytest_configure(config):
     config.addinivalue_line("markers", "net_cash: the test runs decided_value.net_cash itself")
     config.addinivalue_line("markers", "tracked: the test runs tracked.value with its refinancing and its tax path")
+    config.addinivalue_line("markers", "country: the test runs country.of and countries.ensure themselves")
     config.addinivalue_line("markers", "dividends: the test runs distributions.paid_since itself")

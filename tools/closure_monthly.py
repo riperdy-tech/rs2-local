@@ -5,7 +5,7 @@ rs2_data's 45-day limit (found 2026-11-04: no task rebuilt it, and the 10-04 bui
 
 Steps: the aggregate's names (reference_closure.build_aggregate, no network) -> closure_enrich_batch.py over them (the one networked step;
 resumable; Yahoo answers HTTP 429 to bursts, so on exit 3 it waits `wait_s` and resumes, at most `passes` times) -> reference_closure.py
---build -> market_premium.py --update. The build refuses below its coverage floor and then publishes nothing, so a short fetch never replaces a good premium.
+--build -> market_premium.py --update; and country_premium.py --update whatever the build did. The build refuses below its coverage floor and then publishes nothing, so a short fetch never replaces a good premium.
 Run on the 15th (task RS2-Reference-Closure): its asof is never after a month-end formation's T, and it is about two weeks old when the
 next month's valuations run. Exit codes: 0 built; 3 fetch still stopped after every pass; 2 the build refused; 1 anything else.
 """
@@ -57,6 +57,8 @@ def main(argv=None):
     if rc == 0:                                   # the premium of the cloud valuation, from this build and Damodaran's month (2026-12-24)
         rc = subprocess.run([sys.executable, str(TOOLS / "market_premium.py"), "--update"], cwd=HERE).returncode
         print(f"market premium: exit {rc}", flush=True)
+    at = subprocess.run([sys.executable, str(TOOLS / "country_premium.py"), "--update"], cwd=HERE).returncode      # his half-yearly table; the last one stays where it cannot be read, and the hourly look tells its age
+    print(f"country premiums: exit {at}", flush=True)
     return rc
 
 

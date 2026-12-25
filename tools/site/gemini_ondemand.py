@@ -68,6 +68,7 @@ import qwen_ondemand as Q  # noqa: E402
 import qwen_site  # noqa: E402
 import why_losses  # noqa: E402
 import interest_from_filing  # noqa: E402
+import countries  # noqa: E402
 from qwen_c import packet as P, runner, sec_store  # noqa: E402
 from qwen_c.value import desk, facts as vfacts, inputs as vinputs, ranges, run as vrun  # noqa: E402
 
@@ -165,7 +166,7 @@ def set_arm(arm):
 # `--arm daily` takes the day's own; a worker still running when the arm changes ends, and its task starts the next one.
 DAILY_ARMS = (("sonnet", "2027-01-03"), ("glm", None))          # (arm, its last day, local time)
 DAILY = False
-STALE_ARM = "glm"
+STALE_ARMS = (("sonnet", "2026-12-31"), ("glm", None))          # who re-reviews the names a method change made stale. Operator 2026-12-25: "Run everything on sonnet not glm until end of this yr"
 ASK_AGAIN_ARM = "sonnet_medium"                                  # the names of ask_again() are its own, and it takes no others
 
 
@@ -174,15 +175,20 @@ def daily_arm(today=None):
     return next(arm for arm, last in DAILY_ARMS if last is None or today <= last)
 
 
+def stale_arm(today=None):
+    today = today or datetime.now().date().isoformat()
+    return next(arm for arm, last in STALE_ARMS if last is None or today <= last)
+
+
 def handed_over(home):
     """Whether this is the everyday worker and its arm's days are over."""
     return DAILY and daily_arm() != home
 
 
 def leaves_stale_names():
-    """Whether this worker leaves the names a method change made stale to a GLM re-review (--stale-only): the everyday worker, while its arm is
-    not GLM itself (operator 2026-12-23, "Leave them to GLM"). A request, a new filing and the 30-day refresh are still its own, stale name or not."""
-    return DAILY and ARM != STALE_ARM
+    """Whether this worker leaves the names a method change made stale to a GLM re-review (--stale-only): the everyday worker, on a day whose re-review is
+    not its own arm's (operator 2026-12-23, "Leave them to GLM"; stale_arm). A request, a new filing and the 30-day refresh are still its own, stale name or not."""
+    return DAILY and ARM != stale_arm()
 
 
 FALLBACK = {"gemini": "sonnet"}     # operator 2026-11-19: a name the Gemini worker cannot take because Gemini's allowance is under its floor goes to
@@ -603,6 +609,9 @@ def analyze(t, source):
     prep = lambda **k: vrun.prepare(pkj, str(cik), str(n["sector"]), float(n["market_cap"] or 0), online=True, family=str(n["family"]), **({"real_estate": True} if n["family"] == decided_real_estate.FAMILY else {}),
                                       **({"defer_e0": True, "decided": True} if decided() and (n["family"] in decided_value.FAMILIES or n["family"] in decided_value.VARIANTS) else {}),
                                       **({"decided": True} if decided() and n["family"] in decided_financial.FAMILIES else {}), **k)[:2]  # noqa: E731
+    if decided() and (n["family"] in decided_value.FAMILIES + decided_financial.FAMILIES or n["family"] in decided_value.VARIANTS):      # B4: where the sales are made, asked once per annual report; the required return reads the answer
+        STATE["label"] = f"{t}:countries"
+        countries.ensure(pkj, out_root / f"{pkj['ticker']}_{runner.t_compact(pkj['decision_time_utc'])}_{runner.sha256_bytes(Path(packet).read_bytes())[:12]}_countries", log=log)
     if decided() and n["family"] in decided_financial.FAMILIES:     # FB1: a company whose filed record shows its book is not its capital takes the operating route
         try:
             why_operating = decided_financial.book_not_capital(prep()[1], fam)
@@ -741,7 +750,7 @@ def stored_reply(t, seed):
             if judge and any(x in judge for x in RETIRED_JUDGES):
                 return None
             quotes = [q["quote"] for x in ((r.get("decided") or {}).get("reasons") or {}).values() for q in x["quotes"] if q["id"] == "REC"]
-            return {"reply": json.dumps(r["inputs"]), "shown": decided_value.seen_by_read(r["base"]), "quotes": quotes, "judge": judge, "attempt": attempt}
+            return {"reply": json.dumps(r["inputs"]), "shown": decided_value.seen_by_read(r["base"], r.get("coe")), "quotes": quotes, "judge": judge, "attempt": attempt}
     return None
 
 
@@ -1351,7 +1360,7 @@ def next_name():
     a new filing (from_queue "filing", source its reason; an entry whose name was analysed since it was queued is dropped), then the next
     due list name (30 days old, or valued on a method version that is no longer current): gemini from the top of the list, any other arm from the bottom.
     STALE_ONLY: the method-stale names only (ASK_AGAIN_ARM: the ask_again names only), those published as BUY first; requests, filings and list refreshes are left to the other workers.
-    The everyday worker leaves the method-stale names to GLM (leaves_stale_names)."""
+    The everyday worker takes the method-stale names only on the days they are its arm's (leaves_stale_names)."""
     if STALE_ONLY:
         names, stale = Q.list_names(), (ask_again() if ARM == ASK_AGAIN_ARM else method_stale() - ask_again()) - resting()
         due = [t for t in (names if ARM in TOP_ARMS else reversed(names)) if t in stale] + sorted(stale - set(names) - set(Q.book_paths.operator_excluded()))

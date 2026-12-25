@@ -171,9 +171,10 @@ def test_the_message_names_the_runner_of_each_task_or_says_there_is_none():
     assert _who([]) == ["no runners"] * 4
     env = {"NEWS_CLOUD": "sonnet", "MRI_DAILY_READ": "sonnet"}
     on = ["RS2-Daily-Site", "RS2-News-Watch", "MRI-Local-Daily"]
-    assert _who(on, env) == ["Sonnet (until 01-03, then GLM)", "no runners", "Qwen (local), then Sonnet", "Sonnet"]
+    assert _who(on, env) == ["Sonnet (until 01-03, then GLM)", "with the stock updates", "Qwen (local), then Sonnet", "Sonnet"]     # operator 2026-12-25: Sonnet re-reviews until the end of 2026
     assert _who(on, env, "2027-01-04")[:2] == ["GLM", "with the stock updates"]                              # the everyday runner re-reviews only once it is GLM
-    assert _who(on, env, waiting=12)[1] == "no runners (12 waiting for GLM)" and _who(on + ["RS2-GLM-Site"], env, waiting=12)[1] == "GLM"
+    assert _who(on, env, "2027-01-02")[1] == "no runners"
+    assert _who(on, env, "2027-01-02", 12)[1] == "no runners (12 waiting for GLM)" and _who(on + ["RS2-GLM-Site"], env, "2027-01-02", 12)[1] == "GLM"
     assert _who(["RS2-Sonnet-Site"], waiting=12)[1] == "with the stock updates"
     assert _who(["RS2-GLM-Site", "RS2-Helium-Site"])[:2] == ["no runners", "GLM, Gemini Helium"]             # a re-review alone updates nothing else
     assert _who(on, {"NEWS_CLOUD": "off", "MRI_DAILY_READ": "off"})[2:] == ["Qwen (local)", "no runners"]

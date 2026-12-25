@@ -30,7 +30,7 @@ import decided_value as D  # noqa: E402
 from qwen_c import contract, runner, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, distributions, facts, forecast_fin, inputs, menu, ranges, run as vrun, task as vtask  # noqa: E402
 
-DECIDED_VERSION = "decided.fin.v7 2026-12-24 one-roll-out"   # v7: the market premium of two methods (coe v6), low and high from what happened to similar companies (ranges.py), as decided.v4.0. v6 (operator 2026-12-23) mid-year cash and the insurers' minimum beta, as decided.v3.10   # v5 the value at the rate lower and higher by the beta's error (rate_band), as the operating route: whether a verdict rests on the rate was never known here   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
+DECIDED_VERSION = "decided.fin.v8 2026-12-25 countries"   # v8: the points for the countries, as decided.v4.1. v7: the market premium of two methods (coe v6), low and high from what happened to similar companies (ranges.py), as decided.v4.0. v6 (operator 2026-12-23) mid-year cash and the insurers' minimum beta, as decided.v3.10   # v5 the value at the rate lower and higher by the beta's error (rate_band), as the operating route: whether a verdict rests on the rate was never known here   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
 METHOD = D.METHOD                          # "decided.v1": the report reads both families' results by this name; the route is `financial`
 ROUTE = "financial"
 FAMILIES = vrun.FINANCIAL
@@ -92,7 +92,7 @@ def record_text(f, b, bar, r, prov):
     aoci = next((s for s in b["stamps"] if s.startswith("aoci_in_book_not_separated:")), None)
     if aoci:
         lines.append(f"Accumulated other comprehensive income is inside the book equity as filed (not separated): its share of book equity {aoci.split(':', 1)[1]}.")
-    lines.append(f"Cost of equity r {r:.4f}; long-run nominal growth anchor g_anchor {D._f4(prov.get('g_anchor'))}. Growth of book equity adds value only where the return on equity is above r.")
+    lines.append(f"Cost of equity r {r:.4f}; long-run nominal growth anchor g_anchor {D._f4(prov.get('g_anchor'))}. Growth of book equity adds value only where the return on equity is above r.{D.country_line(prov)}")
     return "\n".join(lines), {"roe": dict(rec["roe"]), "growth": dict(rec["book_growth"])}
 
 
@@ -342,7 +342,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     except desk.DeskRefusal as e:
         result.update(status="no_call", reason=e.code, detail=str(e))
         return D._write(run_dir, result)
-    seen, price = D.seen_by_read(b), D.packet_price(packet)
+    seen, price = D.seen_by_read(b, prov), D.packet_price(packet)
     div, why_div = distributions.paid_since(packet["ticker"], b["fy0"], runner._parse_t(packet["decision_time_utc"]), online=online)
     paid = div["per_share"] * market_cap / price if div and market_cap and price else 0.0
     now = current_shares(f, b, D.code_capital_events(cik, runner._parse_t(packet["decision_time_utc"]), b["fy0"], root), price)
@@ -417,7 +417,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
            "prior_read_claims": {"kept": n_kept, "dropped_unsupported": n_dropped},
            "diagnostics": {"equity_value": base_v["equity_value"], "tv_share": base_v["tv_pv"] / base_v["equity_value"] if base_v["equity_value"] else None,
                            "seam_ratio": base_v["seam_ratio"], "implied_pb": vals["base"] / (b["R1"] / b["shares"])}}
-    dec["rate"] = {k: prov.get(k) for k in ("version", "rf", "closure_erp", "loading_adjusted", "beta")} | {"ke": r}
+    dec["rate"] = {k: prov.get(k) for k in ("version", "rf", "closure_erp", "loading_adjusted", "beta", "country")} | {"ke": r}
     dec["distribution"] = base_v["distribution"]
     dec["rate_band"] = D.rate_band(b, r, inp, rng, prov["closure_erp"], values)
     if news:

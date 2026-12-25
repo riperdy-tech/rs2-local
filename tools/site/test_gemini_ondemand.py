@@ -380,14 +380,20 @@ def test_the_everyday_worker_leaves_stale_names_to_glm_but_still_refreshes_them(
     monkeypatch.setattr(G, "method_stale", lambda: {"ASKED", "OLD1", "OLD2", "OFFLIST"})
     monkeypatch.setattr(G, "last_analysed", lambda: {"OLD1": "2099-01-01", "DUE": "2000-01-01", "OLD2": "2000-01-01"})
 
-    def taken(daily, arm):
-        monkeypatch.setattr(G, "CLAIMS", tmp_path / f"claims_{daily}_{arm}")
+    def taken(daily, arm, stale="glm"):
+        monkeypatch.setattr(G, "stale_arm", lambda: stale)
+        monkeypatch.setattr(G, "CLAIMS", tmp_path / f"claims_{daily}_{arm}_{stale}")
         monkeypatch.setattr(G, "DAILY", daily)
         monkeypatch.setattr(G, "ARM", arm)
         return [n[:2] for n in iter(G.next_name, None)]
     assert taken(True, "sonnet") == [("ASKED", "web"), ("OLD2", "list"), ("DUE", "list")]            # a stale name due for its refresh is refreshed
     everything = [("ASKED", "web"), ("OLD2", "method_changed"), ("DUE", "list"), ("OLD1", "method_changed"), ("OFFLIST", "method_changed")]
     assert taken(True, "glm") == everything and taken(False, "sonnet") == everything
+    assert taken(True, "sonnet", "sonnet") == everything                                              # operator 2026-12-25: Sonnet's own until the end of 2026
+
+
+def test_sonnet_re_reviews_until_the_end_of_2026_and_glm_after():
+    assert [G.stale_arm(d) for d in ("2026-12-25", "2026-12-31", "2027-01-01")] == ["sonnet", "sonnet", "glm"]
 
 
 def test_a_re_review_takes_the_published_buys_first_the_list_or_not(tmp_path, monkeypatch):

@@ -36,10 +36,11 @@ from pathlib import Path
 
 import rs2_data
 from qwen_c.value import beta as beta_mod
+from qwen_c.value import country
 from qwen_c.value.desk import DeskRefusal
 
 COE_VERSION = "m3q.coe.v1"
-COE_OWN_VERSION = "m3q.coe.v6"     # v6 2026-12-24: the premium is market_premium.json (two methods, 12-month average), not one month's solve. v5 2026-12-23: an insurer's beta is at least INSURER_BETA_MIN. v4 2026-12-15: the own beta is a daily winsorized beta with a one-year decay (beta.py v3). v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
+COE_OWN_VERSION = "m3q.coe.v7"     # v7 2026-12-25: plus the points for the countries the company earns in (country.py). v6 2026-12-24: the premium is market_premium.json (two methods, 12-month average), not one month's solve. v5 2026-12-23: an insurer's beta is at least INSURER_BETA_MIN. v4 2026-12-15: the own beta is a daily winsorized beta with a one-year decay (beta.py v3). v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
 ARCHIVAL_VERSION = "m3q.coe.archival.v2"     # v2 2026-11-09: the external premium (manifest "premium": "external")
 CLOSURE_ARCHIVAL_VERSION = "m3q.coe.archival.v1"   # what a closure-premium pinned set records: its computation is v1's, unchanged
 ARCHIVAL_ENV = "RS2_ARCHIVAL_COE_DIR"
@@ -229,11 +230,21 @@ def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None,
             stamps.append(f"beta_insurer_minimum({loading:.3f})")
             loading = INSURER_BETA_MIN
             own.update(beta_used=loading, insurer_minimum=INSURER_BETA_MIN)
-    r = max(rf, ga) + loading * erp
+    places = None
+    if ticker is not None and not archival:                               # B4 (2026-12-25): added to the rate, not multiplied by the beta
+        try:
+            _, places = country.of(ticker, closure_path().parent)
+        except country.TableUnusable as e:
+            raise DeskRefusal("coe_unavailable", f"missing ['country_premium']; {e}") from None
+        if places["why"]:
+            stamps.append(f"country_{places['why']}")
+    r = max(rf, ga) + loading * erp + (places["points"] if places else 0.0)
     prov = {"version": COE_OWN_VERSION if own else COE_VERSION, "rf": rf, "rf_source": rf_src, "g_anchor": ga, "g_source": ga_src, "loading_adjusted": load[0],
             "loading_raw": load[1], "closure_erp": erp, "closure_asof": str(erp_asof), "sector": sector, "stamps": stamps}
     if own:
         prov["beta"] = own
+    if places:
+        prov["country"] = places
     if ticker is not None and closure is None and not archival:
         prov["market_premium"] = erp_why
     if archival:

@@ -45,6 +45,17 @@ def test_the_new_rate_comes_from_the_coverage_at_that_rate_so_a_cheap_old_coupon
     safe, deep = run(), run(interest0=9.0, kd=0.02)                     # 450 of debt on about 17 of operating profit
     assert safe["kd_to"] == pytest.approx(0.045 + T.spread(safe["coverage"], 1e9)) and safe["coverage"] > 5
     assert deep["kd_to"] == pytest.approx(0.045 + T.SPREAD_MAX) and deep["coverage"] < 1
+
+
+def test_a_debt_dear_for_its_countries_is_not_refinanced_without_them_and_a_cheap_one_is_not_made_dearer():
+    dear = dict(kd=0.16, interest0=8.0)
+    plain, abroad, capped = run(**dear), run(country_debt=0.03, **dear), run(country_debt=0.30, **dear)
+    assert abroad["kd_to"] == pytest.approx(0.045 + T.spread(abroad["coverage"], 1e9) + 0.03) and abroad["value_per_share"] < plain["value_per_share"]
+    assert capped["kd_to"] == pytest.approx(0.16)                        # never above the filed rate
+    assert run(country_debt=0.03) == run() == run(country_debt=0.0)      # filed at 4%: its lenders ask nothing for the countries
+
+
+def test_a_small_company_pays_more_for_the_same_coverage():
     assert T.spread(3.2, 6e9) == .0089 and T.spread(3.2, 4e9) == .0184   # a small company pays more for the same coverage
 
 

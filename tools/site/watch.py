@@ -9,6 +9,7 @@ at most once an hour. It reads only; it stops, restarts or changes nothing.
                     not stamped its hourly state sync (cache/state_sync_last.json, written even when the sync raises) for AGENT_QUIET
   telegram_bot      the request bot has not polled Telegram for BOT_QUIET (it retries forever and only prints its errors)
   closure           the monthly reference closure carries a flag, or is older than CLOSURE_DAYS
+  country_premium   the table of country premiums cannot be used, or a newer edition is out and was not read (COUNTRY_DAYS)
   mri_health        MRI's own health watch (outputs/health_watch.json) has not run for MRI_QUIET; mri:<code>:<subject> each of its
                     findings (it reports them to GitHub only)
 """
@@ -31,6 +32,7 @@ FAILED = {"failure", "timed_out", "startup_failure"}
 BOT_QUIET = timedelta(minutes=20)
 AGENT_QUIET = timedelta(hours=3)
 CLOSURE_DAYS = 40
+COUNTRY_DAYS = 230              # editions are of January and July and come out some weeks later
 MRI_QUIET = timedelta(hours=26)
 
 
@@ -89,6 +91,16 @@ def market_premium(now, main):
     return "; ".join(d["problems"]) or None
 
 
+def country_premium(now, main):
+    from qwen_c.value import country
+    try:
+        doc = country.usable(json.loads((main / "cache" / "country_premium.json").read_text(encoding="utf-8")), now.date())
+    except (OSError, ValueError) as e:          # TableUnusable is a ValueError
+        return f"The country premium table cannot be used, so no stock can be valued ({e})."
+    old = (now.date() - datetime.strptime(doc["asof"], "%Y-%m-%d").date()).days
+    return None if old <= COUNTRY_DAYS else f"The country premium table is of {doc['asof']}: Damodaran's newer edition has not been read."
+
+
 def mri(now, outputs):
     """(problem of the run itself or None, {mri:<code>:<subject>: (severity, problem)})."""
     f = outputs / "health_watch.json"
@@ -116,7 +128,8 @@ def look(now=None, main=None, outputs=None, gh=None, notify=None):
     for key, part, kw in (("control_agent", lambda: control_agent(now, main), {}),
                           ("telegram_bot", lambda: telegram_bot(now, main), {}),
                           ("closure", lambda: closure(now, main), {"every": timedelta(days=7)}),
-                          ("market_premium", lambda: market_premium(now, main), {"every": timedelta(days=7)})):
+                          ("market_premium", lambda: market_premium(now, main), {"every": timedelta(days=7)}),
+                          ("country_premium", lambda: country_premium(now, main), {"every": timedelta(days=7)})):
         try:
             flag(key, part(), **kw)
         except Exception as e:  # noqa: BLE001

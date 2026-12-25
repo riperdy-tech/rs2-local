@@ -85,6 +85,8 @@ def test_net_cash_is_at_face_and_the_operating_equity_carries_the_stocks_beta_un
     n, r = D.net_cash(b, R)
     assert n["excess_cash"] == 45 * M and n["k0_interest"] == pytest.approx(0.0)
     assert r == pytest.approx(0.05 + (0.8 / 0.75) * 0.05)                                                             # beta 0.8; the cash is a quarter of the equity
+    abroad = dict(b, capital=dict(b["capital"], country=0.03))
+    assert D.net_cash(abroad, R + 0.03)[1] == pytest.approx(r + 0.03)                                                 # the points for its countries are no beta: added once, not unlevered
     assert D.net_cash(_b(excess_cash=170 * M), R)[1] == pytest.approx(0.05 + 2.0 * 0.05)                              # never above the clamp
     assert D.net_cash(_b(excess_cash=900 * M), R)[1] == pytest.approx(0.05 + 2.0 * 0.05)                              # more cash than market value
     assert D.net_cash(_b(excess_cash=65 * M), 0.17)[1] == pytest.approx(0.17)                                         # a beta above the clamp is never lowered

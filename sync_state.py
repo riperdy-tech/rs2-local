@@ -31,6 +31,7 @@ STATE_FILES = [
     "depth_ondemand.jsonl",
     "depth_test_ledger.jsonl",
     "depth_ledger_events.jsonl",
+    "country_premium.json",     # Damodaran's country premiums in use (2026-12-25)
     "market_premium.json",      # the months of the market premium: ours cannot be made again (2026-12-24)
     "reference_ledger.jsonl",   # revision 18 brief section 5.3: the forward ledger of the reference (append-only)
 ]
