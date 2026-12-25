@@ -1185,9 +1185,20 @@ def _main_checkout():
     return Path(r.stdout.strip()).parent
 
 
+def on_hold(now=None):
+    """The time until which nothing is published, or None: the one in publish_hold.txt (UTC, ISO), once it is still to come. It ends by itself, so a
+    forgotten hold cannot keep the site old (operator 2026-12-25: a method change waits for their sign-off while the scheduled workers go on)."""
+    p = SITE / "publish_hold.txt"
+    until = p.read_text(encoding="utf-8").strip() if p.exists() else ""
+    return until if until and _dt(until) > (now or datetime.now(timezone.utc)) else None
+
+
 def publish():
     """The two site files to stock-screener main through the dedicated publish clone, under the shared publish lock."""
     build()
+    if until := on_hold():
+        log(f"not published: on hold until {until}")
+        return
     repo = paths.resolve("screener_publish_repo")
     # no sign-in prompt: a push that waited on the credential helper's window outlived its timeout and held the worker (2026-11-21)
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")

@@ -6,6 +6,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gemini_ondemand as G  # noqa: E402
 
@@ -474,6 +476,20 @@ def test_a_worker_without_calls_values_what_needs_no_model_and_leaves_the_rest_s
         return "kept"
     monkeypatch.setattr(G, "analyze", analyze)
     assert G.work(None, False) == 0 and stale == {"BBB"} == G.LEFT and not list((tmp_path / "claims").glob("*.json"))
+
+
+def test_a_hold_keeps_the_site_as_it_is_and_ends_by_itself(tmp_path, monkeypatch):
+    for k, v in (("SITE", tmp_path), ("LOG", tmp_path / "w.log"), ("build", lambda: None)):
+        monkeypatch.setattr(G, k, v)
+
+    class Reached(Exception):
+        pass
+    monkeypatch.setattr(G.paths, "resolve", lambda k: (_ for _ in ()).throw(Reached()))
+    (tmp_path / "publish_hold.txt").write_text("2999-01-01T00:00:00Z", encoding="utf-8")
+    assert G.publish() is None and "on hold until 2999" in (tmp_path / "w.log").read_text(encoding="utf-8")
+    (tmp_path / "publish_hold.txt").write_text("2026-12-25T00:00:00Z", encoding="utf-8")
+    with pytest.raises(Reached):                                       # past: published as before
+        G.publish()
 
 
 def test_a_dead_workers_number_given_to_another_program_holds_no_lock(tmp_path, monkeypatch):
