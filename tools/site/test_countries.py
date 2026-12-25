@@ -109,7 +109,7 @@ def test_a_country_printed_inside_a_wide_row_counts_by_itself_whatever_its_scale
 
 
 WORK = {"rows": [{"place": "Philippines", "places": ["PH"], "amount": 80.0}, {"place": "United States", "places": ["US"], "amount": 20.0}], "asset_rows": [], "earns_by": "work_done_elsewhere", "stands_for": "work_done"}
-WORDS = {"main": ["US"], "elsewhere": ["Western Europe"], "elsewhere_percent": None}
+WORDS = {"main": ["US"], "elsewhere": ["Western Europe"], "elsewhere_percent": None, "quote": {"id": "G2", "quote": "Our clients are located in the United States."}}
 
 
 def test_words_with_a_printed_percentage_are_checked_against_the_quote():
@@ -124,6 +124,9 @@ def test_words_with_a_printed_percentage_are_checked_against_the_quote():
 def test_work_done_abroad_counts_where_the_clients_are_and_the_place_of_work_only_at_half_weight():
     basis, rows = C.counted(dict(WORK, customers_in_words=WORDS))
     assert basis == "customers_in_words" and rows == [{"place": "main market, in words", "places": ["US"], "share": 1.0}]
+    most = dict(WORDS, quote={"id": "G2", "quote": "Most of our clients are located in the United States."})
+    assert [(r["places"], r["share"]) for r in C.counted(dict(WORK, customers_in_words=most))[1]] == [(["US"], .75), (["Western Europe"], .25)]                              # "most" is not all of them
+    assert len(C.counted(dict(WORK, customers_in_words=dict(most, elsewhere=[])))[1]) == 1
     rows = C.counted(dict(WORK, customers_in_words=dict(WORDS, elsewhere_percent=20.0)))[1]                             # what is elsewhere counts by its printed percentage only
     assert [(r["places"], r["share"]) for r in rows] == [(["US"], .8), (["Western Europe"], .2)]
     basis, rows = C.counted(dict(WORK, customers_in_words=None))
@@ -231,7 +234,9 @@ def test_the_record_tells_the_reader_what_the_rate_already_holds():
     prov = {"country": {"points": .0337, "rows": [{"place": "Mexico", "share": .47, "points": .011}, {"place": "Argentina", "share": .15, "points": .014}]}}
     s = D.country_line(prov)
     assert D.seen_by_read({"R0": 1.0}, {"country": {"points": .009}}) == D.seen_by_read({"R0": 1.0}) != D.seen_by_read({"R0": 1.0}, prov)          # a judgement given without the line is asked again
-    assert "0.0337 a year is the charge for the risk of the countries" in s and "Argentina 15%, Mexico 47%" in s and "do not lower the forecast further" in s
+    assert "0.0337 a year is the risk premium for the countries" in s and "Argentina 15%, Mexico 47%" in s
+    assert "unbiased expected cash flows" in s and "belongs in the forecast" in s and "Do not add a safety margin" in s                               # the troubles stay in the forecast, the premium in the rate
+    assert D.seen_by_read({"R0": 1.0}, prov)["countries"] == D.COUNTRY_LINE                                                                           # another wording: asked again
 
 
 def test_the_hourly_look_tells_a_missing_and_an_old_table(tmp_path):

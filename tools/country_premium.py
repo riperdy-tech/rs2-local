@@ -6,7 +6,8 @@ in two steps. It follows ratings, not the bond market's price of the day.
 
     python tools/country_premium.py --update          # into cache/country_premium.json; run by tools/closure_monthly.py each month
 
-A download that fails or reads wrong leaves the last file as it is and exits 1."""
+A download that fails or reads wrong leaves the last file as it is and exits 1. A country whose premium moved more than JUMP between the two editions is told
+on Telegram once, with our companies that sell there: a true crisis or a slip in his file, and only a person can tell which."""
 import argparse
 import io
 import json
@@ -24,6 +25,7 @@ OUT = HERE / "cache" / "country_premium.json"
 BASE = "https://pages.stern.nyu.edu/~adamodar/pc/"
 SHEET = "Regional Weighted Averages"
 VERSION = "country_premium.v1 2026-12-25"
+JUMP = .05
 ISO = {"Angola": "AO", "Benin": "BJ", "Botswana": "BW", "Burkina Faso": "BF", "Cameroon": "CM", "Cape Verde": "CV", "Congo (Democratic Republic of)": "CD", "Congo (Republic of)": "CG",
        "Côte d'Ivoire": "CI", "Egypt": "EG", "Ethiopia": "ET", "Gabon": "GA", "Ghana": "GH", "Kenya": "KE", "Mali": "ML", "Mauritius": "MU", "Morocco": "MA", "Mozambique": "MZ", "Namibia": "NA",
        "Niger": "NE", "Nigeria": "NG", "Rwanda": "RW", "Senegal": "SN", "South Africa": "ZA", "Swaziland": "SZ", "Tanzania": "TZ", "Togo": "TG", "Tunisia": "TN", "Uganda": "UG", "Zambia": "ZM",
@@ -77,7 +79,23 @@ def combine(editions):
     # the averages by region weigh by GDP: a file whose GDP column mixes units would weigh them wrong (the United States is 25 to 27% in every edition from 2021)
     if not .15 < c["US"]["gdp"] / sum(x["gdp"] for x in c.values()) < .40:
         raise ValueError("the GDP column of the United States does not fit the others")
-    return {"version": VERSION, "editions": ks, "asof": f"{ks[-1]}-01", "source": BASE, "built_at": datetime.now().isoformat(timespec="seconds"), "countries": c}
+    jumps = {k: [editions[e][k]["premium"] for e in ks] for k in c if all(k in editions[e] for e in ks) and abs(editions[ks[1]][k]["premium"] - editions[ks[0]][k]["premium"]) > JUMP}
+    return {"version": VERSION, "editions": ks, "asof": f"{ks[-1]}-01", "source": BASE, "built_at": datetime.now().isoformat(timespec="seconds"), "jumps": jumps, "countries": c}
+
+
+def jump_text(doc, folder):
+    """What Telegram is told of the jumps of `doc`; folder: the answers on where our companies sell."""
+    out = []
+    for k, (a, b) in sorted(doc["jumps"].items()):
+        who = sorted(p.stem for p in folder.glob("*.json") if any(r["places"] == [k] and r["share"] >= .01 for r in json.loads(p.read_text(encoding="utf-8")).get("rows") or []))
+        out.append(f"{doc['countries'][k]['name']} {100 * a:.1f} to {100 * b:.1f} points ({'sells there: ' + ', '.join(who) if who else 'none of our stocks sells there by name'})")
+    return f"⚠ Damodaran's country premiums, {doc['editions'][0]} to {doc['editions'][1]}, moved more than {100 * JUMP:.0f} points: {'; '.join(out)}. A real crisis or a slip in his table: check it. In use: the mean of the two."
+
+
+def notify(text):
+    sys.path.insert(0, str(HERE / "tools" / "site"))
+    import alerts
+    return alerts.notify_telegram(text)
 
 
 def fetch(url):
@@ -122,13 +140,16 @@ def main(argv=None):
     except Exception as e:  # noqa: BLE001  the last table stays
         print(f"country premiums not updated ({type(e).__name__}: {str(e)[:200]}); {OUT.name} stays as it is")
         return 1
-    old = json.loads(OUT.read_text(encoding="utf-8"))["countries"] if OUT.exists() else {}
+    before = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
+    old = before.get("countries") or {}
     moved = {k: (round(100 * old[k]["premium"], 1), round(100 * x["premium"], 1)) for k, x in doc["countries"].items() if k in old and abs(old[k]["premium"] - x["premium"]) >= .01}
     OUT.parent.mkdir(parents=True, exist_ok=True)
     tmp = OUT.with_suffix(".tmp")
     tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     tmp.replace(OUT)
     print(f"wrote {OUT}: {len(doc['countries'])} countries, editions {doc['editions']}; moved a point or more: {moved or 'none'}")
+    if doc["jumps"] and doc["jumps"] != before.get("jumps"):
+        print("jumps told on Telegram:", notify(jump_text(doc, OUT.parent / "countries")), doc["jumps"])
     return 0
 
 

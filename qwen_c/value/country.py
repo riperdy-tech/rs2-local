@@ -3,19 +3,23 @@
     points a year = sum over the places of its sales: share x (the place's country premium - that of the United States)
 
 added straight to the required return, never multiplied by the beta: a beta measured against the American market does not show this risk, and a high beta
-would blow it up. The same shares of the countries' default spreads go on the rate at which the company's debt is refinanced, up to its filed rate (tracked.py). Over the United States, because our market premium is measured on the S&P 500; no country counts as safer than it. No cap and no fading.
+would blow it up. The same shares of the countries' default spreads go on the rate at which the company's debt is refinanced (tracked.py): whole for a
+company charged EM_BORROWER or more, whose old coupons are no guide; for the others only up to its filed rate, which already holds what its lenders ask (large American groups
+with sales everywhere borrowed in 2025 at the Treasury rate plus 0.7 to 1.1 points, their rating's own spread and nothing for the countries). Over the United States, because our market premium is measured on the S&P 500; no country counts as safer than it. No cap and no fading.
 
 Two inputs, both files beside the closure artifact (coe.closure_path), each with one owner:
     country_premium.json     tools/country_premium.py: Damodaran's premium of each country, the mean of his last two half-yearly editions
     countries/<TICKER>.json  tools/site/countries.py: where the company's sales are made, read from its newest annual report with quotes
 
 The legal seat of a company is never a place here. A place given as several countries or a region takes their average weighted by GDP, less the countries the
-other rows name; a place the filing does not name ("other", "international") takes that of the rest of the world: less those countries and the regions other rows
-name."""
+other rows name; a place the filing does not name ("other", "international") takes that of the rest of the world (less those countries and the regions other rows
+name, unless little is then left) times UNNAMED."""
 import json
 from datetime import date
 
-COUNTRY_VERSION = "m3q.country.v1"
+COUNTRY_VERSION = "m3q.country.v1.1"    # v1.1 (outside review 2026-12-25): UNNAMED; the whole default spread for an EM_BORROWER
+UNNAMED = .8                            # sales abroad lean to richer countries than GDP does: 51 of our companies that name their places pay 1.26 points on them, against 1.57 by GDP (2026-12-25)
+EM_BORROWER = .03                       # points over all its sales: about Brazil's, or more
 US = "US"
 REGIONS = ("Western Europe", "Eastern Europe", "Middle East", "Africa", "Asia", "Australia & New Zealand", "Central and South America", "Caribbean", "North America")
 TABLE_MAX_AGE = 400                     # days since the newer edition's month: he publishes in January and July
@@ -53,7 +57,9 @@ def codes(places, countries, named=()):
     """The table's countries behind a row's places (ISO codes and region names; none: the world), less `named` (countries, and for the world regions too)."""
     places = [PART_OF_US.get(p, p) for p in places]
     if not places:
-        return {k for k, x in countries.items() if k not in named and x["region"] not in named} or {k for k in countries if k not in named}
+        size = lambda ks: sum(float(countries[k]["gdp"]) for k in ks)  # noqa: E731
+        left = {k for k, x in countries.items() if k not in named and x["region"] not in named}
+        return left if size(left) > .1 * size(countries) else {k for k in countries if k not in named}
     return {p for p in places if p in countries} | {k for k, x in countries.items() if x["region"] in places and k not in named}
 
 
@@ -62,7 +68,7 @@ def premium(places, countries, named=(), what="premium"):
     weighted by GDP."""
     ks = codes(places, countries, named) or codes(places, countries)
     us, gdp = float(countries[US][what]), sum(float(countries[k]["gdp"]) for k in ks)
-    return sum(float(countries[k]["gdp"]) * max(float(countries[k][what]) - us, 0.0) for k in ks) / gdp
+    return (1.0 if places else UNNAMED) * sum(float(countries[k]["gdp"]) * max(float(countries[k][what]) - us, 0.0) for k in ks) / gdp
 
 
 def points(rows, doc):
@@ -80,7 +86,7 @@ def of(ticker, folder):
     """(points, record) of the company; folder: where the two files are. A company whose places were not read, or whose filing does not give them, gets no charge
     and its record says why. A table that cannot be used raises TableUnusable: no company is then valued without the charge."""
     doc = table(folder / "country_premium.json")
-    rec = {"version": COUNTRY_VERSION, "table": {k: doc.get(k) for k in ("version", "asof", "editions")}, "points": 0.0, "debt_points": 0.0, "rows": [], "why": None}
+    rec = {"version": COUNTRY_VERSION, "table": {k: doc.get(k) for k in ("version", "asof", "editions")}, "points": 0.0, "debt_points": 0.0, "em_borrower": False, "rows": [], "why": None}
     p = folder / "countries" / f"{ticker}.json"
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
@@ -90,4 +96,4 @@ def of(ticker, folder):
     if not d.get("rows"):
         return 0.0, dict(rec, why=d.get("status") or "not_read")
     pts, rows = points(d["rows"], doc)
-    return pts, dict(rec, points=pts, debt_points=sum(x["debt_points"] for x in rows), rows=rows)
+    return pts, dict(rec, points=pts, debt_points=sum(x["debt_points"] for x in rows), em_borrower=pts >= EM_BORROWER, rows=rows)

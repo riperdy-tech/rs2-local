@@ -7,7 +7,7 @@ quotes, the digits and that the rows add up to the total, and decides which rows
     natural_resources    where the mines, wells, land or plants are (the risk sits there, not where a world-priced good is bought)
     work_done_elsewhere  where the customers are. A table by place of work is not used for that (the clients pay in dollars from elsewhere); where the filing does
                          not say where the customers are, that table counts at WORK_WEIGHT
-    all others           the table of sales; without one, the places the filing says in words, what is elsewhere only by a printed percentage
+    all others           the table of sales; without one, the places the filing says in words, what is elsewhere by a printed percentage (or MOST)
 
 The legal seat of the company is never a place. A filing that gives no split and no statement gets no charge, and the page says so."""
 import json
@@ -28,6 +28,7 @@ WORK_WEIGHT = .5                        # the upper end of the outside review's 
 STANDS_FOR = ("customers", "selling_unit", "work_done", "assets", "not_stated")
 EARNS_BY = ("sells_to_customers", "work_done_elsewhere", "natural_resources")
 ADDS_UP = .03
+MOST = .25                              # "most of our clients are in A, the others in B", with no figure: B's part, half-way between none and half
 UNITS = {"units": 1.0, "thousands": 1e3, "millions": 1e6, "billions": 1e9}
 CAP, BUSINESS_CAP = 40_000, 6_000
 
@@ -297,8 +298,8 @@ def _shares(rows, weight=1.0):
 
 
 def _said(w):
-    """The rows of an answer in words: what is elsewhere counts only by its printed percentage."""
-    e = (w["elsewhere_percent"] or 0.0) / 100
+    """The rows of an answer in words: what is elsewhere counts by its printed percentage, or by MOST where the filing names it and says "most"; else not."""
+    e = w["elsewhere_percent"] / 100 if w["elsewhere_percent"] is not None else MOST if w["elsewhere"] and re.search(r"(?i)\b(most|majority)\b", w["quote"]["quote"]) else 0.0
     return [{"place": "main market, in words", "places": w["main"], "share": 1 - e}] + ([{"place": "elsewhere, in words", "places": w["elsewhere"], "share": e}] if e else [])
 
 

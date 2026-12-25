@@ -53,6 +53,8 @@ def test_a_debt_dear_for_its_countries_is_not_refinanced_without_them_and_a_chea
     assert abroad["kd_to"] == pytest.approx(0.045 + T.spread(abroad["coverage"], 1e9) + 0.03) and abroad["value_per_share"] < plain["value_per_share"]
     assert capped["kd_to"] == pytest.approx(0.16)                        # never above the filed rate
     assert run(country_debt=0.03) == run() == run(country_debt=0.0)      # filed at 4%: its lenders ask nothing for the countries
+    em = run(country_debt=0.03, em_borrower=True)                        # a company of such countries with old cheap bonds: refinanced at what they cost now
+    assert em["kd_to"] == pytest.approx(0.045 + T.spread(em["coverage"], 1e9) + 0.03) and em["value_per_share"] < run()["value_per_share"]
 
 
 def test_a_small_company_pays_more_for_the_same_coverage():

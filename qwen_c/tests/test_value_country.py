@@ -52,15 +52,18 @@ def test_a_region_is_weighted_by_gdp_and_leaves_out_the_countries_other_rows_nam
 def test_a_place_without_a_name_takes_the_world_less_the_named_countries_and_a_part_of_the_united_states_is_the_united_states():
     t = table()
     left = {k: x for k, x in t["countries"].items() if k not in ("US", "BR")}
-    want = sum(x["gdp"] * max(x["premium"] - .002, 0) for x in left.values()) / sum(x["gdp"] for x in left.values())
+    want = country.UNNAMED * sum(x["gdp"] * max(x["premium"] - .002, 0) for x in left.values()) / sum(x["gdp"] for x in left.values())
     _, out = country.points(rows(("United States", ["US"], .6), ("Brazil", ["BR"], .2), ("Other", [], .2)), t)
     assert out[2]["premium"] == pytest.approx(want)
     assert country.points(rows(("Puerto Rico", ["PR"], 1.0)), t)[0] == 0.0
     _, out = country.points(rows(("North America", ["North America"], .6), ("Africa", ["Africa"], .1), ("Foreign", [], .3)), t)                        # nor the regions other rows name
     left = {k: x for k, x in t["countries"].items() if x["region"] not in ("North America", "Africa")}
-    assert out[2]["premium"] == pytest.approx(sum(x["gdp"] * max(x["premium"] - .002, 0) for x in left.values()) / sum(x["gdp"] for x in left.values()))
+    assert out[2]["premium"] == pytest.approx(country.UNNAMED * sum(x["gdp"] * max(x["premium"] - .002, 0) for x in left.values()) / sum(x["gdp"] for x in left.values()))
     every = rows(*((r, [r], .1) for r in sorted({x["region"] for x in t["countries"].values()})), ("Other", [], .1))
-    assert country.points(every, t)[1][-1]["premium"] > 0                                                                                             # every region named: the world
+    world = country.UNNAMED * sum(x["gdp"] * max(x["premium"] - .002, 0) for x in t["countries"].values()) / sum(x["gdp"] for x in t["countries"].values())
+    assert country.points(every, t)[1][-1]["premium"] == pytest.approx(world)                                                                         # every region named: the world
+    most = rows(*((r, [r], .1) for r in sorted({x["region"] for x in t["countries"].values()} - {"Eastern Europe"})), ("Other", [], .1))
+    assert country.points(most, t)[1][-1]["premium"] == pytest.approx(world)                                                                          # or all but a small one
 
 
 @pytest.mark.parametrize("doc, says", [
@@ -82,6 +85,8 @@ def test_a_company_not_read_or_without_a_split_has_no_charge_and_says_why(tmp_pa
     put(tmp_path, AAA={"status": "read", "basis": "customers", "rows": rows(("Brazil", ["BR"], 1.0))}, BBB={"status": "not_stated", "rows": []}, CCC={"status": "unverified", "rows": []})
     pts, rec = country.of("AAA", tmp_path)
     assert pts == pytest.approx(.030) == rec["points"] and rec["debt_points"] == pytest.approx(.015) and rec["why"] is None and rec["basis"] == "customers" and rec["table"]["editions"]
+    put(tmp_path, EEE={"status": "read", "rows": rows(("Argentina", ["AR"], .5), ("Home", ["US"], .5))}, FFF={"status": "read", "rows": rows(("Argentina", ["AR"], .2), ("Home", ["US"], .8))})
+    assert [country.of(t, tmp_path)[1]["em_borrower"] for t in ("EEE", "FFF", "BBB")] == [True, False, False]                       # 4.4 points: old coupons are no guide to what its lenders ask
     assert [(country.of(t, tmp_path)[0], country.of(t, tmp_path)[1]["why"]) for t in ("BBB", "CCC", "DDD")] == [(0.0, "not_stated"), (0.0, "unverified"), (0.0, "not_read")]
 
 
@@ -144,6 +149,18 @@ def test_the_table_is_the_mean_of_his_two_newest_editions(monkeypatch):
     doc = CP.combine(CP.editions(date(2026, 12, 25), get))
     assert doc["editions"] == ["2026-01", "2026-07"] and doc["asof"] == "2026-07-01" and len(asked) == 2
     assert doc["countries"]["BR"]["premium"] == pytest.approx(.033) and doc["countries"]["BR"]["default"] == pytest.approx(.0165) and doc["countries"]["PL"]["region"] == "Eastern Europe" and len(doc["countries"]) == len(CP.ISO)
+
+
+def test_a_country_that_jumps_between_the_editions_is_told_once_with_the_companies_that_sell_there(tmp_path, monkeypatch):
+    a, b = CP.parse(edition(monkeypatch, {"Brazil": .070, "Poland": .030})), CP.parse(edition(monkeypatch, {"Brazil": .270, "Poland": .079}))
+    out, sent = tmp_path / "country_premium.json", []
+    put(tmp_path, AAA={"rows": rows(("Brazil", ["BR"], .04))}, BBB={"rows": rows(("Region", ["BR", "PL"], 1.0))})
+    out.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(CP, "OUT", out)
+    monkeypatch.setattr(CP, "editions", lambda today: {f"{today.year}-01": a, f"{today.year}-07": b})
+    monkeypatch.setattr(CP, "notify", lambda text: sent.append(text) or True)
+    assert CP.main(["--update"]) == 0 == CP.main(["--update"]) and len(sent) == 1
+    assert "Brazil 7.0 to 27.0 points (sells there: AAA)" in sent[0] and "Poland" not in sent[0]
 
 
 def test_before_july_the_two_newest_are_january_and_last_july(monkeypatch):

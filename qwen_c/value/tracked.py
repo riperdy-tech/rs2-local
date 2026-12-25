@@ -13,8 +13,8 @@ The equity flow of year t, everything in dollars:
     Flow_t = P_t - I_t + (D_t - D_t-1) - kd_t (1 - tau_t) (D_t-1 + D_t) / 2 - lease_t + tau_t A_t
     kd_t moves in ten equal steps from the filed rate to rf + spread(coverage), and stays there. Coverage: operating profit of years 3 to 5 over the interest the
          debt of those years costs at that very rate (a fixed point, from the Treasury yield up), so that cheap old coupons cannot make a deep debt look safe
-         A company that earns in risky countries is not refinanced at a rate without them: `country_debt` (country.py; 2026-12-25) goes on top, but never takes the rate
-         above the filed one, which already holds what its lenders ask (large groups borrow in dollars at no extra, and their filed rate says so)
+         A company that earns in risky countries is not refinanced at a rate without them: `country_debt` (country.py; 2026-12-25) goes on top: whole where
+         `em_borrower`; for the others never above the filed rate, which already holds what their lenders ask
     tau_t moves in five equal steps from the base year's rate to `tau_long` (tax_long)
     terminal: the year after the fade, growing at g_T for ever, less `other` flat for ever
 Real estate: capex is upkeep, and depreciation above it is no loss of capital (desk.py): it goes to equity whole and repays no debt; coverage counts it."""
@@ -79,7 +79,7 @@ def _da_path(rev, capex, d_ratio, ppe):
 
 def value(d):
     """d: revenue R_0..R_5, op_margin 1..5, op_margin_long, capex 1..5, d_ratio, ppe, w, p_ratio, rou_ratio, amort_schedule, amort_thereafter, other, nci (share of
-    revenue), interest0, kd (or None), delta, tau, tau_long, rf (or None), country_debt (absent: 0), market_cap, r, g_T, F, ronic0, ronic_T, shares, excess_cash, stub_days, mid_year, real_estate.
+    revenue), interest0, kd (or None), delta, tau, tau_long, rf (or None), country_debt (absent: 0), em_borrower (absent: no), market_cap, r, g_T, F, ronic0, ronic_T, shares, excess_cash, stub_days, mid_year, real_estate.
     Returns the value per share and the schedule, in desk.value_operating's names where the two share a thing."""
     R, m, cx, F = [float(x) for x in d["revenue"]], [float(x) for x in d["op_margin"]], [float(x) for x in d["capex"]], int(d["F"])
     r, gT, delta, tau, tau_l = (float(d[k]) for k in ("r", "g_T", "delta", "tau", "tau_long"))
@@ -117,7 +117,7 @@ def value(d):
         kd1 = rf
         for _ in range(30):
             kd1 = rf + spread(profit / (kd1 * owed), d.get("market_cap"))
-            kd1 += min(d.get("country_debt", 0.0), max(0.0, kd0 - kd1))
+            kd1 += d.get("country_debt", 0.0) if d.get("em_borrower") else min(d.get("country_debt", 0.0), max(0.0, kd0 - kd1))
     kd_t = lambda t: kd0 + (kd1 - kd0) * min(1.0, t / REFI_YEARS)                                       # noqa: E731
     # years 1 to 5
     P = [pre[t - 1] * (1 - tau_t(t)) for t in range(1, 6)]
