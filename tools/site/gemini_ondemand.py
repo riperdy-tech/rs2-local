@@ -1012,6 +1012,14 @@ UNPRICED_REASON = ("the interest line in the accounts covers only a small part o
                    "so this value counts the cash in full and leaves most of the debt out")
 
 
+def splits(ticker):
+    """The share counts a filed share may have become by splits (distributions.split_units); () where the record cannot be read, which is logged."""
+    units, why = distributions.split_units(ticker, online=True)
+    if why:
+        log(f"{ticker} splits not read: {why}")
+    return units or ()
+
+
 def quoted_per_filed(row):
     """How many times a value per filed share is the value per quoted share (qwen_site.quote_units), or None."""
     filed = (row.get("value_per_filed_share") or {}).get("base")
@@ -1125,7 +1133,7 @@ def build():
     s = json.loads((paths.resolve("screener_data_dir") / "stocks.json").read_text(encoding="utf-8"))
     s = s if isinstance(s, list) else s.get("stocks", s)
     quoted = {r["symbol"]: r for r in s if isinstance(r, dict) and r.get("symbol")}
-    qwen_site.quote_units(rows, quoted)
+    qwen_site.quote_units(rows, quoted, splits)
     for row, rep in rows.values():
         ke, prob = value_meta(rep) if row.get("valued") else (None, None)
         v, why, a = verdict(row, ke, prob)

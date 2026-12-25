@@ -11,6 +11,8 @@ inputs give the same values.
     the reader's width  scales the shocks: the square root of (its half range over the similar cases' own), against the middle reader of the family, within SCALE. Measured on
                         133 ordinary companies: the two runs agree on that ratio (0.90), and it follows the swings of the share price beyond what the cases say, at about half
                         the strength; real estate has too few names to tell, and is not scaled
+    the company's swing where its own margins swung more than twice as far as the cases' did, the cases move apart from their middle by the square root of the excess (apart).
+                        A swing of 30 points or more is rare, so the nearest cases are far calmer companies: 80 in 100 outcomes fell where 90 should (check36, all four groups)
     year 1              moves only by the part of the year not filed yet
     a value under zero  counts as zero: shareholders cannot lose more than the price
     banks, insurers     the table starts in 2010; `widen` is a full credit cycle's width over that of 2010 to 2016, from every US bank since 1994"""
@@ -19,7 +21,7 @@ import json
 import math
 from pathlib import Path
 
-VERSION = "m3q.ranges.v1"      # v1 2026-12-24
+VERSION = "m3q.ranges.v2"      # v2 2026-12-25 the rank of the own swing counts the windows of unknown swing too (a third of them; left out, the most volatile company stood at rank 0.65 and got calm cases); the cases of a company whose own margins swung more than twice as far as theirs are moved apart (apart); reader_over_cases measured again on the right cases (check37). v1 2026-12-24
 TABLE = Path(__file__).with_name("range_table.json")
 CASES = {"ordinary": 400, "commodity": 150, "financial": 300, "real_estate": 120}
 PATH = (.6, .8, .9, 1.0, 1.0)  # the margin's surprise in years 1 to 5 as a share of that of years 4 to 6
@@ -27,6 +29,7 @@ SCALE = (.7, 1.4)
 LATER = 1.5                    # the later growth of a case moves at most this many times the reader's own half range
 GROWTH_CAP, GROWTH_ROOM = .045, .02
 GROUP = {"operating": "ordinary", "commodity": "commodity", "financial": "financial", "real_estate": "real_estate"}
+APART_FROM, APART_FLOOR = 2.0, .025     # the ratio of swings the cases bear as they are; the least swing they are taken to have
 GRID = 100                     # the values are stored as this many equal steps of their distribution
 
 
@@ -45,6 +48,15 @@ def quantile(xs, q):
 def half(xs):
     xs = sorted(xs)
     return (quantile(xs, .75) - quantile(xs, .25)) / 2
+
+
+def apart(swing, near):
+    """The factor on the cases' shocks (growth and margins) of a company whose own swing is `swing`, theirs being `near`. Of 3,411 past
+    windows of ordinary companies it touches 224: with it 49 of 100 outcomes lie inside their quarter points and 90 inside 5 to 95 (without it 41 and 80, expected 50
+    and 90). Commodity 38 (33 without) and 90 (79), financial 55 (41) and 90 (83), real estate 41 (32) and 81 (72) on 64, 153 and 26 windows."""
+    if swing is None:
+        return 1.0
+    return math.sqrt(max(1.0, swing / max(APART_FLOOR, quantile(sorted(near), .5)) / APART_FROM))
 
 
 @functools.lru_cache(maxsize=512)
@@ -71,13 +83,14 @@ def cases(group, margin, swing):
         return out
     d = [(a - sum(x < margin for x in ms) / n) ** 2 for a in ranks(ms)]
     if swing is not None:
-        at = sum(x[1] is not None and x[1] < swing for x in w) / n
+        at = sum(x < swing for x in sd) / n                   # on the footing of ranks(sd): a window of unknown swing stands at the middle one
         d = [a + (b - at) ** 2 for a, b in zip(d, ranks(sd))]
-    near = [w[i] for i in sorted(range(n), key=lambda i: (d[i], i))[:CASES[group]]]
+    pick = sorted(range(n), key=lambda i: (d[i], i))[:CASES[group]]
+    near, k = [w[i] for i in pick], apart(swing, [sd[i] for i in pick])
     cols = [[x[k] for x in near] for k in (2, 3, 4, 5)]
     centre = [quantile(sorted(c), .5) for c in cols]
     unit = half(cols[3]) or 1.0
-    return tuple((x[2] - centre[0], x[3] - centre[1], x[4] - centre[2], (x[5] - centre[3]) / unit) for x in near)
+    return tuple((k * (x[2] - centre[0]), k * (x[3] - centre[1]), k * (x[4] - centre[2]), (x[5] - centre[3]) / unit) for x in near)
 
 
 def scale(group, reader_half, case_half, key):

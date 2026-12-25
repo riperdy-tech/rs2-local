@@ -161,3 +161,71 @@ def test_a_filed_lease_liability_is_the_debt_even_where_cash_covers_any_debt_the
     f["cash"] = series([110, 110])                                          # interest / 1% is far below cash: "no debt filed" before
     b = base(f)
     assert b["debt0"] == 20 and b["debt_basis"] == "FinanceLeaseLiability" and "no_debt_filed" not in b["stamps"]
+
+
+# ---- the debt lines the balance sheet prints (A5, 2026-12-25) ---------------------------------------------------------------------------
+
+def sheet(*lines, end="2025-12-31", total=1000.0, unit="USD"):
+    def fact(name, value, dims=(), **k):
+        return SimpleNamespace(**{**dict(name=name, value=value, start=None, end=end, dims=dims, unit=unit, decimals=0), **k})
+    return [fact("us-gaap:Assets", total)] + [fact(*x) if isinstance(x, tuple) else x for x in lines] + [fact("us-gaap:LiabilitiesAndStockholdersEquity", total)]
+
+
+def read(*facts, assets=None):
+    s = ix_figures.sheet_debt(SimpleNamespace(facts=list(facts)), assets or {"2025-12-31": 1000.0}, "10-K")
+    return {k.replace("debt_on_balance_sheet", "debt"): [(v["end"], v["value"], v["tag"]) for v in x["values"]] for k, x in s.items()}
+
+
+def test_every_debt_line_of_the_balance_sheet_is_read_whatever_its_name():
+    got = read(*sheet(("us-gaap:LongTermDebtCurrent", 17.0), ("us-gaap:LongTermDebtNoncurrent", 292.0), ("us-gaap:ConvertibleNotesPayableNetNoncurrent", 308.0), ("us-gaap:OperatingLeaseLiabilityNoncurrent", 50.0),
+                      ("us-gaap:InterestPayableCurrent", 4.0), ("us-gaap:LiabilitiesOtherThanLongtermDebtNoncurrent", 90.0)))
+    assert got["debt"] == [("2025-12-31", 617.0, "ConvertibleNotesPayableNetNoncurrent+LongTermDebtCurrent+LongTermDebtNoncurrent")] and got["debt_current"][0][1] == 17.0
+    own = read(*sheet(("x:SeniorNotesDue2028", 398.0), ("x:SeniorNotesDue2030", 298.0), ("us-gaap:WarehouseAgreementBorrowings", 277.0), ("us-gaap:SpecialAssessmentBondNoncurrent", 10.0),
+                      ("x:LiabilitySaleOfFutureRoyaltiesNoncurrent", 500.0), ("x:FloorPlanNotesPayable", 60.0)))
+    assert own["debt"][0][1] == 696.0 and own["debt_current"][0][1] == 0.0
+    assert read(*sheet(("us-gaap:AccountsPayableCurrent", 5.0)))["debt"][0][1] == 0.0                         # read, and no debt printed
+
+
+def test_a_total_and_a_detail_of_a_line_are_not_added_to_it():
+    a, b = (("t", "us-gaap:A"),), (("t", "us-gaap:B"),)
+    assert read(*sheet(("us-gaap:SeniorNotes", 400.0), ("us-gaap:LineOfCredit", 101.0, a), ("us-gaap:LineOfCredit", 100.0), ("us-gaap:OtherBorrowings", 9.0), ("us-gaap:DebtAndCapitalLeaseObligations", 509.0)))["debt"][0][1] == 509.0
+    assert read(*sheet(("us-gaap:SecuredDebt", 60.0, a), ("us-gaap:SecuredDebt", 40.0, b)))["debt"][0][1] == 100.0      # no line of its own beside them
+    twice = sheet(("us-gaap:LongTermDebt", 60.0)); twice.insert(1, SimpleNamespace(**{**vars(twice[1]), "value": 2.0, "unit": "TWD"}))
+    assert read(*twice)["debt"][0][1] == 60.0                                                                 # the currency of the total assets only
+    assert read(*sheet(("us-gaap:LongTermDebt", 60.0), total=900.0)) == {}                                    # not the balance sheet the facts hold
+
+
+def priced(f, **kw):
+    return inputs.base(f, market_cap=180.0, bill_rate=ti.BILL, **kw)
+
+
+def test_the_debt_is_never_less_than_the_balance_sheet_prints():
+    f = ti.facts()
+    b0, e = priced(f, decided=True), [v["end"] for v in f["debt_noncurrent"]["values"]][-2:]
+    lines = lambda now, before, cur=0.0: {"debt_on_balance_sheet": {"values": [{"end": e[0], "value": before, "tag": "x"}, {"end": e[1], "value": now, "tag": "LongTermDebtNoncurrent+ConvertibleNotes"}]},      # noqa: E731
+                                          "debt_on_balance_sheet_current": {"values": [{"end": e[0], "value": 0.0, "tag": "x"}, {"end": e[1], "value": cur, "tag": "x"}]}}
+    b = priced(dict(f, **lines(b0["debt0"] + 30, b0["debt0"] + 30)), decided=True)
+    assert b["debt0"] == b0["debt0"] + 30 and b["debt_basis"].endswith("+balance_sheet_lines") and b["kd"] < b0["kd"] and b["k0_interest"] == b0["k0_interest"]
+    assert any(s.startswith("debt_raised_to_the_balance_sheet_lines:30:") for s in b["stamps"])
+    assert priced(dict(f, **lines(b0["debt0"] - 5, 1.0)), decided=True) == b0 and priced(dict(f, **lines(b0["debt0"] * 1.005, 1.0)), decided=True) == b0
+    assert priced(dict(f, **lines(b0["debt0"] + 30, b0["debt0"]))) == priced(f)                                   # the decided method only
+
+
+def test_a_homebuilders_debt_costs_what_it_paid_into_its_inventory():
+    f = {k: v for k, v in ti.facts().items() if k not in ("debt_total", "debt_noncurrent", "debt_current", "debt_short", "interest_expense")}
+    ends = [v["end"] for v in f["revenue"]["values"]]
+    two = lambda x: {"values": [{"end": e, "value": x, "tag": "SeniorNotesDue2030"} for e in ends[-2:]]}                                                    # noqa: E731
+    b0 = priced(f, decided=True)
+    assert b0["debt_basis"] == "no_debt_filed"
+    f.update(debt_on_balance_sheet=two(40.0), debt_on_balance_sheet_current=two(0.0), interest_in_inventory=two(2.0))
+    b = priced(f, decided=True)
+    assert b["debt0"] == 40.0 and b["kd"] == pytest.approx(0.05) and b["k0_interest"] == 0.0 == b0["k0_interest"] and "interest_inside_the_cost_of_sales" in b["stamps"] and b["x0"] == b0["x0"]
+
+
+def test_current_debt_that_only_a_later_quarter_shows_is_debt():
+    f = {k: v for k, v in ti.facts().items() if k not in ("debt_total", "debt_current", "debt_short")}
+    e, b0 = [v["end"] for v in f["debt_noncurrent"]["values"]][-1], priced(f, decided=True)
+    later = {"debt_current_shown_later": {"values": [{"end": e, "value": 7.0, "tag": "DebtCurrent"}]}}
+    b = priced(dict(f, **later), decided=True)
+    assert b["debt0"] == b0["debt0"] + 7 and "debt_current_from_a_later_quarter" in b["stamps"] and b["w"] > b0["w"]
+    assert priced(dict(ti.facts(), **later), decided=True) == priced(ti.facts(), decided=True)                    # the annual report has its own

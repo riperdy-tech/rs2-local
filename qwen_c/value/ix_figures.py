@@ -30,11 +30,12 @@ A cell the filer left untagged is blank, never 0 (a tagged "-" is a filed 0). Ev
 """
 import re
 from dataclasses import dataclass
+from itertools import combinations
 
 from qwen_c import packet, sec_store
 from qwen_c.value import ixbrl
 
-IX_FIGURES_VERSION = "m3q.ix_figures.v2"   # v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
+IX_FIGURES_VERSION = "m3q.ix_figures.v3"   # v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
 STAMP = "ix_read"
 SHARES_STAMP = "shares_from_ix_class_members"
 ANNUAL_DAYS = (350, 380)         # facts.py: a fiscal year
@@ -97,10 +98,10 @@ FLOOR_NOT_NOTES = re.compile(r"increase|decrease|deposit|assistance|interest|rat
 FLOOR_INTEREST = re.compile(r"(interestexpense\w*floorplan|floorplan\w*interestexpense)\w*", re.I)
 
 
-def floor_plan(cik, subs, T, *, online, root=None):
-    """{"floor_plan_notes": series, "floor_plan_interest": series} of the newest annual filing, {} where it has none: what a dealer owes the lenders of its
-    inventory, and the interest on it. Dealers file both under names of their own, which companyfacts leaves out. A document that names no floor plan
-    is not parsed. A network error is the caller's: without the reading the interest would be taken for the debt's."""
+def balance_lines(cik, subs, T, assets, *, online, root=None):
+    """What the newest annual filing's own document says of the debt, {} where it has none: floor_plan_series (what a dealer owes the lenders of its inventory,
+    and the interest on it; dealers file both under names of their own, which companyfacts leaves out) and sheet_debt. `assets`: {end: filed total assets}.
+    A network error is the caller's: without the reading the interest would be taken for the debt's."""
     row = filing_row(subs, T)
     if row is None or not row.get("primary_document"):
         return {}
@@ -110,7 +111,8 @@ def floor_plan(cik, subs, T, *, online, root=None):
         if online:
             raise
         return {}
-    return floor_plan_series(ixbrl.parse(html), row["form"]) if "floorplan" in html.lower() else {}
+    doc = ixbrl.parse(html)
+    return {**(floor_plan_series(doc, row["form"]) if "floorplan" in html.lower() else {}), **sheet_debt(doc, assets, row["form"])}
 
 
 def floor_plan_series(doc, form):
@@ -130,6 +132,40 @@ def floor_plan_series(doc, form):
         return big if len(parts) > 1 and abs(whole - 2 * big) <= 0.001 * big else whole
     series = lambda d, pick: {"values": [{"end": e, "value": pick(p), "tag": "+".join(sorted(p)), "form": form} for e, p in sorted(d.items())]}      # noqa: E731
     return {k: series(d, pick) for k, d, pick in (("floor_plan_notes", notes, total), ("floor_plan_interest", paid, lambda p: max(p.values()))) if d}
+
+
+# ---------------------------------------------------------------------------------- debt as the balance sheet prints it (A5, 2026-12-25)
+SHEET_DEBT = re.compile(r"debt|notespayable|seniornotes|notesdue|notesandloans|convertible|loan|borrowing|commercialpaper|lines?ofcredit|creditfacilit|bond|debenture|mortgage|"
+                        r"financelease|capitallease|financingobligation|subordinated", re.I)
+SHEET_NOT_DEBT = re.compile(r"receivable|securities|heldforsale|prepaid|preferred|commonstock|asset|investment|tax|interestpayable|accruedinterest|otherthan|fairvalue|operating|"
+                            r"deferred|floorplan|warehouse|futureroyalt|futurerevenue|assessment|communitydevelopment|performance", re.I)
+SHEET_TOTAL = re.compile(r"total|^(DebtAndCapitalLeaseObligations|LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities|DebtLongtermAndShorttermCombinedAmount|LongTermDebt|Borrowings)$", re.I)
+SHEET_CURRENT = re.compile(r"(?<!non)current|shortterm|commercialpaper", re.I)
+
+
+def sheet_debt(doc, assets, form):
+    """{"debt_on_balance_sheet": series, "debt_on_balance_sheet_current": series}: for each year end of `assets` ({end: filed total assets}) the debt lines
+    printed between total assets and total liabilities and equity, a company's own tags included, added up; 0.0 where the balance sheet is read and
+    prints none. companyfacts leaves out a line under a company's own tag, and one listed debt tag says nothing of a second line beside it (a
+    convertible note next to the loans). Not debt here: floor plans (floor_plan above), the credit lines a mortgage arm funds the loans it is about to
+    sell with (those loans are not counted as cash either), and royalties sold (their interest is held as a recurring cost)."""
+    out = {"debt_on_balance_sheet": [], "debt_on_balance_sheet_current": []}
+    for end, total in sorted(assets.items()):
+        at = [(f.name.split(":")[-1], f) for f in doc.facts if f.start is None and f.end == end and f.value is not None]
+        last = next((i for i, (n, f) in enumerate(at) if not f.dims and n in ("LiabilitiesAndStockholdersEquity", "EquityAndLiabilities") and f.value == total), None)
+        first = [i for i, (n, f) in enumerate(at[:last or 0]) if not f.dims and n == "Assets" and f.value == total and f.unit == at[last][1].unit]
+        if not first:
+            continue
+        part = [(n, f) for n, f in at[first[-1] + 1:last] if f.unit == at[last][1].unit and f.value and SHEET_DEBT.search(n) and not SHEET_NOT_DEBT.search(n)]
+        whole = {n for n, f in part if not f.dims}                          # a detail of a line printed beside it is inside that line
+        lines = list({(n, f.dims): (n, f) for n, f in part if not f.dims or n not in whole}.values())
+        for x in [x for x in lines if SHEET_TOTAL.search(x[0])]:              # a total printed under its parts
+            rest = [f for n, f in lines if f is not x[1] and 0 < f.value < x[1].value][:12]
+            if any(abs(sum(f.value for f in c) - x[1].value) <= sum(_half_unit(f.decimals) for f in (x[1], *c)) for k in range(2, len(rest) + 1) for c in combinations(rest, k)):
+                lines = [y for y in lines if y is not x]
+        for k, xs in (("debt_on_balance_sheet", lines), ("debt_on_balance_sheet_current", [x for x in lines if SHEET_CURRENT.search(x[0])])):
+            out[k].append({"end": end, "value": float(sum(f.value for _, f in xs)), "tag": "+".join(sorted({n for n, _ in xs})), "form": form})
+    return {k: {"values": v} for k, v in out.items() if v}
 
 
 # ---------------------------------------------------------------------------------------------------------------- helpers

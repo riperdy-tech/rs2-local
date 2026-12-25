@@ -14,6 +14,7 @@ stock-screener), the shared lock cache/screener_publish.lock, reset to origin/ma
 markers, rebase-and-push that never drops a remote commit, loud on every abort.
 """
 import json
+import math
 import os
 import re
 import shutil
@@ -144,17 +145,31 @@ def formation_rows(T):
     return out
 
 
-def quote_units(rows, stocks):
+UNIT_GAP = 0.10          # quoted and filed shares further apart than this: a split since the filing is looked for (the smallest usual one, 5 for 4, is 25%)
+
+
+def shares_per_filed(ratio, splits=()):
+    """How many quoted shares one filed share is, from `ratio` = quoted / filed shares: 1, a split since the filing or an ADS ratio, whichever lies nearest. What
+    remains between the two counts is dilution and buybacks, which stay in the value a share."""
+    known = min([1.0, *splits], key=lambda u: abs(math.log(ratio / u)))
+    if 2 / 3 <= ratio / known <= 1.5:
+        return known
+    whole = float(round(ratio)) if ratio > 1 else 1.0 / round(1 / ratio)
+    return whole if abs(ratio / whole - 1) <= UNIT_GAP else ratio
+
+
+def quote_units(rows, stocks, splits=lambda t: ()):
     """Values in the unit that trades: equity value / (market cap / price). A depositary share (ADS) can be a fraction or a multiple of
-    the filed ordinary share, so a value per filed share is never compared with the quoted price directly."""
+    the filed ordinary share, and a split may have come since the filing, so a value per filed share is never compared with the quoted price
+    directly. `splits`: ticker -> the shares one filed share may have become (distributions.split_units), asked for only where the counts differ."""
     for t, (row, rep) in rows.items():
         q = stocks.get(t) or {}
         price, mcap = q.get("price"), q.get("marketCap")
         if not row.get("equity_value") or not price or not mcap or not row.get("filed_shares"):
             continue
         quoted = mcap / price
-        k = row["filed_shares"] / quoted
-        k = 1.0 if 2 / 3 <= k <= 1.5 else k          # only a unit mismatch (an ADS ratio) rescales; buybacks and dilution do not
+        ratio = quoted / row["filed_shares"]
+        k = 1 / shares_per_filed(ratio, splits(t) if abs(ratio - 1) > UNIT_GAP else ())
         vals = {n: x * k for n, x in row["value_per_filed_share"].items()}
         upd = dict(value_base=vals["base"], value_bear=vals["bear"], value_bull=vals["bull"], price_at_publish=price,
                    market_cap_at_publish=mcap, upside=row["equity_value"] / mcap - 1,

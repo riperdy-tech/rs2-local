@@ -52,7 +52,7 @@ def prepare(packet, cik, sector, market_cap, *, online, family, root=None, allow
     T = runner._parse_t(packet["decision_time_utc"])
     f = facts.build(cik, T, online=online, root=root, substitute_revenue=family not in FINANCIAL,
                     substitute_items=family not in FINANCIAL,     # WO_NC1, WO_NC2: the operating route only
-                    **({"floor_plan": True} if decided and family not in FINANCIAL else {}))
+                    **({"balance_lines": True} if decided and family not in FINANCIAL else {}))
     if family in FINANCIAL:
         return _prepare_financial(f, T, sector, allow_after_T, decided, ticker=packet.get("ticker"), online=online)
     fy0 = max(v["end"] for v in (f.get("revenue") or {}).get("values", [])) if f.get("revenue") else None

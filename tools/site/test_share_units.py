@@ -1,0 +1,40 @@
+"""The unit a value per share is quoted in: a filing counts its shares before a split that came later (2026-12-25), and an ADS is a fraction or a multiple of a share."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parents[1])]
+import qwen_site  # noqa: E402
+from qwen_c.value import distributions  # noqa: E402
+
+
+def test_the_unit_is_the_nearest_of_one_a_split_and_an_ads_ratio():
+    unit = qwen_site.shares_per_filed
+    assert unit(1.0) == 1.0 == unit(1.3) == unit(0.75)                                 # dilution and buybacks stay in the value a share
+    assert unit(1.44, [1.5]) == 1.5 and unit(1.44) == 1.0                              # a 3 for 2 split is only known from the record of splits
+    assert unit(0.95, [1.5]) == 1.0 and unit(1.02, [8.0]) == 1.0                       # the filing already counts the shares after it
+    assert unit(7.57, [8.0]) == 8.0 == unit(7.57) and unit(5.7, [2.0, 6.0]) == 6.0     # bought-back shares do not make it a 7.57 for 1 split
+    assert unit(0.4984) == 0.5 and unit(0.1003) == pytest.approx(0.1) and unit(19.99) == 20.0 and unit(2.5) == 2.5
+
+
+def test_a_split_since_the_filing_moves_the_values_and_is_said():
+    def row():
+        return {"equity_value": 5000.0, "filed_shares": 100.0, "value_per_filed_share": {"bear": 40.0, "base": 50.0, "bull": 60.0}}
+    asked, r, same = [], row(), row()
+    qwen_site.quote_units({"AAA": (r, {}), "BBB": (same, {})}, {"AAA": {"price": 20.0, "marketCap": 20.0 * 144}, "BBB": {"price": 20.0, "marketCap": 20.0 * 95}}, lambda t: asked.append(t) or [1.5])
+    assert asked == ["AAA"] and r["value_base"] == pytest.approx(50 / 1.5) and "x1.5" in r["share_unit_note"]
+    assert same["value_base"] == 50.0 and same["share_unit_note"] is None
+
+
+@pytest.mark.dividends
+def test_the_splits_are_read_newest_first_and_a_spin_off_is_none(tmp_path):
+    rows = [("2025-03-01", 3.0), ("2026-02-01", 1.067), ("2026-09-01", 1.5), ("2026-10-01", 0.2)]
+    got, why = distributions.split_units("AAA", online=True, fetch=lambda s: rows, root=tmp_path)
+    assert why is None and got == pytest.approx([0.2, 0.3, 0.9])
+    assert distributions.split_units("AAA", online=False, root=tmp_path)[0] == got and json.loads((tmp_path / "AAA.json").read_text(encoding="utf-8"))["splits"][0][1] == 3.0
+    boom = lambda s: (_ for _ in ()).throw(ValueError("no price record"))              # noqa: E731
+    assert distributions.split_units("BBB", online=True, fetch=boom, root=tmp_path) == (None, "split_download_failed:ValueError")
+    assert distributions.split_units("BBB", online=False, root=tmp_path) == (None, "no_split_record_offline")

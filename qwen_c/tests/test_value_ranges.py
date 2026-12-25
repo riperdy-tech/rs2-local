@@ -74,3 +74,24 @@ def test_the_price_at_a_chance_is_its_inverse():
 def test_the_key_of_a_company():
     assert G.key_of("operating", [0.1, 0.12, 0.11, 0.13, 0.12], 1) == {"version": G.VERSION, "table": G.table()["version"], "group": "ordinary", "swing": pytest.approx(0.011402, abs=1e-5), "unfiled": 0.75}
     assert G.key_of("commodity", [0.1, 0.2, 0.3], None)["swing"] is None and G.key_of("financial", [], None)["unfiled"] == 1.0
+
+
+def test_a_company_whose_margins_swung_far_more_than_its_cases_gets_wider_cases():
+    """The nearest cases of a rare swing are far calmer companies: held against what then happened, their quarter points held 41 of 100 outcomes, not 50 (check36, 2026-12-25)."""
+    import statistics
+    w = G.table()["groups"]["ordinary"]["windows"]
+    assert G.apart(0.10, [0.05] * 9) == 1.0 and G.apart(None, [0.05]) == 1.0 and G.apart(0.40, [0.08] * 9) == pytest.approx(2.5 ** .5) and G.apart(0.04, [0.004] * 9) == 1.0
+    calm, wild = G.cases("ordinary", 0.30, 0.10), G.cases("ordinary", 0.30, 0.45)
+    top = sorted(w, key=lambda x: -(x[1] or 0))[:80]
+    assert G.half([x[1] for x in wild]) > 1.3 * G.half([x[1] for x in calm]) and statistics.median(x[1] for x in top) > 0.30
+    assert G.half([x[3] for x in wild]) == pytest.approx(1.0)                                # the later growth was not measured and is left
+
+
+def test_the_swing_is_ranked_among_all_windows_the_unknown_ones_at_the_middle():
+    """v1 left the windows of unknown swing out of the count: the most volatile company stood at rank 0.68 of the ordinary table and got calm cases."""
+    w = G.table()["groups"]["ordinary"]["windows"]
+    swings = sorted(x[1] for x in w if x[1] is not None)
+    assert len(swings) < 0.7 * len(w)
+    far = G.apart(swings[-20], [x[1] for x in w if x[1] is not None and x[1] > swings[-400]][:200])
+    k_now = G.half([x[1] for x in G.cases("ordinary", 0.05, swings[-20])]) / G.half([x[1] for x in G.cases("ordinary", 0.05, swings[len(swings) // 2])])
+    assert far < 2 and k_now > 1.6
