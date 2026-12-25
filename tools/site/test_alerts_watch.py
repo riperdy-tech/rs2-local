@@ -56,6 +56,23 @@ def test_the_hourly_look_tells_a_failed_workflow_a_dead_agent_a_quiet_bot_a_flag
     assert all(x.startswith("✅ Works again") for x in ended)
 
 
+def test_a_site_update_its_host_never_built_is_told_after_an_hour(monkeypatch, tmp_path):
+    monkeypatch.setattr(watch.paths, "resolve", lambda key: tmp_path)
+    asked = []
+
+    def api(state, statuses):
+        def run(a):
+            asked.append(a[1])
+            return json.dumps({"state": state, "statuses": statuses} if a[1].endswith("/status") else
+                              {"sha": "a" * 40, "commit": {"committer": {"date": "2026-12-07T11:00:00Z"}}})
+        return run
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+    assert watch.site_build(now - timedelta(minutes=1), api("pending", [])) is None and len(asked) == 1          # still time to build
+    assert watch.site_build(now, api("success", [{"context": "host"}])) is None
+    assert "no build started" in watch.site_build(now, api("pending", []))
+    assert "(failure)" in watch.site_build(now, api("failure", [{"context": "host"}]))
+
+
 def test_the_hourly_look_runs_once_an_hour_and_never_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(watch, "STATE", tmp_path / "watch.json")
     looks = []

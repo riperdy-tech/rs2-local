@@ -5,6 +5,8 @@ at most once an hour. It reads only; it stops, restarts or changes nothing.
 
   workflow:<file>   the newest finished run of a stock-screener GitHub workflow (WORKFLOWS) failed: the local task that dispatches it
                     ended well, so nothing else sees it (6 failures in the 100 runs before 2026-12-07)
+  site_build        the newest commit of the site was not built by its host SITE_BUILD after it was pushed: the push itself ended well, and on
+                    2026-12-25 the host passed one over in silence
   control_agent     the control agent (a 5-minute task whose .vbs wrapper always exits 0, so a crash is invisible to the scheduler) has
                     not stamped its hourly state sync (cache/state_sync_last.json, written even when the sync raises) for AGENT_QUIET
   telegram_bot      the request bot has not polled Telegram for BOT_QUIET (it retries forever and only prints its errors)
@@ -32,6 +34,7 @@ FAILED = {"failure", "timed_out", "startup_failure"}
 BOT_QUIET = timedelta(minutes=20)
 AGENT_QUIET = timedelta(hours=3)
 CLOSURE_DAYS = 40
+SITE_BUILD = timedelta(hours=1)
 COUNTRY_DAYS = 230              # editions are of January and July and come out some weeks later
 MRI_QUIET = timedelta(hours=26)
 
@@ -53,6 +56,21 @@ def workflows(run=None):
         out[wf] = (f"GitHub workflow {wf} failed (run of {last['createdAt'][:16]}Z, {last['url']}); {what} may be stale."
                    if last and last["conclusion"] in FAILED else None)
     return out
+
+
+def site_build(now, run=None):
+    """The newest commit on the site's main without a finished build, once it is SITE_BUILD old. `run(args)` as in workflows()."""
+    repo = paths.resolve("screener_publish_repo")
+    run = run or (lambda a: subprocess.run(["gh", *a], cwd=str(repo), capture_output=True, text=True, timeout=120, check=True).stdout)
+    c = json.loads(run(["api", "repos/{owner}/{repo}/commits/main"]))
+    at = c["commit"]["committer"]["date"]
+    if _age(at, now) < SITE_BUILD:
+        return None
+    state = json.loads(run(["api", f"repos/{{owner}}/{{repo}}/commits/{c['sha']}/status"]))
+    if state["state"] == "success":
+        return None
+    return (f"The site's newest update ({c['sha'][:9]}, {at[:16]}Z) was not built by its host ({state['state'] if state['statuses'] else 'no build started'}); "
+            f"stockpeak.net shows older data until the next update is built.")
 
 
 def control_agent(now, main):
@@ -125,7 +143,8 @@ def look(now=None, main=None, outputs=None, gh=None, notify=None):
         flag("workflow:gh", f"The GitHub workflow runs cannot be read ({type(e).__name__}: {str(e)[:120]}).", after=timedelta(hours=6))
     else:
         flag("workflow:gh", None)
-    for key, part, kw in (("control_agent", lambda: control_agent(now, main), {}),
+    for key, part, kw in (("site_build", lambda: site_build(now, gh), {}),
+                          ("control_agent", lambda: control_agent(now, main), {}),
                           ("telegram_bot", lambda: telegram_bot(now, main), {}),
                           ("closure", lambda: closure(now, main), {"every": timedelta(days=7)}),
                           ("market_premium", lambda: market_premium(now, main), {"every": timedelta(days=7)}),
