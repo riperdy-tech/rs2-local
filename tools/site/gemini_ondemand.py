@@ -1,6 +1,6 @@
 """gemini_ondemand.py - the screener list analysed with Gemini answering in Qwen's place (operator 2026-11-16).
 
-    python tools/site/gemini_ondemand.py [--arm gemini|opus|sonnet|sonnet_medium|haiku|glm] work [--max-names N] [--no-publish] [--stale-only]   # one worker per arm, no GPU
+    python tools/site/gemini_ondemand.py [--arm gemini|opus|sonnet|sonnet_medium|haiku|glm] work [--max-names N] [--no-publish] [--stale-only [--no-calls]]   # one worker per arm, no GPU
     python tools/site/gemini_ondemand.py [--arm gemini|opus] build | publish | status | meter
     python tools/site/gemini_ondemand.py check-filings      # NC10b: queue every name whose SEC list holds a filing newer than its report (run daily)
 
@@ -134,6 +134,7 @@ SITE_FILES = ("public/data/gemini_c_overlay.json", "public/data/gemini_c_reports
 STATE = {"label": ""}
 VALUE_METHOD = os.environ.get("VALUE_METHOD", "menu")      # WO_NC7: "menu" (default) or "decided" (the read decides the valuation inputs; operating and commodity names)
 VALUE_METHODS = ("menu", "decided")
+NO_CALLS, LEFT = False, set()    # work --stale-only --no-calls (2026-12-25): the arithmetic alone, on the stored forecasts, whatever allowance is left; the names that need a model (LEFT) stay stale
 STALE_ONLY = False                # work --stale-only: this worker takes only names a method change left stale (operator 2026-12-18, GLM on the re-review)
 
 
@@ -454,9 +455,15 @@ def _ask_glm(text, timeout):
             f"glm: {c.get('finish_reason')}")
 
 
+class NeedsModel(BaseException):
+    """A --no-calls worker's name needs a model after all. Not an Exception: no handler on the way may record it as a failed read."""
+
+
 def gemini_call(body, url, timeout):
     """Stands in for runner.call: (kind, response in Ollama's shape, detail). A failed call is retried after the quota check, so
     an exhausted allowance is waited out and never recorded as a failed task."""
+    if NO_CALLS:
+        raise NeedsModel
     parts = ["Answer in one reply. Do not call any tool, do not search, do not read or write files.\n"]
     for m in body["messages"]:
         parts.append(f"===== {m['role'].upper()} =====\n{m['content']}\n")
@@ -1368,7 +1375,7 @@ def next_name():
     STALE_ONLY: the method-stale names only (ASK_AGAIN_ARM: the ask_again names only), those published as BUY first; requests, filings and list refreshes are left to the other workers.
     The everyday worker takes the method-stale names only on the days they are its arm's (leaves_stale_names)."""
     if STALE_ONLY:
-        names, stale = Q.list_names(), (ask_again() if ARM == ASK_AGAIN_ARM else method_stale() - ask_again()) - resting()
+        names, stale = Q.list_names(), (ask_again() if ARM == ASK_AGAIN_ARM else method_stale() - ask_again()) - resting() - LEFT
         due = [t for t in (names if ARM in TOP_ARMS else reversed(names)) if t in stale] + sorted(stale - set(names) - set(Q.book_paths.operator_excluded()))
         buys = published_buys()
         for t in sorted(due, key=lambda t: t not in buys):         # the AI book trades on the BUY names: their corrections first (2026-12-22)
@@ -1557,7 +1564,7 @@ def work(max_names, do_publish):
                 break
             choose_arm(home)
             maybe_check_filings()
-            before = wait_for_quota(home)   # before the name is claimed: a claim held through a long quota wait is taken over by another arm, and the name was then read twice (2026-11-18)
+            before = {} if NO_CALLS else wait_for_quota(home)   # before the name is claimed: a claim held through a long quota wait is taken over by another arm, and the name was then read twice (2026-11-18)
             if handed_over(home):
                 log(f"the everyday work goes to {daily_arm()} from today")
                 break
@@ -1566,9 +1573,14 @@ def work(max_names, do_publish):
                 log("nothing to analyse")
                 break
             t, source, queued = nxt
-            log(f"{t} start ({source}) | left: " + ", ".join(f"{k} {before[k][0]:.1%}" for k in FLOORS))
+            log(f"{t} start ({source}) | left: " + ", ".join(f"{k} {before[k][0]:.1%}" for k in FLOORS if k in before))
             try:
                 st = analyze(t, source)
+            except NeedsModel:
+                (CLAIMS / f"{t}.json").unlink(missing_ok=True)
+                LEFT.add(t)
+                log(f"{t} left: it needs a model")
+                continue
             except Exception as e:  # noqa: BLE001  one name's failure is logged and the worker moves on
                 st = refusal(t, source, Q.now_z(), f"pipeline error: {type(e).__name__}: {str(e)[:160]}")
             if queued == "filing":
@@ -1610,6 +1622,7 @@ if __name__ == "__main__":
     wk.add_argument("--max-names", type=int)
     wk.add_argument("--no-publish", action="store_true")
     wk.add_argument("--stale-only", action="store_true", help="only names a method change left stale (STALE_ONLY)")
+    wk.add_argument("--no-calls", action="store_true", help="with --stale-only: value the stored forecasts again and leave the names that need a model (NO_CALLS)")
     for c in ("build", "publish", "status", "meter", "check-filings"):
         sub.add_parser(c)
     a = ap.parse_args()
@@ -1617,7 +1630,7 @@ if __name__ == "__main__":
     set_arm(daily_arm() if DAILY else a.arm)
     VALUE_METHOD = a.value_method or VALUE_METHOD
     if a.cmd == "work":
-        STALE_ONLY = a.stale_only
+        STALE_ONLY, NO_CALLS = a.stale_only, a.stale_only and a.no_calls
         sys.exit(work(a.max_names, not a.no_publish))
     elif a.cmd == "build":
         build()

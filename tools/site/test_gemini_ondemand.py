@@ -449,6 +449,33 @@ def test_the_everyday_worker_ends_when_its_days_are_over_without_waiting_for_an_
     assert G.work(None, False) == 0 and "goes to glm" in (tmp_path / "w.log").read_text(encoding="utf-8")
 
 
+def test_a_worker_without_calls_values_what_needs_no_model_and_leaves_the_rest_stale(tmp_path, monkeypatch):
+    for k, v in (("LOG", tmp_path / "w.log"), ("SITE", tmp_path), ("LOCK", tmp_path / "l"), ("CLAIMS", tmp_path / "claims"), ("ONDEMAND", tmp_path / "od"), ("OVERLAY", tmp_path / "o.json"),
+                 ("ARM", "sonnet"), ("STALE_ONLY", True), ("NO_CALLS", True), ("LEFT", set()), ("VALUE_METHOD", "decided")):
+        monkeypatch.setattr(G, k, v)
+    for k in ("swap", "maybe_check_filings"):
+        monkeypatch.setattr(G, k, lambda: None)
+    monkeypatch.setattr(G.watch, "hourly", lambda: None)
+    monkeypatch.setattr(G.alerts, "flag", lambda *a, **k: None)
+    monkeypatch.setattr(G, "formation_hold", lambda: False)
+    monkeypatch.setattr(G, "meter", lambda: (_ for _ in ()).throw(AssertionError("no meter is read")))
+    monkeypatch.setattr(G.Q, "list_names", lambda: ["AAA", "BBB", "CCC"])
+    stale = {"AAA", "BBB", "CCC"}
+    monkeypatch.setattr(G, "method_stale", lambda: set(stale))
+    monkeypatch.setattr(G, "ask_again", lambda drop=None: set())
+
+    def analyze(t, source):
+        if t == "BBB":
+            try:
+                G.gemini_call({"messages": []}, None, None)
+            except Exception:  # noqa: BLE001  a step that records any failure as a failed read
+                raise AssertionError("taken for a failed read")
+        stale.discard(t)
+        return "kept"
+    monkeypatch.setattr(G, "analyze", analyze)
+    assert G.work(None, False) == 0 and stale == {"BBB"} == G.LEFT and not list((tmp_path / "claims").glob("*.json"))
+
+
 def test_a_dead_workers_number_given_to_another_program_holds_no_lock(tmp_path, monkeypatch):
     import formation_run as FR
     assert FR.pid_alive(os.getpid()) and FR.pid_alive(os.getpid(), time.time())                              # this process, started before its lock was written
