@@ -342,7 +342,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     except desk.DeskRefusal as e:
         result.update(status="no_call", reason=e.code, detail=str(e))
         return D._write(run_dir, result)
-    seen, price = D.seen_by_read(b, prov), D.packet_price(packet)
+    seen, price = D.seen_by_read(b), D.packet_price(packet)
     div, why_div = distributions.paid_since(packet["ticker"], b["fy0"], runner._parse_t(packet["decision_time_utc"]), online=online)
     paid = div["per_share"] * market_cap / price if div and market_cap and price else 0.0
     now = current_shares(f, b, D.code_capital_events(cik, runner._parse_t(packet["decision_time_utc"]), b["fy0"], root), price)

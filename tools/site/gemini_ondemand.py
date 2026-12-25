@@ -750,7 +750,7 @@ def stored_reply(t, seed):
             if judge and any(x in judge for x in RETIRED_JUDGES):
                 return None
             quotes = [q["quote"] for x in ((r.get("decided") or {}).get("reasons") or {}).values() for q in x["quotes"] if q["id"] == "REC"]
-            return {"reply": json.dumps(r["inputs"]), "shown": decided_value.seen_by_read(r["base"], r.get("coe")), "quotes": quotes, "judge": judge, "attempt": attempt}
+            return {"reply": json.dumps(r["inputs"]), "shown": decided_value.seen_by_read(r["base"]), "quotes": quotes, "judge": judge, "attempt": attempt}
     return None
 
 

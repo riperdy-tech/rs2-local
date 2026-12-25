@@ -233,10 +233,9 @@ def test_the_record_tells_the_reader_what_the_rate_already_holds():
     assert D.country_line({}) == "" == D.country_line({"country": {"points": 0.0, "rows": []}}) == D.country_line({"country": {"points": .009, "rows": []}})
     prov = {"country": {"points": .0337, "rows": [{"place": "Mexico", "share": .47, "points": .011}, {"place": "Argentina", "share": .15, "points": .014}]}}
     s = D.country_line(prov)
-    assert D.seen_by_read({"R0": 1.0}, {"country": {"points": .009}}) == D.seen_by_read({"R0": 1.0}) != D.seen_by_read({"R0": 1.0}, prov)          # a judgement given without the line is asked again
     assert "0.0337 a year is the risk premium for the countries" in s and "Argentina 15%, Mexico 47%" in s
     assert "unbiased expected cash flows" in s and "belongs in the forecast" in s and "Do not add a safety margin" in s                               # the troubles stay in the forecast, the premium in the rate
-    assert D.seen_by_read({"R0": 1.0}, prov)["countries"] == D.COUNTRY_LINE                                                                           # another wording: asked again
+    assert "countries" not in D.seen_by_read({"R0": 1.0, "country": 1})                                                                               # a change of the rate asks no forecast again
 
 
 def test_the_hourly_look_tells_a_missing_and_an_old_table(tmp_path):

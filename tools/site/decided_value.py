@@ -150,13 +150,13 @@ def _f4(x):
     return "n/a" if x is None else f"{x:.4f}"
 
 
-COUNTRY_LINE = "v2"                     # the wording of country_line: a judgement given on another one is asked again
-COUNTRY_SHOWN = .01                     # the charge a year from which the record speaks of it; a judgement given without that line is then asked again (seen_by_read)
+COUNTRY_SHOWN = .01                     # the charge a year from which the record speaks of it
 
 
 def country_line(prov):
     """What the record says of the charge for the countries (qwen_c/value/country.py), so that a forecast is not lowered for the same risk a second time; empty
-    under COUNTRY_SHOWN."""
+    under COUNTRY_SHOWN. A forecast made before the charge existed is not asked again for it (2026-12-25): 16 of the 17 it concerns held no such margin, and
+    asking again changed the model of 14 of them, so that a change of the rate moved values by the change of reader."""
     c = prov.get("country") or {}
     if (c.get("points") or 0.0) < COUNTRY_SHOWN:
         return ""
@@ -1361,14 +1361,12 @@ def read_analysis(q1):
 SEEN = ("fy0", "R0", "oi0", "x0", "k0", "k0_interest", "k0_nci", "tau", "w", "d_ratio", "c_ratio", "debt0", "excess_cash", "shares", "ronic0", "R1", "e0", "roe0")
 
 
-def seen_by_read(b, prov=None):
+def seen_by_read(b):
     """What of the base `b` the FILED RECORD shows the read and its answer rests on, rounded to nine digits: the measured figures and the non-operating
-    history; and, from the rate's provenance `prov`, whether the record says that the rate holds a charge for its countries (a forecast made without that line
-    may have been lowered for the same risk). The rate, the price and the arithmetic after the read are not in it."""
+    history. The rate (its charge for countries too), the price and the arithmetic after the read are not in it: they change no forecast."""
     skip = {"excess_cash", "shares"} if "R1" in b else set()             # the financial route: its answer rests on returns and book equity, not on the count or what was paid out
     r9 = lambda v: float(f"{v:.9g}") if isinstance(v, (int, float)) and not isinstance(v, bool) else v              # noqa: E731
-    return {**{k: r9(b[k]) for k in SEEN if k in b and k not in skip}, "nonop": {e: r9(v) for e, v in sorted(((b.get("nonop") or {}).get("history") or {}).items())},
-            **({"countries": COUNTRY_LINE} if country_line(prov or {}) else {})}
+    return {**{k: r9(b[k]) for k in SEEN if k in b and k not in skip}, "nonop": {e: r9(v) for e, v in sorted(((b.get("nonop") or {}).get("history") or {}).items())}}
 
 
 def judge(n, stored):
@@ -1438,7 +1436,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     texts = contract.evidence_texts(vtask.mask_price(shown))
     texts["REC"] = rec_text
     attempts, retry, out, extra = [], None, None, None
-    stored = stored if stored and stored["shown"] == seen_by_read(b, prov) else None
+    stored = stored if stored and stored["shown"] == seen_by_read(b) else None
     for n in (0, 1, 2) if stored else (1, 2):
         msgs, left_out, fits = fitted_retry(lambda p, rt: messages(shown, rec_text, p, rt, V.TASK if V else None, note), prior, retry)
         if not fits:
