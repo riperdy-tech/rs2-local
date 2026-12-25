@@ -1601,7 +1601,7 @@ def work(max_names, do_publish):
                 Q.QUEUE = queue_file()
                 Q.pop(t)
             (CLAIMS / f"{t}.json").unlink(missing_ok=True)
-            if home == ASK_AGAIN_ARM and st != "kept":
+            if st != "kept":                    # whichever worker took it: a name of ask_again() is asked anew by any (kept), so once is enough
                 ask_again(drop=t)
             done += 1
             log(f"{t} {st}")
