@@ -246,7 +246,7 @@ def test_full_build_order_kinds_and_sections(world):
     assert pk["screener"]["commit"] == world["commit"]
     assert pk["screener"]["verified_row"] == {"run_id": "r-ok", "verdict": "PASS", "pair": "PASS", "output_commit": world["commit"],
                                               "run_updated_at": RUN_UPDATED}          # ruling 5.1: the row as found
-    assert pk["builder_version"] == "m3m.packet.builder.v10" and pk["regime"] == "verified" and "cik_source" not in pk
+    assert pk["builder_version"] == "m3m.packet.builder.v11" and pk["regime"] == "verified" and "cik_source" not in pk
     assert pk["screener"]["stocks_blob_sha"] == git(world["repo"], "rev-parse", f"HEAD:{packet.STOCKS_PATH}")
     assert pk["screener"]["factor_blob_sha"] == git(world["repo"], "rev-parse", f"HEAD:{packet.FACTOR_PATH}")
     assert "Total assets | 84,464 | 76,926" in by["F1"]["text"]                       # the real R4 report, flattened
@@ -426,24 +426,43 @@ def test_size_cap_trims_in_reverse_list_order_with_annotations(world, monkeypatc
     by = {e["fact_id"]: e for e in full["evidence"]}
     total = sum(len(e["text"]) for e in full["evidence"])
 
-    monkeypatch.setattr(packet, "TOTAL_CAP", total - 100)          # only the oldest other 8-K is cut, by 100 characters
+    monkeypatch.setattr(packet, "TOTAL_CAP", total - 100)          # the release is cut, by 100 characters; the 8-Ks after it stay whole (v11)
     pk = build(world)
-    cut = [e for e in pk["evidence"] if e["source"].get("accession") == A502][0]
+    cut = [e for e in pk["evidence"] if e["kind"] == "release"][0]
     assert sum(len(e["text"]) for e in pk["evidence"]) <= total - 100
     assert sec_primary.OMIT_RE.search(cut["text"])
     assert [a for a in pk["annotations"] if a.startswith("trimmed")] == [
-        f"trimmed: other_8k other_8k {A502} to {len(cut['text'])} characters (packet over {total - 100} characters)"]
+        f"trimmed: release earnings_release {AREL} to {len(cut['text'])} characters (packet over {total - 100} characters)"]
 
-    cap = total - len(by["P6"]["text"]) - len(by["P7"]["text"]) - len(by["P8"]["text"]) - 2000     # all three 8-Ks go, then the release is cut
+    cap = total - len(by["P5"]["text"]) - 50                        # the release goes whole, then the 10-Q's section is cut
     monkeypatch.setattr(packet, "TOTAL_CAP", cap)
     pk = build(world)
     notes = [a for a in pk["annotations"] if a.startswith("trimmed")]
-    assert [n.split(" (")[0].rsplit(" to ", 1)[0] for n in notes] == [
-        f"trimmed_out: other_8k other_8k {A502}", f"trimmed_out: other_8k other_8k {A701}", f"trimmed_out: other_8k other_8k {A801}",
-        f"trimmed: release earnings_release {AREL}"]
-    assert [e["fact_id"] for e in pk["evidence"]] == ["S0", "F1", "F2", "F3", "P1", "P2", "P3", "P4", "P5"]
-    assert pk["evidence"][-1]["kind"] == "release" and sum(len(e["text"]) for e in pk["evidence"]) <= cap
+    assert [n.split(" (")[0].rsplit(" to ", 1)[0] for n in notes] == [f"trimmed_out: release earnings_release {AREL}", f"trimmed: quarterly_section quarterly_mdna {AQ}"]
+    assert [e["text"] for e in pk["evidence"] if e["kind"] == "other_8k"] == [by[k]["text"] for k in ("P6", "P7", "P8")]
+    assert sum(len(e["text"]) for e in pk["evidence"]) <= cap
     assert by["P1"]["text"] == pk["evidence"][4]["text"]                    # earlier items untouched
+
+
+def test_the_risk_factors_give_the_event_filings_their_room(monkeypatch):
+    # v11: with a long release the event filings, last in the list, were cut first, the 8-K that says a sale was completed with them
+    item = lambda kind, name, n: {"kind": kind, "name": name, "source": {"accession": name}, "text": "\n".join(["word " * 19 + "end."] * (n // 100))}      # noqa: E731
+    size = lambda its: {i["name"]: len(i["text"]) for i in its}                                                                                          # noqa: E731
+    make = lambda risk=30_000, events=("8k_a", "8k_b"): [item("statement", "f", 10_000), item("annual_section", "business", 20_000), item("annual_section", "risk_factors", risk),      # noqa: E731
+                                                          item("annual_section", "mdna", 30_000), item("release", "rel", 60_000), *(item("other_8k", e, 4_000) for e in events)]
+    monkeypatch.setattr(packet, "TOTAL_CAP", 140_000)
+    notes, before = [], size(make())
+    got = size(packet._trim(make(), notes))
+    assert (got["8k_a"], got["8k_b"], got["mdna"], got["business"]) == (before["8k_a"], before["8k_b"], before["mdna"], before["business"])
+    assert before["risk_factors"] - 8_200 < got["risk_factors"] < before["risk_factors"] - 7_900             # exactly the event filings' room
+    alone = size(packet._trim(make(events=()), []))
+    assert alone["risk_factors"] == before["risk_factors"] and abs(got["rel"] - alone["rel"]) < 250            # the release keeps what it had without them
+    assert [n.split(" ")[2] for n in notes] == ["risk_factors", "rel"] and sum(got.values()) <= 140_000
+    short = size(packet._trim(make(risk=15_000, events=("a", "b", "c", "d")), []))
+    assert 13_700 < short["risk_factors"] <= packet.RISK_KEEP and all(short[e] == before["8k_a"] for e in "abcd") and sum(short.values()) <= 140_000
+    tiny = make(risk=5_000)
+    assert size(packet._trim(tiny, []))["risk_factors"] == size(make(risk=5_000))["risk_factors"]               # under the floor already: the release pays
+    assert packet._trim([item("other_8k", "a", 4_000)], []) and packet.EVENT_KINDS == ("other_8k", "six_k")
 
 
 # ---- statement and section finding -----------------------------------------------------------------------------------------------
@@ -1016,7 +1035,7 @@ def test_an_archival_packet_needs_no_verified_record_and_records_the_regime(worl
     pk = build_a(world)
     v = build(world)
     sh = pk["screener"]
-    assert pk["regime"] == ARCH and v["regime"] == "verified" and pk["builder_version"] == "m3m.packet.builder.v10"
+    assert pk["regime"] == ARCH and v["regime"] == "verified" and pk["builder_version"] == "m3m.packet.builder.v11"
     assert pk["cik_source"] == "cik_map" and pk["cik"] == CIK
     assert sh["regime"] == ARCH and sh["screener_commit_verified"] is False and sh["verified_row"] is None
     assert sh["commit_time_utc"] == "2026-10-01T00:00:00Z" and sh["commit"] == world["commit"]
@@ -1185,7 +1204,7 @@ def gc_store(w, name, tenk=None, tenq=None):
 
 
 def test_builder_v6_constants():
-    assert packet.BUILDER_VERSION == "m3m.packet.builder.v10" and packet.GC_CAP == 6_000 and packet.OTHER_8K_CAP == 4_000
+    assert packet.BUILDER_VERSION == "m3m.packet.builder.v11" and packet.GC_CAP == 6_000 and packet.OTHER_8K_CAP == 4_000
 
 
 def test_the_going_concern_note_follows_the_sections_of_its_filing_with_a_paragraph_each_side(world):
@@ -1273,11 +1292,9 @@ def test_size_cap_trimming_never_counts_or_cuts_the_going_concern_notes(world, m
     pk = build(world, store=store)
     assert pk["evidence"] == full["evidence"] and not [a for a in pk["annotations"] if a.startswith("trimmed")]
     by = {(e["kind"], e["source"].get("accession")): e for e in full["evidence"] if e["kind"] != "other_8k"}
-    gone = sum(len(e["text"]) for e in full["evidence"] if e["kind"] == "other_8k") + len(by["release", AREL]["text"])
-    monkeypatch.setattr(packet, "TOTAL_CAP", rest - gone - 50)            # the 8-Ks and the release go; the 10-Q's sections are cut by 50
+    monkeypatch.setattr(packet, "TOTAL_CAP", rest - len(by["release", AREL]["text"]) - 50)            # the release goes; the 10-Q's sections are cut by 50
     pk = build(world, store=store)
     assert [a.split(" (")[0].rsplit(" to ", 1)[0] for a in pk["annotations"] if a.startswith("trimmed")] == [
-        f"trimmed_out: other_8k other_8k {A502}", f"trimmed_out: other_8k other_8k {A701}", f"trimmed_out: other_8k other_8k {A801}",
         f"trimmed_out: release earnings_release {AREL}", f"trimmed: quarterly_section quarterly_mdna {AQ}"]
     assert [e["text"] for e in pk["evidence"] if e["kind"] == "gc_note"] == [e["text"] for e in notes]      # both notes whole
     assert sum(len(e["text"]) for e in pk["evidence"] if e["kind"] != "gc_note") <= packet.TOTAL_CAP
@@ -1403,7 +1420,7 @@ def test_builder_v9_sec_only_packet_has_the_same_sec_evidence_and_its_own_s0(wor
     """K2 v0.2 ruling 2: archival_sec_only_v1 reads no screener commit; its S0 is the caller's row, told as no screener record; every
     SEC slot is identical to the verified regime's build over the same store."""
     pk, v = build_s(world), build(world)
-    assert pk["regime"] == packet.REGIME_SEC_ONLY and pk["builder_version"] == "m3m.packet.builder.v10" and pk["cik_source"] == "argument"
+    assert pk["regime"] == packet.REGIME_SEC_ONLY and pk["builder_version"] == "m3m.packet.builder.v11" and pk["cik_source"] == "argument"
     sh = pk["screener"]
     assert sh["commit"] is None and sh["s0_source"] == "sec_and_price_at_T" and sh["verified_row"] is None and len(sh["s0_row_sha256"]) == 64
     s0 = pk["evidence"][0]

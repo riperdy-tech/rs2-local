@@ -50,9 +50,12 @@ forward-looking-statements preamble of a 10-K and lost its Going Concern note), 
 `gc_passages_omitted`. The match is neutral: it names two phrases and no class, label or outcome. A filing with no match is annotated
 `gc_text_not_found: <accession>` (a normal outcome).
 
-TRIMMING (_trim, v7). TOTAL_CAP applies to every item except the gc_notes, and those items are cut exactly as in v5: from the END of
-the evidence list, so the other 8-Ks (oldest first) go first, then the release, the amendments, the 10-Q's sections, the annual report's
-sections and the statements. The gc_notes are never cut by _trim; each is bounded by GC_CAP, so a packet holds at most
+TRIMMING (_trim, v11). TOTAL_CAP applies to every item except the gc_notes. The event filings (EVENT_KINDS) are never cut: they are the newest
+evidence and at most MAX_OTHER_8K + MAX_SIX_K items of OTHER_8K_CAP. Their room comes from the annual report's risk factors, down to
+RISK_KEEP characters. What is still over the cap is cut from the END of the evidence list, as in v5: the release first, then the amendments,
+the 10-Q's sections, the annual report's sections and the statements. Why (2026-12-26): once the cloud readers took a release of up to 60,000
+characters, the event filings, last in the list, were the first to go: 140 of 301 published reads had lost some and 121 all of them.
+The gc_notes are never cut by _trim; each is bounded by GC_CAP, so a packet holds at most
 TOTAL_CAP + 4 * GC_CAP characters (about 66k tokens at runner.CHARS_PER_TOKEN, inside NUM_CTX). Why: in v6 the notes counted against
 TOTAL_CAP, and on the DEV regression rebuild (CROSS_CHECK_O 6a, m3n/n7) they pushed out the event 8-Ks of PTHS (Item 4.02) and EONR
 (Item 3.01), which v5 had carried. A supplement must not displace the time-critical evidence.
@@ -105,7 +108,9 @@ from sec_primary import _is_text_exhibit, _items_list, _split_documents, _units,
 from qwen_c import sec_store
 
 CONTRACT = "m3m.packet.v1"
-BUILDER_VERSION = "m3m.packet.builder.v10"     # v10 2026-12-06: a 40-F's annual sections come from its exhibits (forty_f_sections);
+BUILDER_VERSION = "m3m.packet.builder.v11"     # v11 2026-12-26: the event filings (other_8k, six_k) are never cut (_trim): 140 of 301 reads had
+                                               #   lost some, the 8-K that said a sale was completed among them;
+                                               # v10 2026-12-06: a 40-F's annual sections come from its exhibits (forty_f_sections);
                                                #   "Items 1. and 2." and "Description of Business" headings; a section titled
                                                #   without its item number (find_bare, annotated section_heading_without_item);
                                                # v9 2026-11-07 K2 v0.2 ruling 2: regime archival_sec_only_v1 (S0 from SEC and the price at T);
@@ -147,6 +152,8 @@ MAX_SIX_K = 4                    # the event 6-Ks, as MAX_OTHER_8K
 TOC_MIN_CHARS = 1_500
 SHORT_MIN_CHARS = 100            # a short section kept only as the last of two or more headings (find_section); an amendment's heading
 MIN_TRIMMED = 600
+EVENT_KINDS = ("other_8k", "six_k")     # never cut (v11)
+RISK_KEEP = 14_000                       # the annual report's risk factors give the event filings their room down to this many characters
 
 PERIODIC_FORMS = ("10-Q", "10-K", "20-F", "40-F")
 ANNUAL_FORMS = ("10-K", "20-F", "40-F")
@@ -1081,16 +1088,19 @@ def _gc_note(cik, row, fetch, shown_items, notes):
 # ---- trimming, ids and the build ------------------------------------------------------------------------------------------------
 
 def _trim(items, notes):
-    """TOTAL_CAP characters of evidence text, gc_notes not counted and never cut (v7; see TRIMMING): the other items are cut in reverse order
-    of the evidence list, each cut annotated; an item that would keep under MIN_TRIMMED characters is left out."""
-    for it in list(reversed(items)):
-        if it["kind"] == "gc_note":
-            continue
+    """TOTAL_CAP characters of evidence text, gc_notes not counted and never cut, event filings counted and never cut (v11; see TRIMMING): the annual
+    risk factors give the event filings their room, then the other items are cut in reverse order of the evidence list, each cut annotated; an item
+    that would keep under MIN_TRIMMED characters is left out."""
+    events = sum(len(i["text"]) for i in items if i["kind"] in EVENT_KINDS)
+    risks = [(i, max(0, min(events, len(i["text"]) - RISK_KEEP))) for i in items if (i["kind"], i["name"]) == ("annual_section", "risk_factors")]
+    for it, most in risks + [(i, None) for i in reversed(items) if i["kind"] not in ("gc_note", *EVENT_KINDS)]:
         excess = sum(len(i["text"]) for i in items if i["kind"] != "gc_note") - TOTAL_CAP
         if excess <= 0:
             break
+        if most == 0:
+            continue
         where = it["source"].get("accession") or it["source"].get("git_commit")
-        room = len(it["text"]) - excess
+        room = len(it["text"]) - (excess if most is None else min(excess, most))
         if room < MIN_TRIMMED:
             items.remove(it)
             notes.append(f"trimmed_out: {it['kind']} {it['name']} {where} (packet over {TOTAL_CAP} characters)")
