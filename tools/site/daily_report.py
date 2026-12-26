@@ -218,8 +218,8 @@ def reread_lines(now, ov_now, ov_before, waiting):
     n = sum(done.values())
     out = [f"\U0001F501 Re-reads (24 h): {n} done" + (": " + " · ".join(f"{done[k]} {k}" for _, k in KINDS + (("", "request"),) if done[k])
                                                     if n else "")]
-    wait = collections.Counter({"news": "news", "new_filing": "filing"}.get(q.get("source"), "request") for q in waiting)
-    out.append(f"   Waiting: {len(waiting)}" + (" (" + " · ".join(f"{wait[k]} {k}" for k in ("filing", "news", "request") if wait[k]) + ")"
+    wait = collections.Counter({"news": "news", "new_filing": "filing", "event": "set for a later day"}.get(q.get("source"), "request") for q in waiting)
+    out.append(f"   Waiting: {len(waiting)}" + (" (" + " · ".join(f"{wait[k]} {k}" for k in ("filing", "news", "request", "set for a later day") if wait[k]) + ")"
                                                  if waiting else ""))
     if ov_before is None:
         out.append("   Verdict changes: the overlay of 24 hours ago could not be read")

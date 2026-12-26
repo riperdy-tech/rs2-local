@@ -61,7 +61,9 @@ def test_a_company_that_files_no_interest_at_all_keeps_0_in_every_year():
 def test_interest_added_back_to_derive_operating_income_is_interest_also_where_cash_covers_the_debt():
     b = _base(operating_income=None, interest_expense=None, interest_paid=_s(2, 2, 2, 2, 2, tag="InterestPaidNet"), cash=_s(50, 50, 50, 50, 50))
     assert "kd_unused_delta_zero" in b["stamps"] and b["k0_interest"] == pytest.approx(2 * M)
-    assert b["nonop"]["k_other0"] == pytest.approx(50 * M * 0.04)                             # only the interest code imputes on cash
+    # the interest code imputes on cash is inside the derived operating income: code holds it itself, out of the read's reach (2026-12-26)
+    assert b["nonop"]["k_other0"] == pytest.approx(0) and b["nonop"]["cash_apart"] == pytest.approx(50 * M * 0.04)
+    assert b["k0"] == pytest.approx(b["k0_interest"] + 50 * M * 0.04 + b["k0_nci"])
 
 
 # ---- depreciation ----

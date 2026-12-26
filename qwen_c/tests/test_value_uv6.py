@@ -55,9 +55,9 @@ def test_finance_leases_beside_a_debt_tag_are_debt_too_under_the_decided_method(
     for tag in ("LongTermDebtAndCapitalLeaseObligations", "LongTermDebtAndCapitalLeaseObligationsCurrent"):      # a debt line that holds the leases already
         g = dict(f, debt_noncurrent=series([ti.facts()["debt_noncurrent"]["values"][-2]["value"], ti.facts()["debt_noncurrent"]["values"][-1]["value"]], tag=tag))
         assert base(g, decided=True)["debt0"] == b0["debt0"]
-    f["finance_lease_total"] = series([40])                                                                       # no opening balance: left out
+    f["finance_lease_total"] = series([40])                                                                       # no opening balance: none was owed then (2026-12-26; left out before)
     del f["finance_lease_current"], f["finance_lease_noncurrent"]
-    assert base(f, decided=True)["debt0"] == b0["debt0"]
+    assert base(f, decided=True)["debt0"] == b0["debt0"] + 40 and base(f, decided=True)["kd"] > b["kd"]
 
 
 def test_long_term_loans_under_their_own_names_are_read_where_no_usual_long_term_line_is_filed():

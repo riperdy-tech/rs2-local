@@ -23,7 +23,7 @@ import math
 
 from qwen_c.value import desk
 
-VERSION = "m3q.tracked.v1"     # v1 2026-12-24
+VERSION = "m3q.tracked.v2"     # v2 2026-12-26 short_lived: software and contract costs written off over five years. v1 2026-12-24
 DeskRefusal = desk.DeskRefusal
 REFI_YEARS = 10                # how long until the whole debt has been refinanced
 TAX_YEARS = 5
@@ -67,8 +67,18 @@ def _fit(da0, gross, net, prior):
     return desk.vintages_fit({"da_org_0": da0, "gross": gross, "net": net, "gross_prior": prior})
 
 
-def _da_path(rev, capex, d_ratio, ppe):
-    """desk.da_org_path for years 1 to 5, the fit of the vintages kept between calls (one company is valued some hundred times)."""
+SHORT_YEARS = 5              # operator's reviewer 2026-12-26: software and contract costs are written off over five years
+
+
+def _da_path(rev, capex, d_ratio, ppe, short=None):
+    """desk.da_org_path for years 1 to 5, the fit of the vintages kept between calls (one company is valued some hundred times).
+    `short` (inputs.short_lived): of each year's spending above `from` x revenue, up to `cap` x revenue (None: all of it), the part written off over
+    SHORT_YEARS from the year after, like the rest over the plant's life."""
+    if short:
+        new = [max(0.0, c - short["from"] * R) for c, R in zip(capex, rev[1:])]
+        new = new if short["cap"] is None else [min(x, short["cap"] * R) for x, R in zip(new, rev[1:])]
+        path, rule = _da_path(rev, [c - x for c, x in zip(capex, new)], d_ratio, ppe)
+        return [p + sum(new[j - 1] for j in range(1, t) if t - j <= SHORT_YEARS) / SHORT_YEARS for t, p in enumerate(path, 1)], rule
     if not ppe or not (ppe["da_org_0"] > 0 and ppe["gross"] > 0 and ppe["gross_prior"] > 0):
         return desk.da_org_path(5, rev, capex, d_ratio, ppe)
     life, _, vint = _fit(ppe["da_org_0"], ppe["gross"], ppe["net"], ppe["gross_prior"])
@@ -78,7 +88,7 @@ def _da_path(rev, capex, d_ratio, ppe):
 
 
 def value(d):
-    """d: revenue R_0..R_5, op_margin 1..5, op_margin_long, capex 1..5, d_ratio, ppe, w, p_ratio, rou_ratio, amort_schedule, amort_thereafter, other, nci (share of
+    """d: revenue R_0..R_5, op_margin 1..5, op_margin_long, capex 1..5, d_ratio, ppe, short_lived (or None), w, p_ratio, rou_ratio, amort_schedule, amort_thereafter, other, nci (share of
     revenue), interest0, kd (or None), delta, tau, tau_long, rf (or None), country_debt (absent: 0), em_borrower (absent: no), market_cap, r, g_T, F, ronic0, ronic_T, shares, excess_cash, stub_days, mid_year, real_estate.
     Returns the value per share and the schedule, in desk.value_operating's names where the two share a thing."""
     R, m, cx, F = [float(x) for x in d["revenue"]], [float(x) for x in d["op_margin"]], [float(x) for x in d["capex"]], int(d["F"])
@@ -100,7 +110,7 @@ def value(d):
         raise DeskRefusal("input_invalid", "stub_days (fiscal-year end to T) must be in [0, 800]")
     n, re, other, nci, w = 5 + F, bool(d.get("real_estate")), float(d["other"]), float(d["nci"]), float(d["w"])
     A, left = desk.amortization_path(d["amort_schedule"], d["amort_thereafter"], n)
-    da, da_rule = _da_path(R, cx, float(d["d_ratio"]), d.get("ppe"))
+    da, da_rule = _da_path(R, cx, float(d["d_ratio"]), d.get("ppe"), d.get("short_lived"))
     lease = float(d["p_ratio"]) - float(d["rou_ratio"])
     tau_t = lambda t: tau + (tau_l - tau) * min(1.0, t / TAX_YEARS)                                     # noqa: E731
     pre = [m[t - 1] * R[t] + A[t - 1] - other - nci * R[t] for t in range(1, 6)]                        # operating profit before interest and tax, amortization added back

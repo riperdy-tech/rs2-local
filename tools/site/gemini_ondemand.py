@@ -26,7 +26,7 @@ the name's age (operator 2026-11-16: the analysis is the cloud models' job).
 Filings (WO_NC10 part B): every report records `based_on`, the newest periodic or interim filing in its packet and the packet's decision
 time. check_filings() reads SEC's submissions list of each name with a report (sec_store, online) and queues the name in
 filing_queue.jsonl (beside the operators' queue; qwen_ondemand's worker never reads it) when a 10-Q, 10-K, 20-F, 40-F, an interim 6-K
-(period of report ends packet.SIX_K_PERIODIC_DAYS or more before acceptance) or an 8-K with item 2.02 became effective after that decision
+(period of report ends packet.SIX_K_PERIODIC_DAYS or more before acceptance) or an 8-K with item 2.02 or 2.01 became effective after that decision
 time. next_name() order: operator requests, then these, then the list. The cloud arms build packets with a 60,000 character release cap.
 
 List: research_now then watchlist by rank, operator-excluded names left out, a name re-analysed when its newest Gemini
@@ -123,6 +123,7 @@ REFRESH_DAYS = 30
 EARLY_MIN_DAYS = 15               # a list name this old may be refreshed early, to spread the refreshes out (operator 2026-12-07)
 CLOUD_RELEASE_CAP = 60_000                       # NC10b: characters of an earnings release or interim 6-K the cloud arms read (Qwen's packets keep P.RELEASE_CAP)
 FILING_QUEUE = "filing_queue.jsonl"
+DEAL_DONE = "8-K 2.01"                      # triggering_filing's name for an 8-K that says a purchase or sale of a business was completed
 FILING_CHECK_STATE = SITE / "filing_check.json"
 FILING_CHECK_MIN_HOURS = 2                       # the check before a name runs at most this often (each online read of a submissions list is a new store receipt)
 RETRY_REFUSED_HOURS = 24
@@ -1020,6 +1021,47 @@ def splits(ticker):
     return units or ()
 
 
+def share_jump(row, rep, units=(), before=None):
+    """What to tell the operator of a share count that moved by more than decided_value.SHARE_JUMP and is explained by nothing on record, else None
+    (their reviewer, 2026-12-26: a split must never inflate a value unseen). Two places: from the annual report to the newest quarter, where a split
+    (`units`, splits()), the shares sold and bought back or a company paid for in shares explain it; and from the count the value is per to the quoted
+    one, where a split does, or the same ratio in `before`, the row published last (a depositary ratio, told when the name was new)."""
+    known = [1.0, *units]
+    off = lambda ratio: all(decided_value.jumped(ratio / u) for u in known)                                       # noqa: E731
+    for run in ((rep.get("decided") or {}).get("runs") or {}).values():
+        sh = ((run.get("adjustments") or {}).get("capital_events") or {}).get("shares") or {}
+        was, now = sh.get("before"), sh["after"] if sh.get("replaced") else sh.get("interim")
+        if not was or not now or not off(now / was):
+            continue
+        lo, hi = sh.get("explained_range") or (0.0, 0.0)
+        paid = (sh.get("stock_for_companies") or 0.0) / (sh.get("price_used") or float("inf"))
+        if not min(lo, 0.0) - SHARES_SLACK * was <= now - was <= hi + 2 * paid + SHARES_SLACK * was:
+            return (f"{rep['ticker']}: shares went from {was / 1e6:,.1f}M in the annual report to {now / 1e6:,.1f}M in the newest quarter, and no split, share sale or "
+                    "share-paid purchase on record explains it. Its value a share may be wrong.")
+    price, cap, filed = row.get("price_at_publish"), row.get("market_cap_at_publish"), row.get("filed_shares")
+    if not price or not cap or not filed or not off(cap / price / filed):
+        return None
+    ratio, b = cap / price / filed, before or {}
+    if b.get("filed_shares") and b.get("price_at_publish") and b.get("market_cap_at_publish"):
+        if not decided_value.jumped(ratio / (b["market_cap_at_publish"] / b["price_at_publish"] / b["filed_shares"])):
+            return None
+    return (f"{rep['ticker']}: the market quotes {ratio:.3g} times as many shares as its filings count, and no split is on record. If this is not a depositary share, "
+            "its value a share may be wrong.")
+
+
+SHARES_SLACK = 0.10        # of the earlier count: awards and what lies between a weighted and an outstanding count
+
+
+def tell_share_jumps(ov):
+    """One Telegram a name and finding (again weekly while it lasts)."""
+    now = {f"shares:{t}": r["share_jump"] for t, r in ov["tickers"].items() if r.get("share_jump")}
+    for key, text in now.items():
+        alerts.flag(key, text, every=timedelta(days=7))
+    for key in alerts.open_keys("shares:"):
+        if key not in now:
+            alerts.drop(key)
+
+
 def quoted_per_filed(row):
     """How many times a value per filed share is the value per quoted share (qwen_site.quote_units), or None."""
     filed = (row.get("value_per_filed_share") or {}).get("base")
@@ -1125,6 +1167,14 @@ def overlay_row(row):
     return dict(row, decided={k: d.get(k) for k in ("method", "version")}) if d else row
 
 
+def _last_published():
+    """{ticker: row} of the overlay built last, {} where there is none."""
+    try:
+        return json.loads(OVERLAY.read_text(encoding="utf-8")).get("tickers") or {}
+    except (OSError, ValueError):
+        return {}
+
+
 def build():
     rows = {}
     for p in sorted(ONDEMAND.glob("*.json")) if ONDEMAND.exists() else []:
@@ -1133,7 +1183,14 @@ def build():
     s = json.loads((paths.resolve("screener_data_dir") / "stocks.json").read_text(encoding="utf-8"))
     s = s if isinstance(s, list) else s.get("stocks", s)
     quoted = {r["symbol"]: r for r in s if isinstance(r, dict) and r.get("symbol")}
-    qwen_site.quote_units(rows, quoted, splits)
+    on_record, before = {}, _last_published()
+
+    def split_units(t):
+        return on_record.setdefault(t, splits(t))
+    qwen_site.quote_units(rows, quoted, split_units)
+    for t, (row, rep) in rows.items():
+        jump = share_jump(row, rep, (), before.get(t)) and share_jump(row, rep, split_units(t), before.get(t))          # the record is read only for a jump
+        row["share_jump"] = rep["share_jump"] = jump
     for row, rep in rows.values():
         ke, prob = value_meta(rep) if row.get("valued") else (None, None)
         v, why, a = verdict(row, ke, prob)
@@ -1157,9 +1214,10 @@ def build():
             d["rate_band_verdicts"] = band
             d["verdict_depends_on_rate"] = None if band is None else any(x != v for x in band.values())
     import news_watch                       # here, not at the top: news_watch imports this module
-    warned = news_watch.warnings_log()
+    warned, events = news_watch.warnings_log(), Q._jsonl(filing_queue_file())
     for row, rep in rows.values():           # news on the stock since its analysis (news_watch.for_site); the value itself reads filings only
         news, review = news_watch.for_site(rep, warned)
+        review = review or expected_event(rep["ticker"], events)
         rep.update(news=news, under_review=review)
         row.update(news_count=len(news), under_review=review)
     if REPORTS.exists():
@@ -1203,7 +1261,8 @@ def on_hold(now=None):
 
 def publish():
     """The two site files to stock-screener main through the dedicated publish clone, under the shared publish lock."""
-    build()
+    if ov := build():
+        tell_share_jumps(ov)
     if until := on_hold():
         log(f"not published: on hold until {until}")
         return
@@ -1406,9 +1465,11 @@ def next_name():
         if claim(q["ticker"]):
             return q["ticker"], q.get("source") or "web", True
     for q in Q._jsonl(filing_queue_file()):
+        if to_come(q):
+            continue
         p = ONDEMAND / f"{q['ticker']}.json"
         if p.exists() and _dt(decision_time(json.loads(p.read_text(encoding="utf-8")))) > _dt(q["queued_at"]):
-            drop_filing(q["ticker"])
+            drop_filing(q["ticker"], q["reason"])
         elif claim(q["ticker"]):
             return q["ticker"], q["reason"], "filing"
     cutoff = (datetime.now(timezone.utc) - timedelta(days=REFRESH_DAYS)).isoformat()
@@ -1446,9 +1507,15 @@ def filing_queue_file():
     return queue_file().with_name(FILING_QUEUE)
 
 
-def drop_filing(t):
-    f = filing_queue_file()
-    keep = [q for q in Q._jsonl(f) if q["ticker"] != t]
+def to_come(q):
+    """Whether a queue row is a re-read set for a later day (enqueue_event)."""
+    return q.get("source") == "event" and _dt(q["queued_at"]) > datetime.now(timezone.utc)
+
+
+def drop_filing(t, reason=""):
+    """Takes t's rows out of the filings' queue. One set for a later day stays, unless the read was of the filing that says the deal is done."""
+    f, done = filing_queue_file(), f":{DEAL_DONE}:" in reason
+    keep = [q for q in Q._jsonl(f) if q["ticker"] != t or (to_come(q) and not done)]
     tmp = f.with_suffix(".tmp")
     tmp.write_text("".join(json.dumps(q) + "\n" for q in keep), encoding="utf-8")
     os.replace(tmp, f)
@@ -1461,7 +1528,8 @@ def decision_time(rep):
 
 def triggering_filing(subs, since, now):
     """(form, accession) of the newest filing on a submissions list (bytes) that became effective after `since` and by `now` and re-values
-    the name, or None: a 10-Q, 10-K, 20-F or 40-F; a 6-K that is an interim report (P._six_k_periodic); an 8-K with item 2.02. Effective
+    the name, or None: a 10-Q, 10-K, 20-F or 40-F; a 6-K that is an interim report (P._six_k_periodic); an 8-K with item 2.02 (results) or
+    2.01 (a purchase or sale of a business completed, 2026-12-26: its price leaves the value with the business in it). Effective
     is the packet's own rule (P.effective_at): a filing accepted before `since` but effective after it was left out of that packet. One
     not yet effective at `now` cannot be in a packet yet and is taken at the check after it is."""
     best = None
@@ -1469,21 +1537,43 @@ def triggering_filing(subs, since, now):
         if r["accepted"] is None or not since < r["effective"] <= now:
             continue
         f = r["form"]
-        if f in P.PERIODIC_FORMS or (f == "6-K" and P._six_k_periodic(r)) or (f == "8-K" and P._has_item_202(r["items"])):
+        if f in P.PERIODIC_FORMS or (f == "6-K" and P._six_k_periodic(r)) or (f == "8-K" and (P._has_item_202(r["items"]) or "2.01" in (r["items"] or ""))):
             if best is None or (r["effective"], r["accession"]) > (best["effective"], best["accession"]):
                 best = r
-    return None if best is None else (best["form"], best["accession"])
+    if best is None:
+        return None
+    deal = best["form"] == "8-K" and not P._has_item_202(best["items"])
+    return DEAL_DONE if deal else best["form"], best["accession"]
 
 
 def enqueue_filing(t, form, accession):
     """Queues t for re-valuation (one entry per name, none where an operator request already waits); True when added."""
     f = filing_queue_file()
-    if any(q["ticker"] == t for q in Q._jsonl(f) + Q._jsonl(queue_file())):
+    if any(q["ticker"] == t and not to_come(q) for q in Q._jsonl(f) + Q._jsonl(queue_file())):
         return False
     f.parent.mkdir(parents=True, exist_ok=True)
     with f.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"ticker": t, "source": "new_filing", "reason": f"new_filing:{form}:{accession}", "queued_at": Q.now_z()}) + "\n")
     return True
+
+
+def enqueue_event(t, day, what):
+    """A re-read of t set for `day` (YYYY-MM-DD), by which an event the filings only announce is expected to be done (2026-12-26: a purchase that will
+    change the debt and the business). Until it has been read the stock is under review on the site (expected_event), so the paper books do not enter it.
+    An 8-K that says the deal is done brings the read forward (triggering_filing). True when added."""
+    f = filing_queue_file()
+    if any(q["ticker"] == t and q.get("source") == "event" for q in Q._jsonl(f)):
+        return False
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with f.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"ticker": t, "source": "event", "reason": f"event:{day}", "queued_at": f"{day}T12:00:00Z", "what": what, "set_at": Q.now_z()}) + "\n")
+    return True
+
+
+def expected_event(t, rows):
+    """The under-review mark of a stock whose re-read after an expected event is still to be done, else None."""
+    q = next((q for q in rows if q["ticker"] == t and q.get("source") == "event"), None)
+    return None if q is None else {"since": q["set_at"][:10], "headline": q["what"], "why": f"{q['what']} It is read again by {q['reason'].split(':')[1]}.", "id": q["reason"]}
 
 
 def _ciks(names):
@@ -1604,7 +1694,7 @@ def work(max_names, do_publish):
             except Exception as e:  # noqa: BLE001  one name's failure is logged and the worker moves on
                 st = refusal(t, source, Q.now_z(), f"pipeline error: {type(e).__name__}: {str(e)[:160]}")
             if queued == "filing":
-                drop_filing(t)
+                drop_filing(t, source)
             elif queued:
                 Q.QUEUE = queue_file()
                 Q.pop(t)
@@ -1645,6 +1735,8 @@ if __name__ == "__main__":
     wk.add_argument("--no-calls", action="store_true", help="with --stale-only: value the stored forecasts again and leave the names that need a model (NO_CALLS)")
     for c in ("build", "publish", "status", "meter", "check-filings"):
         sub.add_parser(c)
+    ev = sub.add_parser("read-on", help="read a stock again on a later day, after an event its filings only announce (enqueue_event)")
+    ev.add_argument("ticker"), ev.add_argument("day"), ev.add_argument("what")
     a = ap.parse_args()
     DAILY = a.arm == "daily"
     set_arm(daily_arm() if DAILY else a.arm)
@@ -1660,6 +1752,8 @@ if __name__ == "__main__":
         r = check_filings()
         print(json.dumps(r, indent=1))
         sys.exit(1 if r["errors"] else 0)
+    elif a.cmd == "read-on":
+        print("queued" if enqueue_event(a.ticker, a.day, a.what) else "already waiting")
     elif a.cmd == "meter":
         print(json.dumps(meter(), indent=1))
     else:

@@ -30,7 +30,7 @@ import decided_value as D  # noqa: E402
 from qwen_c import contract, runner, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, distributions, facts, forecast_fin, inputs, menu, ranges, run as vrun, task as vtask  # noqa: E402
 
-DECIDED_VERSION = "decided.fin.v8.2 2026-12-25 volatile companies"   # v8.2: ranges v2, as decided.v4.6. v8.1: as decided.v4.1.1. v8: the points for the countries, as decided.v4.1. v7: the market premium of two methods (coe v6), low and high from what happened to similar companies (ranges.py), as decided.v4.0. v6 (operator 2026-12-23) mid-year cash and the insurers' minimum beta, as decided.v3.10   # v5 the value at the rate lower and higher by the beta's error (rate_band), as the operating route: whether a verdict rests on the rate was never known here   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
+DECIDED_VERSION = "decided.fin.v8.3 2026-12-26 notes counted once"   # v8.3: a convertible note counts once, as decided.v4.7. v8.2: ranges v2, as decided.v4.6. v8.1: as decided.v4.1.1. v8: the points for the countries, as decided.v4.1. v7: the market premium of two methods (coe v6), low and high from what happened to similar companies (ranges.py), as decided.v4.0. v6 (operator 2026-12-23) mid-year cash and the insurers' minimum beta, as decided.v3.10   # v5 the value at the rate lower and higher by the beta's error (rate_band), as the operating route: whether a verdict rests on the rate was never known here   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
 METHOD = D.METHOD                          # "decided.v1": the report reads both families' results by this name; the route is `financial`
 ROUTE = "financial"
 FAMILIES = vrun.FINANCIAL
@@ -245,7 +245,7 @@ def value_inputs(b, r, inp):
          "g5": path[4]["book_growth"], "stub_days": b["stub_days"], "_path": path, "mid_year": bool(b.get("mid_year"))}
     v = forecast_fin.value(d)
     checks._recompute_fin(d, v, b)
-    return v["value_per_share"], v
+    return D.as_converted(b, (v["value_per_share"], v))
 
 
 RANGE_NAMES = ("book_growth", "roe", "long_run_roe", "book_growth_y3")
@@ -300,13 +300,14 @@ def current_shares(f, b, code_ev, price):
     equity, the filed buybacks less the shares issued; where the count fell and no buyback is filed, the shares gone at the price at T. A count not used
     leaves the cost out too: the two belong together."""
     avg = b["shares"]
-    shares, cost, how = inputs.year_end_shares(f, b["fy0"], avg, []), 0.0, "base_year_average"
+    shares, cost, how, held = inputs.year_end_shares(f, b["fy0"], avg, []), 0.0, "base_year_average", 0.0
     if shares != avg:
         how = "at_year_end"
     sh, q = (code_ev or {}).get("shares_outstanding"), (code_ev or {}).get("dilution")
     lo, hi = inputs.SHARES_YEAR_END_BAND
     if sh and q and lo <= sh["value"] / q["basic"] <= hi:
-        count = sh["value"] + D.interim_dilution(sh["value"], q, inputs.dilution0(f, b["fy0"], avg))[0]
+        extra, src = D.interim_dilution(sh["value"], q, inputs.dilution0(f, b["fy0"], avg))
+        count, held = sh["value"] + extra, (q.get("convertibles") if src == "from_interim_quarter" else (D._by_end(f, "shares_of_convertibles").get(b["fy0"]))) or 0.0
         if abs(count / shares - 1) > D.SHARES_REPLACE_TOL:
             ev = code_ev.get("events") or {}
             bought, issued = ((ev.get(k) or {}).get("value") for k in ("buybacks_paid", "shares_issued_proceeds"))
@@ -314,7 +315,7 @@ def current_shares(f, b, code_ev, price):
                 bought = (shares - count) * price if price else None
             if bought is not None or count >= shares:                  # a count that fell for an unknown price is not used
                 shares, cost, how = count, (bought or 0.0) - (issued or 0.0), "at_the_interim"
-    return {"shares": shares, "average": avg, "cost": cost, "from": how}
+    return {"shares": shares, "average": avg, "cost": cost, "from": how, **({"convertibles": held} if how == "at_the_interim" else {})}
 
 
 def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=runner.SEED_BASE, out_root=vrun.RUNS, online=True, root=None,
@@ -346,7 +347,10 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     div, why_div = distributions.paid_since(packet["ticker"], b["fy0"], runner._parse_t(packet["decision_time_utc"]), online=online)
     paid = div["per_share"] * market_cap / price if div and market_cap and price else 0.0
     now = current_shares(f, b, D.code_capital_events(cik, runner._parse_t(packet["decision_time_utc"]), b["fy0"], root), price)
-    b = dict(b, excess_cash=b["excess_cash"] - paid - now["cost"], shares=now["shares"],
+    conv = D.convertible_terms(f, b)
+    if conv and now["from"] == "at_the_interim":
+        conv["in_count"] = now["convertibles"]
+    b = dict(b, excess_cash=b["excess_cash"] - paid - now["cost"], shares=now["shares"], **({"convertibles": conv} if conv else {}),
              range_key=range_key(f, b), capital={"market_cap": market_cap, "price": price, "dividends": div, "dividends_absent": why_div, "taken_off": paid, "shares": now})
     result.update(family=family, base=b, bar=bar, cost_of_equity=r, coe=prov, facts_provenance=f.get("_provenance"),
                   stamps=b["stamps"] + prov.get("stamps", []) + list(checks.FIN_STAMPS))     # capital_constraint_not_modeled: as the menu route
@@ -407,6 +411,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     flags = flags_of(obj, rec, verified, vals) + D.surfaced_stamps(b)          # WO_UV2
     if b["capital"]["shares"]["from"] != "base_year_average":
         flags.append(f"shares_{b['capital']['shares']['from']}: {b['capital']['shares']['average']:,.0f} to {b['shares']:,.0f}, {b['capital']['shares']['cost']:,.0f} paid for it since the base year")
+    flags += D.converted_flag(b, base_v)
     if why_div:
         flags.append(f"dividends_since_base_year_not_read: {why_div}")
     dec = {"route": ROUTE, "situation": obj["situation"], "inputs": inp, "ranges": rng, "risks": obj["biggest_risks"], "confidence": obj["confidence"],

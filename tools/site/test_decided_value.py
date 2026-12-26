@@ -107,7 +107,7 @@ def run(tmp_path, packet, seed=1000, family="operating", **k):
 
 def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
-    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "85c36a588ad47753e628c294a859b5bbec9e0a0b499f286041a9ce7f3424022d"
+    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "0741609b49268084b31204e6a8dc0aca1143c5313d6b588ef6e70e60d3547a49"
     assert "1 in 4 chance of being undershot" in D.TASK and "1 in 4 chance of being overshot" in D.TASK and "Do not quote the PRIOR READ" in D.TASK
     assert D.METHOD == "decided.v1" and D.DECIDED_VERSION.startswith("decided.v4")        # WO_NC10a: the label stays, the prompt version moves
     assert "cash_not_free" in D.TASK and "non_operating_recurring" in D.TASK and "tax_rate_representative" in D.TASK and "debt_level_representative" in D.TASK
@@ -882,7 +882,7 @@ def test_each_event_from_the_xbrl_is_taken_off_the_excess_cash_and_the_arithmeti
     assert (f["acquisitions_paid"]["tag"], f["acquisitions_paid"]["accn"], f["acquisitions_paid"]["start"], f["acquisitions_paid"]["end"]) == \
         ("us-gaap:acquisitions_paid", "0001-26-000002", "2026-01-01", Q3END)
     assert f["special_distributions"]["amount"] == pytest.approx(0.4e6) and f["special_distributions"]["quotes"] == [{"id": "F3", "quote": QE["special_distributions"]}]
-    assert ce["shares"] == {"before": 10.0e6, "interim": 10.0e6, "source": "xbrl", "replaced": False, "after": 10.0e6, "dilution": 0.0, "dilution_source": "not_filed_taken_as_0"}
+    assert ce["shares"] == {"before": 10.0e6, "interim": 10.0e6, "source": "xbrl", "replaced": False, "after": 10.0e6, "dilution": 0.0, "dilution_source": "not_filed_taken_as_0", "stock_for_companies": None}
     hb = hand_base(b, excess_cash=3.4e6)
     inp, rng = reply()["inputs"], reply()["ranges"]
     assert res["values"]["base"] == pytest.approx(D.value_inputs(hb, C.R, inp)[0], rel=1e-12)
@@ -1263,8 +1263,8 @@ def test_decided_changes_nothing_for_a_company_that_files_everything():
     # differ; everything else is unchanged. v3.7 (G1, G3-G5): the decided base also carries the minority share, the preferred record, the weighted
     # count and the cash detail, and stamps whether the year-end count was checked; v3.8 (G2): the non-operating history and its stamps; v3.8.6: the base year's dilution
     def strip(x):
-        x = {k: v for k, v in x.items() if k not in ("k0_nci", "preferred", "shares_weighted", "cash_detail", "nonop", "dilution0")}
-        return dict(x, ppe=None, da_rule=None, stamps=[s for s in x["stamps"] if not s.startswith(("da_", "shares_year_end_", "nonop_history_"))])
+        x = {k: v for k, v in x.items() if k not in ("k0_nci", "preferred", "shares_weighted", "cash_detail", "nonop", "dilution0", "short_lived")}
+        return dict(x, ppe=None, da_rule=None, stamps=[s for s in x["stamps"] if not s.startswith(("da_", "shares_year_end_", "nonop_history_", "spending_beyond_plant"))])
     assert dec.pop("options") == {"decided": True} and strip(dec) == strip(plain)
 
 

@@ -962,7 +962,7 @@ def enqueue_reread(w, hit):
     """The stock into the worker's filing queue with the reason news:<day>:<warning id>, and :<form>:<accession> where the company has filed
     since its report (next_name takes it after operator requests); False where it already waits in a queue."""
     f = G.filing_queue_file()
-    if any(q["ticker"] == w["ticker"] for q in Q._jsonl(f) + Q._jsonl(G.queue_file())):
+    if any(q["ticker"] == w["ticker"] and not G.to_come(q) for q in Q._jsonl(f) + Q._jsonl(G.queue_file())):
         return False
     f.parent.mkdir(parents=True, exist_ok=True)
     with f.open("a", encoding="utf-8") as fh:

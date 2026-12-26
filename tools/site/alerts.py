@@ -64,6 +64,16 @@ def flag(key, problem, after=timedelta(0), every=timedelta(hours=24), now=None, 
     return text
 
 
+def drop(key):
+    """Ends `key` without a message, once its problem has been told; one not told yet (Telegram was down) is tried again."""
+    st = _read()
+    if (st.get(key) or {}).get("told"):
+        st.pop(key)
+        STATE.write_text(json.dumps(st, indent=1), encoding="utf-8")
+    elif key in st:
+        flag(key, st[key]["problem"])
+
+
 def open_keys(prefix):
     """The keys with a recorded problem that start with `prefix` (a caller that looks at a set of findings ends the ones no longer found)."""
     return [k for k in _read() if k.startswith(prefix)]

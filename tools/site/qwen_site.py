@@ -172,10 +172,10 @@ def quote_units(rows, stocks, splits=lambda t: ()):
         k = 1 / shares_per_filed(ratio, splits(t) if abs(ratio - 1) > UNIT_GAP else ())
         vals = {n: x * k for n, x in row["value_per_filed_share"].items()}
         upd = dict(value_base=vals["base"], value_bear=vals["bear"], value_bull=vals["bull"], price_at_publish=price,
-                   market_cap_at_publish=mcap, upside=row["equity_value"] / mcap - 1,
+                   market_cap_at_publish=mcap, upside=vals["base"] / price - 1,
                    share_unit_note=(f"filed shares {row['filed_shares']:,.0f} against {quoted:,.0f} quoted (x{1 / k:.3g}); values are per "
                                     f"quoted share") if k != 1.0 else None,
-                   far_from_price=not 0.5 <= row["equity_value"] / mcap <= 2.0)
+                   far_from_price=not 0.5 <= vals["base"] / price <= 2.0)
         tr = row.get("tax_range")                                                # WO_NC3: the second rate's values in the same unit
         if tr and tr.get("value_per_filed_share_alt"):
             upd["tax_range"] = dict(tr, value_alt={n: x * k for n, x in tr["value_per_filed_share_alt"].items()})

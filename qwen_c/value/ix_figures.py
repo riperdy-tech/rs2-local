@@ -35,7 +35,7 @@ from itertools import combinations
 from qwen_c import packet, sec_store
 from qwen_c.value import ixbrl
 
-IX_FIGURES_VERSION = "m3q.ix_figures.v3"   # v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
+IX_FIGURES_VERSION = "m3q.ix_figures.v4"   # v4 2026-12-26 convertible_notes; medium-term notes are debt lines. v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
 STAMP = "ix_read"
 SHARES_STAMP = "shares_from_ix_class_members"
 ANNUAL_DAYS = (350, 380)         # facts.py: a fiscal year
@@ -100,7 +100,8 @@ FLOOR_INTEREST = re.compile(r"(interestexpense\w*floorplan|floorplan\w*intereste
 
 def balance_lines(cik, subs, T, assets, *, online, root=None):
     """What the newest annual filing's own document says of the debt, {} where it has none: floor_plan_series (what a dealer owes the lenders of its inventory,
-    and the interest on it; dealers file both under names of their own, which companyfacts leaves out) and sheet_debt. `assets`: {end: filed total assets}.
+    and the interest on it; dealers file both under names of their own, which companyfacts leaves out), sheet_debt and "_convertibles" (convertible_notes at the
+    newest of the year ends, as of T). `assets`: {end: filed total assets}.
     A network error is the caller's: without the reading the interest would be taken for the debt's."""
     row = filing_row(subs, T)
     if row is None or not row.get("primary_document"):
@@ -112,7 +113,8 @@ def balance_lines(cik, subs, T, assets, *, online, root=None):
             raise
         return {}
     doc = ixbrl.parse(html)
-    return {**(floor_plan_series(doc, row["form"]) if "floorplan" in html.lower() else {}), **sheet_debt(doc, assets, row["form"])}
+    notes = convertible_notes(doc, max(assets), T.year) if assets else []
+    return {**(floor_plan_series(doc, row["form"]) if "floorplan" in html.lower() else {}), **sheet_debt(doc, assets, row["form"]), **({"_convertibles": notes} if notes else {})}
 
 
 def floor_plan_series(doc, form):
@@ -135,7 +137,7 @@ def floor_plan_series(doc, form):
 
 
 # ---------------------------------------------------------------------------------- debt as the balance sheet prints it (A5, 2026-12-25)
-SHEET_DEBT = re.compile(r"debt|notespayable|seniornotes|notesdue|notesandloans|convertible|loan|borrowing|commercialpaper|lines?ofcredit|creditfacilit|bond|debenture|mortgage|"
+SHEET_DEBT = re.compile(r"debt|notespayable|mediumtermnotes|seniornotes|notesdue|notesandloans|convertible|loan|borrowing|commercialpaper|lines?ofcredit|creditfacilit|bond|debenture|mortgage|"
                         r"financelease|capitallease|financingobligation|subordinated", re.I)
 SHEET_NOT_DEBT = re.compile(r"receivable|securities|heldforsale|prepaid|preferred|commonstock|asset|investment|tax|interestpayable|accruedinterest|otherthan|fairvalue|operating|"
                             r"deferred|floorplan|warehouse|futureroyalt|futurerevenue|assessment|communitydevelopment|performance", re.I)
@@ -166,6 +168,51 @@ def sheet_debt(doc, assets, form):
         for k, xs in (("debt_on_balance_sheet", lines), ("debt_on_balance_sheet_current", [x for x in lines if SHEET_CURRENT.search(x[0])])):
             out[k].append({"end": end, "value": float(sum(f.value for _, f in xs)), "tag": "+".join(sorted({n for n, _ in xs})), "form": form})
     return {k: {"values": v} for k, v in out.items() if v}
+
+
+# ------------------------------------------------------------------------------------------- notes that can be turned into shares (2026-12-26)
+CONVERTIBLE = re.compile(r"convert|exchangeable", re.I)
+CONVERSION_PRICE = "DebtInstrumentConvertibleConversionPrice1"
+CONVERSION_CAP = re.compile(r"^(?=.*(price|strike))(?=.*capped?call)|^derivativecapprice$|effectiveconversionprice$", re.I)
+NOTE_OWED = re.compile(r"^(LongTermDebt|LongTermDebtGross|DebtInstrumentCarryingAmount|ConvertibleDebt|ConvertibleLongTermNotesPayable|ConvertibleNotesPayable|NotesPayable|SeniorNotes)$")
+NOTE_OWED_WHOLE = re.compile(r"^Convertible(Debt|NotesPayable|LongTermNotesPayable|SubordinatedDebt)(Net)?(Noncurrent|Current)?$")
+NOTE_FACE = "DebtInstrumentFaceAmount"
+
+
+def convertible_notes(doc, end, year):
+    """[{"name", "conversion_price", "principal", "cap"}] of the convertible notes the annual filing shows owed at `end` (its fiscal-year end), dearest
+    conversion last. A note is the member of the debt axis its conversion price is filed under; its principal is the amount owed under the same
+    member at `end` (or, for the only such note, the balance sheet's own convertible line), at the face amount where the two are within 10%. `cap`:
+    the price up to which bought calls hand the new shares back, where one is filed. Left out: a note whose name says it fell due by `year`; a price filed
+    for a redemption period or an end of a range (some file the price the notes are called at, 101.7% of par, under the conversion price's tag); and a note
+    not named convertible where the filing gives no conversion ratio either."""
+    member = lambda f: next((m.split(":")[-1] for ax in ("DebtInstrumentAxis", "LongtermDebtTypeAxis") for a, m in f.dims if a.split(":")[-1] == ax), None)     # noqa: E731
+    prices = {}
+    for f in doc.facts:
+        if (f.name.split(":")[-1] == CONVERSION_PRICE and f.unit == "USD/shares" and f.value and f.value > 0 and member(f)
+                and not any(a.split(":")[-1] in ("DebtInstrumentRedemptionPeriodAxis", "RangeAxis") for a, _ in f.dims)):
+            prices.setdefault(member(f), []).append(f)
+    dollars = [f for f in doc.facts if f.unit == "USD" and f.start is None and f.value and f.value >= 1e6 and not any("FairValue" in a or "FairValue" in m for a, m in f.dims)]
+    owed = {m: [f for f in dollars if member(f) == m and f.end == end] for m in prices}
+    kinds = {m: max([f.value for f in fs if NOTE_OWED.match(f.name.split(":")[-1])], default=None) or
+             max([f.value for f in fs if f.name.split(":")[-1] == NOTE_FACE], default=None) for m, fs in owed.items()}
+    due = lambda m: next((int(y) for y in re.findall(r"20[2-5]\d", m)), None)                       # noqa: E731
+    ratio = any(f.name.split(":")[-1] == "DebtInstrumentConvertibleConversionRatio1" and f.value for f in doc.facts)
+    live = [m for m in prices if (CONVERTIBLE.search(m) or (kinds[m] and ratio)) and not (due(m) and due(m) <= year)]
+    if len(live) == 1 and not kinds[live[0]]:
+        whole = {f.name: f.value for f in dollars if not f.dims and f.end == end and NOTE_OWED_WHOLE.match(f.name.split(":")[-1])}
+        kinds[live[0]] = sum(whole.values()) or None
+    caps = [f for f in doc.facts if CONVERSION_CAP.search(f.name.split(":")[-1]) and f.unit in ("USD/shares", "USD") and f.value]        # some file it in plain dollars
+    out = []
+    for m in live:
+        if not kinds[m]:
+            continue
+        newest = max(f.end for f in prices[m])
+        price = min(f.value for f in prices[m] if f.end == newest)
+        face = [f.value for f in dollars if member(f) == m and f.name.split(":")[-1] == NOTE_FACE and abs(f.value / kinds[m] - 1) <= 0.10]
+        cap = [f.value for f in caps if price < f.value <= 3 * price and (member(f) == m or (len(live) == 1 and member(f) is None))]
+        out.append({"name": m, "conversion_price": price, "principal": max([kinds[m], *face]), "cap": min(cap) if cap else None})
+    return sorted(out, key=lambda x: x["conversion_price"])
 
 
 # ---------------------------------------------------------------------------------------------------------------- helpers
