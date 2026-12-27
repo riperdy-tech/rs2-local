@@ -326,7 +326,7 @@ def ensure(pkj, raw_dir, get=stored, log=print):
     row, url = annual_report(pkj, get)
     if row is None:
         rec = {"status": "no_annual_report", "accession": None, "rows": []}
-    elif old and row["accession"] in (old.get("accession"), old.get("newer_unverified")) and old.get("version") == COUNTRIES_VERSION and old["status"] != "unverified":
+    elif old and row["accession"] in (old.get("accession"), old.get("newer_unverified")) and old.get("version") == COUNTRIES_VERSION and old.get("status") != "unverified":
         return old
     else:
         try:

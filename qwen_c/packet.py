@@ -995,6 +995,12 @@ def _other_8k(cik, row, fetch, notes):
                       row, url, raw, text)]
 
 
+def _item_text(text, item):
+    """The part of an 8-K's text under one item's heading, to the next item's; the whole text where that heading is not found."""
+    m = re.search(rf"\bItem\s*{re.escape(item)}\b.*?(?=\bItem\s*\d\.\d\d\b|\Z)", text, re.I | re.S)
+    return m.group(0) if m else text
+
+
 def _open_deal(cik, rows, shown, after, T, fetch, notes):
     """v12 (2026-12-27): the terms of a purchase or merger still open. A deal takes four to nine months, and the 8-K that gives its price leaves the
     OTHER_8K_DAYS before it is done: a bank's read had to guess how many shares it would issue. The newest Item 1.01 8-K since the annual report that is
@@ -1008,10 +1014,12 @@ def _open_deal(cik, rows, shown, after, T, fetch, notes):
         if any(has(x, "2.01") and x["accepted"] >= r["accepted"] for x in known):
             continue
         ends = [x for x in known if has(x, "1.02") and x["accepted"] > r["accepted"]]
-        if any(DEAL.search(e["text"]) for x in ends for e in _other_8k(cik, x, fetch, [])):
+        if any(DEAL.search(_item_text(e["text"], "1.02")) for x in ends for e in _other_8k(cik, x, fetch, [])):
             continue
-        found = _other_8k(cik, r, fetch, notes)
+        said = []
+        found = _other_8k(cik, r, fetch, said)
         if found and DEAL.search(found[0]["text"]):
+            notes += said
             return found
     return []
 

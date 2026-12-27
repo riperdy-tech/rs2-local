@@ -942,9 +942,9 @@ def acquired(rep):
 
 
 SEPARATION = re.compile(r"\bspin-?\s?off\b|\bspun[ -]off\b|\bsplit-?\s?off\b|\bseparation (?:of|into)\b", re.I)
-_IN = r"(?:[^.;]|\.(?=\d))"                    # within one sentence
+_IN = r"(?:[^.;]|\.(?=\w)|(?:(?<=\b[A-Z])|(?<=\bInc)|(?<=\bCorp)|(?<=\bLtd)|(?<=\bCo))\.)"                    # within one sentence
 _DONE, _SALE, _PART = r"\b(?:complet|consummat|clos)(?:ed|ion|ing)\b", r"\b(?:sale|divestiture|disposition|disposal)\b(?![- ]?(?:and[- ])?leaseback)", r"\b(?:business(?:es)?|division|segment|subsidiar(?:y|ies))\b"
-BUSINESS_SOLD = re.compile(rf"{_DONE}{_IN}{{0,80}}{_SALE}{_IN}{{0,160}}{_PART}|{_SALE}{_IN}{{0,160}}{_PART}{_IN}{{0,120}}{_DONE}", re.I)
+BUSINESS_SOLD = re.compile(rf"{_DONE}{_IN}{{0,80}}{_SALE}{_IN}{{0,160}}{_PART}|{_SALE}{_IN}{{0,160}}{_PART}{_IN}{{0,120}}{_DONE}|\b(?:sold|divested|disposed of)\b(?:(?!\bto\b|\bleas){_IN}){{0,80}}{_PART}", re.I)
 SEPARATION_FALL = -0.25                 # the read's revenue falls by more than this in year 1 or 2
 
 

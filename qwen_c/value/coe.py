@@ -28,6 +28,7 @@ byte-identical. Any other value of the key refuses (coe_archival_unreadable).
 """
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -86,7 +87,9 @@ def charged(beta):
 def half_width(beta, erp):
     """The rate's error from the beta (its forecast error, as far as it is charged), the slope of the line, both together, and the premium itself."""
     b, s = BETA_FORECAST_SD, LINE_SLOPE_SD
-    return (erp ** 2 * ((slope(beta) * b) ** 2 + (s * (beta - 1.0)) ** 2 + (s * b) ** 2) + (PREMIUM_SD * charged(beta)) ** 2) ** 0.5
+    above = 0.5 * (1.0 + math.erf((beta - 1.0) / (b * 2 ** 0.5)))        # how likely the true beta is above 1: near 1 the error reaches both sides of the kink
+    k = SLOPE_BELOW + (SLOPE_ABOVE - SLOPE_BELOW) * above
+    return (erp ** 2 * ((k * b) ** 2 + (s * (beta - 1.0)) ** 2 + (s * b) ** 2) + (PREMIUM_SD * charged(beta)) ** 2) ** 0.5
 
 
 def insurer(sic):

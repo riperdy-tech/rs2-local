@@ -292,11 +292,14 @@ def test_a_third_of_the_betas_distance_from_1_is_charged_below_1_and_two_thirds_
 def test_the_rates_band_holds_the_betas_error_and_the_lines(monkeypatch):
     def by_draws(beta, erp, n=200_000):                                                      # each error drawn on its own, the rate made again
         g = random.Random(1)
-        s = coe.slope(beta)
-        x = [(erp + g.gauss(0, coe.PREMIUM_SD)) * (1 + g.gauss(s, coe.LINE_SLOPE_SD) * (beta + g.gauss(0, coe.BETA_FORECAST_SD) - 1)) for _ in range(n)]
+        x = []
+        for _ in range(n):
+            true = beta + g.gauss(0, coe.BETA_FORECAST_SD)
+            x.append((erp + g.gauss(0, coe.PREMIUM_SD)) * (1 + (coe.slope(true) + g.gauss(0, coe.LINE_SLOPE_SD)) * (true - 1)))
         return statistics.pstdev(x)
-    for beta in (0.5, 1.0, 1.6):
-        assert coe.half_width(beta, 0.045) == pytest.approx(by_draws(beta, 0.045), rel=0.03)
+    for beta in (0.5, 0.9, 1.0, 1.1, 1.6, 2.0):
+        assert coe.half_width(beta, 0.045) == pytest.approx(by_draws(beta, 0.045), rel=0.05)
+    assert coe.half_width(1.001, 0.045) == pytest.approx(coe.half_width(1.0, 0.045), rel=0.01)             # no step at 1
     monkeypatch.setattr(coe.rs2_data, "anchor_risk_free_rate", lambda: (0.05, "x(2026-12-01)"))
     monkeypatch.setattr(coe.rs2_data, "anchor_terminal_g", lambda: (0.0375, "y(2026-12-01)"))
     monkeypatch.setattr(coe.rs2_data, "coe_loading", lambda s: (1.273, 1.408, "z"))

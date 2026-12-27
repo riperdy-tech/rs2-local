@@ -6,9 +6,9 @@ import decided_financial as DF
 INP = {"roe": [0.17, 0.17, 0.14, 0.14, 0.14], "book_growth": [0.12, 0.40, 0.10, 0.09, 0.08], "long_run_roe": 0.12, "terminal_growth": 0.035, "fade_years": 10}
 
 
-def base(now=20e6, at_end=20e6, cost=0.0, **over):
+def base(now=20e6, at_end=20e6, cost=0.0, sold=0.0, **over):
     return {"R0": 300e6, "R1": 330e6, "roe0": 0.2, "shares": now, "excess_cash": -5e6, "stub_days": 360, "mid_year": True,
-            "capital": {"shares": {"shares": now, "average": at_end, "at_year_end": at_end, "cost": cost}}, **over}
+            "capital": {"shares": {"shares": now, "average": at_end, "at_year_end": at_end, "cost": cost, "sold": sold}}, **over}
 
 
 def test_growth_within_what_is_earned_changes_nothing():
@@ -46,7 +46,8 @@ def test_the_dividend_of_such_a_year_comes_from_new_shares_too():
 def test_only_shares_given_for_no_cash_are_taken_as_issued():
     inp = dict(INP, book_growth=[0.30, 0.10, 0.10, 0.09, 0.08])
     assert DF.with_new_shares(base(now=19e6, at_end=20e6, cost=50e6), 0.08, inp, 30.0)[1]["in_the_count"] == 0      # bought back at $50, now $30: none was issued
-    assert DF.with_new_shares(base(now=23e6, cost=-30e6), 0.08, inp, 20.0)[1]["in_the_count"] == 0                  # sold at $10, now $20
+    assert DF.with_new_shares(base(now=23e6, cost=-30e6, sold=30e6), 0.08, inp, 20.0)[1]["in_the_count"] == 0       # sold at $10, now $20
+    assert DF.with_new_shares(base(now=21e6, cost=0.5e6, sold=49.5e6), 0.08, inp, 10.0)[1]["in_the_count"] == 0    # 5m bought back for $50m beside 6m sold
 
 
 def test_shares_already_in_the_count_are_not_issued_again():
@@ -54,7 +55,7 @@ def test_shares_already_in_the_count_are_not_issued_again():
     need = 330e6 * (0.30 - 0.17)
     n, rec = DF.with_new_shares(base(now=23e6), 0.08, inp, 20.0)                                            # 3m shares, $60m, for a purchase paid in shares: covers the $42.9m
     assert rec["in_the_count"] == pytest.approx(need * 1.08 ** (360 / 365 + 0.5 - 1)) and n["shares"] == pytest.approx(23e6) and n["excess_cash"] > -5e6
-    n, rec = DF.with_new_shares(base(now=23e6, cost=-60e6), 0.08, inp, 20.0)                                # sold for cash, which the base holds already
+    n, rec = DF.with_new_shares(base(now=23e6, cost=-60e6, sold=60e6), 0.08, inp, 20.0)                                # sold for cash, which the base holds already
     assert rec["in_the_count"] == 0 and n["shares"] > 23e6
     n, rec = DF.with_new_shares(base(now=21e6), 0.08, inp, 20.0)                                            # $20m of it
     assert rec["in_the_count"] == pytest.approx(20e6) and rec["new_shares"] == pytest.approx((need * 1.08 ** (360 / 365 + 0.5 - 1) - 20e6) / 20.0)

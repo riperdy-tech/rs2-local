@@ -42,6 +42,10 @@ def _site(tmp_path, monkeypatch, claims, growth=(0.05, 0.05), rep_no="yes", debt
     ("The company completed the sale of its oil and gas businesses to a larger producer for about $1.3 billion.", True),
     ("The sale of the coatings business, for $1.3 billion in cash, was completed on March 2, 2026.", True),
     ("The company closed the divestiture of its packaging segment.", True),
+    ("Completed the sale of its U.S. consumer business for $400M.", True),
+    ("Sale of a maker, Acme Inc.'s healthcare division, closed in June 2026.", True),
+    ("Sold its North American division for $500M.", True),
+    ("The company sold 2,000 cars to its business customers.", False),
     ("The company completed a sale-leaseback of 12 stores used by its core businesses.", False),
     ("The company completed the quarter. The sale of new cars fell in all businesses.", False),
     ("The company agreed to the sale of its packaging division.", False)])

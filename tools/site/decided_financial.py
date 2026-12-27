@@ -301,7 +301,7 @@ def current_shares(f, b, code_ev, price):
     equity, the filed buybacks less the shares issued; where the count fell and no buyback is filed, the shares gone at the price at T. A count not used
     leaves the cost out too: the two belong together."""
     avg = b["shares"]
-    shares, cost, how, held = inputs.year_end_shares(f, b["fy0"], avg, []), 0.0, "base_year_average", 0.0
+    shares, cost, how, held, sold = inputs.year_end_shares(f, b["fy0"], avg, []), 0.0, "base_year_average", 0.0, 0.0
     at_end = shares
     if shares != avg:
         how = "at_year_end"
@@ -316,8 +316,8 @@ def current_shares(f, b, code_ev, price):
             if not bought and count < shares:
                 bought = (shares - count) * price if price else None
             if bought is not None or count >= shares:                  # a count that fell for an unknown price is not used
-                shares, cost, how = count, (bought or 0.0) - (issued or 0.0), "at_the_interim"
-    return {"shares": shares, "average": avg, "at_year_end": at_end, "cost": cost, "from": how, **({"convertibles": held} if how == "at_the_interim" else {})}
+                shares, cost, how, sold = count, (bought or 0.0) - (issued or 0.0), "at_the_interim", issued or 0.0
+    return {"shares": shares, "average": avg, "at_year_end": at_end, "cost": cost, "sold": sold, "from": how, **({"convertibles": held} if how == "at_the_interim" else {})}
 
 
 SOLD_FOR_CASH = 0.10                    # shares issued since the year end that brought more than this share of their worth were sold, not given for a purchase
@@ -328,8 +328,8 @@ def with_new_shares(b, r, inp, price):
     a rule given for the bank or insurer bought. Charged as cash, as the engine does, it is given at the read's own value of a share; today's holders get
     the market's price for it. So its present value is put back, and its shares at the price at T join the count, in every similar case alike. In such a
     year the company still pays its dividend (the last twelve months', at most what it earns), so that comes from new shares too. Year 1 first uses what
-    the count already holds: shares issued since the year end for no cash, a purchase paid in shares; none where the count did not rise or where the
-    shares brought over a tenth of their worth in cash. {} where nothing is issued or no price is known."""
+    the count already holds: shares issued since the year end for no cash, a purchase paid in shares or stock pay (its cost lowers earnings and not the
+    book); none where the count did not rise or where the shares brought over a tenth of their worth in cash. {} where nothing is issued or no price is known."""
     if not price:
         return b, {}
     now, R, new = b["capital"]["shares"], float(b["R1"]), []
@@ -343,7 +343,8 @@ def with_new_shares(b, r, inp, price):
     at_T = [(1.0 + r) ** (desk.roll_years(b) - t) for t in range(1, len(new) + 1)]
     pv = sum(x * f for x, f in zip(new, at_T))
     rise = max(0.0, now["shares"] - now["at_year_end"]) * price
-    counted = min(new[0] * at_T[0], rise + max(0.0, now["cost"])) if rise and -now["cost"] <= SOLD_FOR_CASH * rise else 0.0     # at T; `cost`: shares bought back beside it
+    given = rise + now["cost"]                                             # at T, in money: the rise, the shares bought back beside it, less what was sold
+    counted = min(new[0] * at_T[0], given) if rise and now["sold"] <= SOLD_FOR_CASH * (given + now["sold"]) else 0.0
     k = (pv - counted) / price
     return dict(b, excess_cash=b["excess_cash"] + pv, shares=b["shares"] + k), {"new_equity": new, "in_the_count": counted, "new_shares": k, "price": price}
 
@@ -447,8 +448,8 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
         flags.append(f"shares_{b['capital']['shares']['from']}: {b['capital']['shares']['average']:,.0f} to {b['shares']:,.0f}, {b['capital']['shares']['cost']:,.0f} paid for it since the base year")
     flags += D.converted_flag(b, base_v)
     if new_shares:
-        flags.append(f"growth_paid_in_new_shares: the book grows by {sum(new_shares['new_equity']):,.0f} more than the company earns; {new_shares['new_shares']:,.0f} new shares at {price:.2f} join "
-                     f"the {b['shares']:,.0f}" + (f" ({new_shares['in_the_count']:,.0f} of it is in the count already)" if new_shares["in_the_count"] else ""))
+        flags.append(f"growth_paid_in_new_shares: {sum(new_shares['new_equity']):,.0f} of equity beyond what the company earns, dividends of those years with it; {new_shares['new_shares']:,.0f} new shares at "
+                     f"{price:.2f} join the {b['shares']:,.0f}" + (f", which already hold {new_shares['in_the_count'] / price:,.0f} issued for no cash" if new_shares["in_the_count"] else ""))
     if why_div:
         flags.append(f"dividends_since_base_year_not_read: {why_div}")
     dec = {"route": ROUTE, "situation": obj["situation"], "inputs": inp, "ranges": rng, "risks": obj["biggest_risks"], "confidence": obj["confidence"],

@@ -981,7 +981,8 @@ def test_the_terms_of_a_purchase_still_open_are_shown_after_their_120_days(world
     assert "1.160 shares" in e["text"] and [x["source"]["accession"] for x in pk["evidence"] if x["kind"] == "other_8k"][-1] == AOLD
     assert other(build(world, store=with_docs(world, "credit", docs_extra={url: deal("The Company entered into a credit agreement.")})), AOLD) == []
     end = "0000000123-26-000061"
-    for n, (item, text, shown) in enumerate((("2.01", "Completed.", 0), ("1.02", "The Agreement and Plan of Merger was terminated.", 0), ("1.02", "The credit agreement was repaid.", 1))):
+    for n, (item, text, shown) in enumerate((("2.01", "Completed.", 0), ("1.02", "The Agreement and Plan of Merger was terminated.", 0), ("1.02", "The credit agreement was repaid.", 1),
+                                                ("1.02", "The loan was repaid.</p><p>Item 8.01 Other Events.</p><p>The Agreement and Plan of Merger is on course.", 1))):
         row = (end, "8-K", "2026-06-10", "2026-06-10T14:00:00.000Z", "2026-06-10", item, "end.htm")
         docs = {url: deal(merger), f"{base(end)}/{end}.txt": eightk_txt(end, [("8-K", "end.htm", f"<p>Item {item} Heading.</p><p>{text}</p>")])}
         assert len(other(build(world, store=with_docs(world, f"end{n}", extra_rows=[row], docs_extra=docs)), AOLD)) == shown
