@@ -2,6 +2,7 @@
 reused reading; a large separation since the base year; debt left out of the interest line), and a BUY needs its two runs within 20% of each other.
 decided.v3.8.7: cash interest paid is interest also where cash covers the debt. Generic canned companies only."""
 import json
+import time
 import sys
 from pathlib import Path
 
@@ -51,6 +52,12 @@ def _site(tmp_path, monkeypatch, claims, growth=(0.05, 0.05), rep_no="yes", debt
     ("The company agreed to the sale of its packaging division.", False)])
 def test_the_ways_a_filing_says_a_business_was_sold(claim, want):
     assert bool(G.BUSINESS_SOLD.search(claim)) == want
+
+
+def test_a_long_run_of_initials_does_not_stall_the_search():
+    t = time.perf_counter()
+    assert not G.BUSINESS_SOLD.search(("Completed the sale of " + "a.b.c." * 40 + " and nothing more ") * 5)
+    assert time.perf_counter() - t < 1
 
 
 def test_an_offer_is_found_behind_a_reused_reading(tmp_path, monkeypatch):

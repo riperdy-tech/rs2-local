@@ -996,9 +996,10 @@ def _other_8k(cik, row, fetch, notes):
 
 
 def _item_text(text, item):
-    """The part of an 8-K's text under one item's heading, to the next item's; the whole text where that heading is not found."""
-    m = re.search(rf"\bItem\s*{re.escape(item)}\b.*?(?=\bItem\s*\d\.\d\d\b|\Z)", text, re.I | re.S)
-    return m.group(0) if m else text
+    """The part of an 8-K's text under one item's heading, to the next item's; the whole text where that heading is not found or the part takes in another
+    item by reference. A heading starts its line; "as reported in Item 1.01" inside a sentence is none."""
+    m = re.search(rf"^[ \t]*Item\s*{re.escape(item)}\b.*?(?=^[ \t]*Items?\s*\d\.\d\d\b|\Z)", text, re.I | re.S | re.M)
+    return m.group(0) if m and not re.search(r"\bincorporated\b.{0,60}\breference\b", m.group(0), re.I | re.S) else text
 
 
 def _open_deal(cik, rows, shown, after, T, fetch, notes):
