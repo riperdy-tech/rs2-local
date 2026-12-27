@@ -942,6 +942,7 @@ def acquired(rep):
 
 
 SEPARATION = re.compile(r"\bspin-?\s?off\b|\bspun[ -]off\b|\bsplit-?\s?off\b|\bseparation (?:of|into)\b", re.I)
+BUSINESS_SOLD = re.compile(r"\b(?:complet|consummat|clos)\w+\b.{0,80}\b(?:sale|divestiture|disposition|disposal)\b.{0,160}\bbusiness(?:es)?\b", re.I | re.S)
 SEPARATION_FALL = -0.25                 # the read's revenue falls by more than this in year 1 or 2
 
 
@@ -958,13 +959,13 @@ def _after(printed, fy0):
 
 
 def separated_since_base_year(rep, runs):
-    """A1 (operator 2026-12-22): the claim of a separation completed after the base year, where a run's forecast drops revenue by over a quarter in
+    """A1 (operator 2026-12-22): the claim of a separation, or of the sale of a business (2026-12-27), completed after the base year, where a run's forecast drops revenue by over a quarter in
     year 1 or 2 and calls the base year not representative; else None. The filed plant, working capital and cash are then the old company's."""
     fy0 = next((r["base"]["fy0"] for r in runs if (r.get("base") or {}).get("fy0")), None)
     if fy0 is None or not any(min(((r.get("decided") or {}).get("inputs") or {}).get("rev_growth", [0.0])[:2]) < SEPARATION_FALL
                               and ((r.get("decided") or {}).get("situation") or {}).get("base_year_representative") == "no" for r in runs):
         return None
-    return next((c for c in material_events(rep) if c.get("status") == "occurred" and SEPARATION.search(str(c.get("claim"))) and _after(c.get("occurred_on"), fy0)), None)
+    return next((c for c in material_events(rep) if c.get("status") == "occurred" and (SEPARATION.search(str(c.get("claim"))) or BUSINESS_SOLD.search(str(c.get("claim")))) and _after(c.get("occurred_on"), fy0)), None)
 
 
 UNPRICED_DEBT_SHARE, UNPRICED_INTEREST = 0.25, 0.02
@@ -1007,8 +1008,8 @@ def held_back(rep, market_cap):
 
 OFFER_REASON = "an offer to acquire the company is announced and pending: the price follows the offer's terms, not the company's standalone value"
 ACQUIRED_REASON = "the company has been acquired: its shares are only a claim on the price paid, and are leaving the market"
-SEPARATION_REASON = ("the company separated a large business after its last annual report, so the filed accounts behind this value describe a different company; "
-                     "it gets a verdict from its first annual report after the separation")
+SEPARATION_REASON = ("the company separated or sold a large business after its last annual report, so the filed accounts behind this value describe a different company; "
+                     "it gets a verdict from its first annual report after that")
 UNPRICED_REASON = ("the interest line in the accounts covers only a small part of the company's debt (a finance arm's interest sits in its operating costs), "
                    "so this value counts the cash in full and leaves most of the debt out")
 

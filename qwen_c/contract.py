@@ -229,8 +229,12 @@ _SQ = dict.fromkeys(map(ord, "‘’‚‛′"), "'")
 _DQ = dict.fromkeys(map(ord, "“”„‟″"), '"')
 
 
+_UNSEEN = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"))       # zero-width characters: some filings fill empty table cells with them, and a
+#                                                                          reader's quote of the row leaves them out (2026-12-27)
+
+
 def norm_quote_text(s):
-    s = unicodedata.normalize("NFKC", s or "").translate(_SQ).translate(_DQ)
+    s = unicodedata.normalize("NFKC", (s or "").translate(_UNSEEN)).translate(_SQ).translate(_DQ)
     return re.sub(r"\s+", " ", s).strip()
 
 

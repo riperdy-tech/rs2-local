@@ -32,7 +32,7 @@ EVIDENCE, in this fixed order (ids S0, then F1..., then P1..., sequential within
                         first, at most MAX_SIX_K, each to OTHER_8K_CAP, as the other-8-K slot. Why (audit B 2026-11-07): such a filer
                         files no 10-Q or 8-K, so its interim results, deals and events reach the SEC only as 6-Ks; without them the
                         packet held nothing after the annual report (up to ~10 months: GSL, HAFN, GASS missed their H1 results)
-  P  other_8k           eligible 8-Ks of the OTHER_8K_DAYS before T with a listed item, newest first, at most MAX_OTHER_8K: the 8-K body,
+  P  other_8k           (v12: and the 8-K with the terms of a purchase or merger still open, _open_deal) eligible 8-Ks of the OTHER_8K_DAYS before T with a listed item, newest first, at most MAX_OTHER_8K: the 8-K body,
                         one segment (its Item heading to the next Item heading) for each listed item of OTHER_8K_ITEMS, the segments
                         sharing OTHER_8K_CAP evenly (v6), then its EX-99.x exhibits in what remains. Contracts and other exhibits
                         (EX-1, EX-3, EX-4, EX-10, ...) are never used. The 8-K chosen for the release slot is one of these too when
@@ -51,7 +51,7 @@ forward-looking-statements preamble of a 10-K and lost its Going Concern note), 
 `gc_text_not_found: <accession>` (a normal outcome).
 
 TRIMMING (_trim, v11). TOTAL_CAP applies to every item except the gc_notes. The event filings (EVENT_KINDS) are never cut: they are the newest
-evidence and at most MAX_OTHER_8K + MAX_SIX_K items of OTHER_8K_CAP. Their room comes from the annual report's risk factors, down to
+evidence and at most MAX_OTHER_8K + 1 + MAX_SIX_K items of OTHER_8K_CAP. Their room comes from the annual report's risk factors, down to
 RISK_KEEP characters. What is still over the cap is cut from the END of the evidence list, as in v5: the release first, then the amendments,
 the 10-Q's sections, the annual report's sections and the statements. Why (2026-12-26): once the cloud readers took a release of up to 60,000
 characters, the event filings, last in the list, were the first to go: 140 of 301 published reads had lost some and 121 all of them.
@@ -108,7 +108,8 @@ from sec_primary import _is_text_exhibit, _items_list, _split_documents, _units,
 from qwen_c import sec_store
 
 CONTRACT = "m3m.packet.v1"
-BUILDER_VERSION = "m3m.packet.builder.v11"     # v11 2026-12-26: the event filings (other_8k, six_k) are never cut (_trim): 140 of 301 reads had
+BUILDER_VERSION = "m3m.packet.builder.v12"     # v12 2026-12-27: the 8-K with the terms of a purchase or merger not yet completed (_open_deal);
+                                               # v11 2026-12-26: the event filings (other_8k, six_k) are never cut (_trim): 140 of 301 reads had
                                                #   lost some, the 8-K that said a sale was completed among them;
                                                # v10 2026-12-06: a 40-F's annual sections come from its exhibits (forty_f_sections);
                                                #   "Items 1. and 2." and "Description of Business" headings; a section titled
@@ -140,6 +141,9 @@ OTHER_8K_CAP = 4_000
 GC_CAP = 6_000
 OTHER_8K_DAYS = 120
 MAX_OTHER_8K = 4
+DEAL_LOOK = 3                    # v12: how many older Item 1.01 8-Ks are opened to find one that names a purchase or merger
+DEAL = re.compile(r"agreement and plan of merger|merger agreement|business combination agreement|arrangement agreement|share exchange agreement"
+                  r"|(?:stock|share|equity|securities|asset|interest)s? purchase agreement|agreement to acquire", re.I)
 OTHER_8K_ITEMS = ("1.01", "1.02", "1.03", "2.01", "2.03", "2.04", "2.06", "3.01", "4.01", "4.02", "5.02", "7.01", "8.01")
 RELEASE_MAX_DAYS = 120
 AMENDMENT_CAP = 4_000
@@ -991,6 +995,23 @@ def _other_8k(cik, row, fetch, notes):
                       row, url, raw, text)]
 
 
+def _open_deal(cik, rows, shown, after, T, fetch, notes):
+    """v12 (2026-12-27): the terms of a purchase or merger still open. A deal takes four to nine months, and the 8-K that gives its price leaves the
+    OTHER_8K_DAYS before it is done: a bank's read had to guess how many shares it would issue. The newest Item 1.01 8-K since the annual report that is
+    not shown already and names such an agreement; none when an 8-K after it reports a completion (Item 2.01) or a termination (Item 1.02)."""
+    has = lambda r, item: r["form"] in EIGHT_K_FORMS and item in _items_list(r["items"])                                    # noqa: E731
+    old = _pick(rows, lambda r: has(r, "1.01") and r["accession"] not in shown and (after is None or r["accepted"] is None or r["accepted"] > after),
+                "other_8k", T, [], [], limit=DEAL_LOOK)
+    done = [r["accepted"] for r in rows if (has(r, "2.01") or has(r, "1.02")) and r["accepted"] is not None and r["effective"] <= T]
+    for r in old:
+        if any(d >= r["accepted"] for d in done):
+            continue
+        found = _other_8k(cik, r, fetch, notes)
+        if found and DEAL.search(found[0]["text"]):
+            return found
+    return []
+
+
 def amendment_lines(lines):
     """The lines of an amendment from its first Item heading, or None; from an EXPLANATORY NOTE heading instead when one comes before that
     Item heading (the note says why the amendment was filed, e.g. only to add an auditor report's date: without it an amended Item 8 reads
@@ -1223,6 +1244,7 @@ def _core(ticker, T, commit_full, repo, fetch, verified, regime=REGIME_VERIFIED,
                    "other_8k", T, excluded, notes, limit=MAX_OTHER_8K)
     for r in others:
         items += _other_8k(cik, r, fetch, notes)
+    items += _open_deal(cik, rows, {r["accession"] for r in others}, after, T, fetch, notes)
     if annual and annual[0]["form"] in ("20-F", "40-F"):                   # v8: a foreign private issuer's interim filings
         later = lambda r: r["form"] in SIX_K_FORMS and (r["accepted"] is None or r["accepted"] > after)
         interim = _pick(rows, lambda r: later(r) and _six_k_periodic(r), "six_k_interim", T, excluded, notes)

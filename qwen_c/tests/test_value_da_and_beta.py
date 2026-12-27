@@ -264,18 +264,39 @@ def test_coe_with_a_ticker_uses_the_blend_and_records_it(monkeypatch):
     r1, p1 = coe.cost_of_equity("Technology", T, closure="c", ticker="MSFT", own_beta=own)
     w = 0.10 / (0.10 + 0.155 ** 2)
     used = w * 1.085 + (1 - w) * 1.273
-    assert r1 == pytest.approx(0.05 + used * 0.0477) and p1["version"] == coe.COE_OWN_VERSION
+    assert r1 == pytest.approx(0.05 + (1 + coe.LINE_SLOPE * (used - 1)) * 0.0477) and p1["version"] == coe.COE_OWN_VERSION
     assert p1["beta"]["beta_used"] == pytest.approx(used) and p1["beta"]["source"] == "own_vasicek"
     assert p1["beta"]["weight_own"] == pytest.approx(w) and p1["beta"]["tau2"] == 0.10
     none = lambda t, T, online: {"beta_own": None, "beta_se": None, "days": 12, "first_day": None, "last_day": None, "why": "fewer_than_250_days(12)"}
     r2, p2 = coe.cost_of_equity("Technology", T, closure="c", ticker="NEWCO", own_beta=none)
-    assert r2 == pytest.approx(r0) and "beta_sector_only:fewer_than_250_days(12)" in p2["stamps"]
+    assert r2 == pytest.approx(0.05 + coe.charged(1.273) * 0.0477) and p2["beta"]["beta_used"] == 1.273 and "beta_sector_only:fewer_than_250_days(12)" in p2["stamps"]
     # an insurer's beta is at least INSURER_BETA_MIN (2026-12-23); a higher one, another industry and the menu method keep theirs
     low = lambda t, T, online: dict(own(t, T, online), beta_own=0.2, beta_se=0.01)
     r3, p3 = coe.cost_of_equity("Technology", T, closure="c", ticker="AAA", own_beta=low, sic="6331")
-    assert r3 == pytest.approx(0.05 + 0.72 * 0.0477) and p3["beta"]["beta_used"] == 0.72 and p3["beta"]["insurer_minimum"] == 0.72
+    assert r3 == pytest.approx(0.05 + coe.charged(0.72) * 0.0477) and p3["beta"]["beta_used"] == 0.72 and p3["beta"]["insurer_minimum"] == 0.72
     assert any(s.startswith("beta_insurer_minimum") for s in p3["stamps"])
     for sic in ("6324", "6411", "6022", None):
-        assert coe.cost_of_equity("Technology", T, closure="c", ticker="AAA", own_beta=low, sic=sic)[0] == pytest.approx(0.05 + 0.5 * 0.0477)
+        assert coe.cost_of_equity("Technology", T, closure="c", ticker="AAA", own_beta=low, sic=sic)[0] == pytest.approx(0.05 + coe.charged(0.5) * 0.0477)
     assert coe.cost_of_equity("Technology", T, closure="c", ticker="AAA", own_beta=own, sic="6331")[0] == pytest.approx(r1)
     assert coe.cost_of_equity("Technology", T, closure="c", sic="6331")[0] == r0
+
+
+def test_a_third_of_the_betas_distance_from_1_is_charged():
+    """v8 (2026-12-27): the average stock's rate stays, a calm one's rises, a volatile one's falls; the menu method charges its loading in full."""
+    assert coe.charged(1.0) == 1.0 and coe.charged(0.5) == pytest.approx(1 - 0.5 * coe.LINE_SLOPE) and coe.charged(2.0) == pytest.approx(1 + coe.LINE_SLOPE)
+    assert 0 < coe.LINE_SLOPE < 1
+
+
+def test_the_rates_band_holds_the_betas_error_and_the_lines(monkeypatch):
+    assert coe.half_width(1.0, 0.05) == pytest.approx(coe.LINE_SLOPE * coe.BETA_FORECAST_SD * 0.05)             # at 1 the slope does not matter
+    far = coe.half_width(0.5, 0.05)
+    assert far == pytest.approx(0.05 * math.hypot(coe.LINE_SLOPE * coe.BETA_FORECAST_SD, coe.LINE_SLOPE_SD * 0.5)) and far == pytest.approx(coe.half_width(1.5, 0.05))
+    monkeypatch.setattr(coe.rs2_data, "anchor_risk_free_rate", lambda: (0.05, "x(2026-12-01)"))
+    monkeypatch.setattr(coe.rs2_data, "anchor_terminal_g", lambda: (0.0375, "y(2026-12-01)"))
+    monkeypatch.setattr(coe.rs2_data, "coe_loading", lambda s: (1.273, 1.408, "z"))
+    monkeypatch.setattr(coe.rs2_data, "reference_closure", lambda p: (0.0477, "2026-11-15", None))
+    monkeypatch.delenv(coe.ARCHIVAL_ENV, raising=False)
+    own = lambda t, T, online: {"beta_own": 0.5, "beta_se": 0.001, "days": 1260, "first_day": "a", "last_day": "b", "why": None}
+    _, p = coe.cost_of_equity("Technology", T, closure="c", ticker="AAA", own_beta=own)
+    assert p["half_width"] == pytest.approx(coe.half_width(p["beta"]["beta_used"], 0.0477)) and p["beta"]["beta_charged"] == pytest.approx(coe.charged(p["beta"]["beta_used"]))
+    assert coe.cost_of_equity("Technology", T, closure="c")[1]["half_width"] == pytest.approx(coe.BETA_FORECAST_SD * 0.0477)                      # charged in full

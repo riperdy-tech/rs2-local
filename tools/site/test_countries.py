@@ -201,6 +201,8 @@ def test_a_refused_answer_is_asked_again_once_with_the_reason_and_then_written_a
     (folder / "countries" / "TEST.json").unlink()
     box["replies"] = [answer(total=None)] * 2
     assert run()["status"] == "unverified" and country.of("TEST", folder)[1]["why"] == "unverified"
+    box["replies"] = [answer()]                                                         # nothing on file but the refusal: asked again at the next valuation
+    assert run()["status"] == "read" and len(box["asked"]) == 7
 
 
 def test_a_call_without_a_reply_keeps_the_earlier_answer_and_fails_where_there_is_none(desk):

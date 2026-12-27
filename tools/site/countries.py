@@ -320,13 +320,13 @@ def counted(a):
 def ensure(pkj, raw_dir, get=stored, log=print):
     """Asks where the company earns its sales unless the answer for its newest annual report is on file; returns the record on file. One call and one retry. An
     answer that fails its checks twice is written as unverified, with no rows, unless an earlier report's answer is on file: that one then stays until the next
-    report, stamped `newer_unverified`. A call that gets no reply keeps an earlier answer as it is (asked again at the next valuation) and raises without one."""
+    report, stamped `newer_unverified`; one with no rows on file is asked again at the next valuation. A call that gets no reply keeps an earlier answer as it is (asked again at the next valuation) and raises without one."""
     path = folder() / "countries" / f"{pkj['ticker']}.json"
     old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     row, url = annual_report(pkj, get)
     if row is None:
         rec = {"status": "no_annual_report", "accession": None, "rows": []}
-    elif old and row["accession"] in (old.get("accession"), old.get("newer_unverified")) and old.get("version") == COUNTRIES_VERSION:
+    elif old and row["accession"] in (old.get("accession"), old.get("newer_unverified")) and old.get("version") == COUNTRIES_VERSION and old["status"] != "unverified":
         return old
     else:
         try:

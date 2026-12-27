@@ -135,6 +135,7 @@ def documents():
                                                      ("EX-99.1", "ex701.htm", "<p>E701_DECK the investor presentation.</p>")]),
         f"{base(A502)}/{A502}.txt": eightk_txt(A502, [("8-K", "f502.htm", "<p>UNITED STATES</p><p>FORM 8-K</p><p>Item 5.02 Departure of "
                                                      "Directors.</p><p>E502_TEXT " + filler("e502", 1400) + "</p>")]),
+        f"{base(AOLD)}/{AOLD}.txt": eightk_txt(AOLD, [("8-K", "old.htm", "<p>Item 1.01 Entry into a Material Definitive Agreement.</p><p>A credit agreement.</p>")]),      # opened, not shown (v12)
         f"{base(A801)}/{A801}.txt": eightk_txt(A801, [("8-K", "f801.htm", "<p>Item 8.01 Other Events.</p>"),
                                                      ("EX-99.1", "ex801.htm", "<p>E801_TEXT " + filler("e801", 1500) + "</p>")]),
     }
@@ -246,7 +247,7 @@ def test_full_build_order_kinds_and_sections(world):
     assert pk["screener"]["commit"] == world["commit"]
     assert pk["screener"]["verified_row"] == {"run_id": "r-ok", "verdict": "PASS", "pair": "PASS", "output_commit": world["commit"],
                                               "run_updated_at": RUN_UPDATED}          # ruling 5.1: the row as found
-    assert pk["builder_version"] == "m3m.packet.builder.v11" and pk["regime"] == "verified" and "cik_source" not in pk
+    assert pk["builder_version"] == "m3m.packet.builder.v12" and pk["regime"] == "verified" and "cik_source" not in pk
     assert pk["screener"]["stocks_blob_sha"] == git(world["repo"], "rev-parse", f"HEAD:{packet.STOCKS_PATH}")
     assert pk["screener"]["factor_blob_sha"] == git(world["repo"], "rev-parse", f"HEAD:{packet.FACTOR_PATH}")
     assert "Total assets | 84,464 | 76,926" in by["F1"]["text"]                       # the real R4 report, flattened
@@ -970,6 +971,22 @@ def test_the_release_slot_eight_k_counts_toward_max_other_8k(world):
     assert others == [A801, A402, a103, A701]                              # five qualify; the oldest (A502) is the fifth and is left out
 
 
+def test_the_terms_of_a_purchase_still_open_are_shown_after_their_120_days(world):
+    """v12 (2026-12-27): the newest Item 1.01 8-K since the annual report that names a purchase or merger, unless one after it says it is done or off."""
+    deal = lambda text: eightk_txt(AOLD, [("8-K", "old.htm", f"<p>Item 1.01 Entry into a Material Definitive Agreement.</p><p>{text}</p>")])            # noqa: E731
+    merger = "The Company entered into an Agreement and Plan of Merger; each share converts into 1.160 shares of the Company."
+    url = f"{base(AOLD)}/{AOLD}.txt"
+    pk = build(world, store=with_docs(world, "deal", docs_extra={url: deal(merger)}))
+    [e] = other(pk, AOLD)
+    assert "1.160 shares" in e["text"] and [x["source"]["accession"] for x in pk["evidence"] if x["kind"] == "other_8k"][-1] == AOLD
+    assert other(build(world, store=with_docs(world, "credit", docs_extra={url: deal("The Company entered into a credit agreement.")})), AOLD) == []
+    for item in ("2.01", "1.02"):
+        done = ("0000000123-26-000061", "8-K", "2026-06-10", "2026-06-10T14:00:00.000Z", "2026-06-10", item, "done.htm")
+        assert other(build(world, store=with_docs(world, f"done{item}", extra_rows=[done], docs_extra={url: deal(merger)})), AOLD) == []
+    before = with_docs(world, "before", extra_rows=[(AOLD, "8-K", "2026-02-01", "2026-02-01T14:00:00.000Z", "2026-02-01", "1.01", "old.htm")], drop=(AOLD,), docs_extra={url: deal(merger)})
+    assert other(build(world, store=before), AOLD) == []                       # the annual report after it tells of it
+
+
 def test_a_seven_01_only_eight_k_is_an_other_8k_item(world):
     pk = build(world)
     [e] = other(pk, A701)
@@ -1035,7 +1052,7 @@ def test_an_archival_packet_needs_no_verified_record_and_records_the_regime(worl
     pk = build_a(world)
     v = build(world)
     sh = pk["screener"]
-    assert pk["regime"] == ARCH and v["regime"] == "verified" and pk["builder_version"] == "m3m.packet.builder.v11"
+    assert pk["regime"] == ARCH and v["regime"] == "verified" and pk["builder_version"] == "m3m.packet.builder.v12"
     assert pk["cik_source"] == "cik_map" and pk["cik"] == CIK
     assert sh["regime"] == ARCH and sh["screener_commit_verified"] is False and sh["verified_row"] is None
     assert sh["commit_time_utc"] == "2026-10-01T00:00:00Z" and sh["commit"] == world["commit"]
@@ -1204,7 +1221,7 @@ def gc_store(w, name, tenk=None, tenq=None):
 
 
 def test_builder_v6_constants():
-    assert packet.BUILDER_VERSION == "m3m.packet.builder.v11" and packet.GC_CAP == 6_000 and packet.OTHER_8K_CAP == 4_000
+    assert packet.BUILDER_VERSION == "m3m.packet.builder.v12" and packet.GC_CAP == 6_000 and packet.OTHER_8K_CAP == 4_000
 
 
 def test_the_going_concern_note_follows_the_sections_of_its_filing_with_a_paragraph_each_side(world):
@@ -1420,7 +1437,7 @@ def test_builder_v9_sec_only_packet_has_the_same_sec_evidence_and_its_own_s0(wor
     """K2 v0.2 ruling 2: archival_sec_only_v1 reads no screener commit; its S0 is the caller's row, told as no screener record; every
     SEC slot is identical to the verified regime's build over the same store."""
     pk, v = build_s(world), build(world)
-    assert pk["regime"] == packet.REGIME_SEC_ONLY and pk["builder_version"] == "m3m.packet.builder.v11" and pk["cik_source"] == "argument"
+    assert pk["regime"] == packet.REGIME_SEC_ONLY and pk["builder_version"] == "m3m.packet.builder.v12" and pk["cik_source"] == "argument"
     sh = pk["screener"]
     assert sh["commit"] is None and sh["s0_source"] == "sec_and_price_at_T" and sh["verified_row"] is None and len(sh["s0_row_sha256"]) == 64
     s0 = pk["evidence"][0]

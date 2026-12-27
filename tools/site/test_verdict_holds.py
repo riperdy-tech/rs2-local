@@ -20,6 +20,9 @@ SPIN = {"event_type": "other_material_event", "status": "occurred", "support": "
         "claim": "The company completed the spin-off of its larger segment."}
 
 
+SOLD = dict(SPIN, claim="The company completed the sale of its oil and gas businesses in two countries to a larger producer for about 1.3 billion.")
+
+
 def _site(tmp_path, monkeypatch, claims, growth=(0.05, 0.05), rep_no="yes", debt=100 * M, interest=5 * M, reused=True):
     monkeypatch.setattr(G, "ROOT", tmp_path)
     read = tmp_path / "cache" / "m3m_x" / "runs" / "AAA_20261101T000000Z_r_1"            # read in November, valued again in December
@@ -71,6 +74,9 @@ def test_a_company_that_has_been_acquired_gets_no_verdict(tmp_path, monkeypatch,
     ([dict(SPIN, occurred_on="March 1, 2025")], (-0.6, 0.03), "no", False),                 # already in the base year
     ([dict(SPIN, status="announced_pending")], (-0.6, 0.03), "no", False),
     ([dict(SPIN, claim="The company began a voluntary separation program for staff.")], (-0.6, 0.03), "no", False),
+    ([SOLD], (-0.8, 0.03), "no", True), ([SOLD], (-0.1, 0.03), "no", False),
+    ([dict(SOLD, claim="The company sold 12 vessels for net proceeds of 246 million, and closed the year with record income.")], (-0.6, 0.03), "no", False),
+    ([dict(SOLD, claim="The company sold its retained interest in a royalty for 240 million in cash.")], (-0.4, 0.03), "no", False),
     ([], (-0.6, 0.03), "no", False),                                                        # a cyclical fall is not a separation
 ])
 def test_a_large_separation_since_the_base_year_holds_the_verdict(tmp_path, monkeypatch, claims, growth, rep_no, want):

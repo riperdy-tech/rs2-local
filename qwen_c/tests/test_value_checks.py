@@ -10,7 +10,7 @@ from qwen_c.value import checks, desk, forecast, inputs, menu, task
 ENDS = ["2021-12-31", "2022-12-31", "2023-12-31", "2024-12-31", "2025-12-31"]
 R = 0.09
 M = 1e6
-PROV = {"rf": 0.0505, "g_anchor": 0.03, "loading_adjusted": 1.25, "closure_erp": 0.0417}
+PROV = {"rf": 0.0505, "g_anchor": 0.03, "loading_adjusted": 1.25, "closure_erp": 0.0417, "half_width": 0.35 * 0.0417}
 
 
 def series(vals, tag="T"):

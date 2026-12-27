@@ -1,5 +1,5 @@
 """B1 (2026-12-08): the verdict at a lower and a higher required return is an annotation; the verdict itself is unchanged. B2 band (2026-12-15):
-the band is the beta's measured error times the premium."""
+the band is the rate's error (coe.half_width)."""
 import gemini_ondemand as G
 
 PROB = {"bear": 0.25, "base": 0.5, "bull": 0.25}
@@ -43,13 +43,12 @@ def test_a_quoted_unit_scale_is_applied():
     assert out == {"low": "BUY", "high": "AVOID"}
 
 
-def test_band_is_the_measured_beta_error_times_the_premium(monkeypatch):
+def test_the_band_is_the_values_at_the_rate_less_and_plus_its_half_width(monkeypatch):
     import decided_value as D
     seen = []
     monkeypatch.setattr(D, "values", lambda b, rr, inp, rng: (seen.append(rr) or {"bear": 1.0, "base": 2.0, "bull": 3.0}, [], {"distribution": rr}))
-    out = D.rate_band({}, 0.10, {}, {}, 0.05)
-    assert out["half_width"] == D.BETA_FORECAST_SD * 0.05
-    assert seen == [0.10 - 0.35 * 0.05, 0.10 + 0.35 * 0.05] and out["ke_low"] == seen[0] and out["ke_high"] == seen[1] and (out["distribution_low"], out["distribution_high"]) == tuple(seen)
+    out = D.rate_band({}, 0.10, {}, {}, 0.0175)
+    assert out["half_width"] == 0.0175 and seen == [0.10 - 0.0175, 0.10 + 0.0175] and out["ke_low"] == seen[0] and out["ke_high"] == seen[1] and (out["distribution_low"], out["distribution_high"]) == tuple(seen)
 
 
 def test_the_two_runs_band_keeps_its_width():

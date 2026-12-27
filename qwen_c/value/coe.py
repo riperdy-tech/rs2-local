@@ -40,7 +40,7 @@ from qwen_c.value import country
 from qwen_c.value.desk import DeskRefusal
 
 COE_VERSION = "m3q.coe.v1"
-COE_OWN_VERSION = "m3q.coe.v7"     # v7 2026-12-25: plus the points for the countries the company earns in (country.py). v6 2026-12-24: the premium is market_premium.json (two methods, 12-month average), not one month's solve. v5 2026-12-23: an insurer's beta is at least INSURER_BETA_MIN. v4 2026-12-15: the own beta is a daily winsorized beta with a one-year decay (beta.py v3). v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
+COE_OWN_VERSION = "m3q.coe.v8"     # v8 2026-12-27: a third of the distance of the beta from 1 is charged (LINE_SLOPE). v7 2026-12-25: plus the points for the countries the company earns in (country.py). v6 2026-12-24: the premium is market_premium.json (two methods, 12-month average), not one month's solve. v5 2026-12-23: an insurer's beta is at least INSURER_BETA_MIN. v4 2026-12-15: the own beta is a daily winsorized beta with a one-year decay (beta.py v3). v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
 ARCHIVAL_VERSION = "m3q.coe.archival.v2"     # v2 2026-11-09: the external premium (manifest "premium": "external")
 CLOSURE_ARCHIVAL_VERSION = "m3q.coe.archival.v1"   # what a closure-premium pinned set records: its computation is v1's, unchanged
 ARCHIVAL_ENV = "RS2_ARCHIVAL_COE_DIR"
@@ -57,6 +57,28 @@ _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 # companies that carry insurance risk; not health plans (6324), title insurers (6361) or brokers (6411).
 INSURER_BETA_MIN = 0.72
 INSURER_SIC = (6311, 6321, 6331, 6351, 6399)
+
+
+# The market has never paid for beta as the theory says: from 1928 to 2003 the lowest-beta tenth of US stocks returned 11.1% a year where the theory gives
+# 8.3%, the highest 13.7% where it gives 16.8% (Fama and French 2004), 0.31 of the theory's slope; on this screener's names over the last years 0.13
+# (stocks-workspace check46). And a measured beta drifts back toward 1 over the years a valuation covers (Levi and Welch 2017). So the premium is charged on
+# 1 + LINE_SLOPE x (beta - 1): the average stock's rate is as before, a calm stock's higher, a volatile one's lower. Before, a health insurer with a beta
+# of 0.5 was discounted at 7.2% and came out at 2.5 times its price (operator, 2026-12-27).
+LINE_SLOPE = 0.33
+LINE_SLOPE_SD = 0.28       # how far off the measured slope may be: 75 years at 20% a year around a premium of 8.3 points (0.20 / 75 ** 0.5 / 0.083)
+BETA_FORECAST_SD = 0.35    # how far the beta used misses the beta realized afterwards, the truth's own noise taken out: 0.33 at 2 years, 0.32 at 4, 0.41 at 6
+                           # (beta v3, screener universe, 2026-12-15; docs/RR_valuation_depreciation_and_rate_2026-12-08.md, stocks-workspace)
+
+
+def charged(beta):
+    """The beta the premium is charged on."""
+    return 1.0 + LINE_SLOPE * (beta - 1.0)
+
+
+def half_width(beta, erp):
+    """The rate's error from the beta (its forecast error, as far as it is charged) and from the slope of the line, together. The premium's own error is
+    not in it, so the band is a floor, not a full range."""
+    return erp * ((LINE_SLOPE * BETA_FORECAST_SD) ** 2 + (LINE_SLOPE_SD * (beta - 1.0)) ** 2) ** 0.5
 
 
 def insurer(sic):
@@ -190,7 +212,7 @@ def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None,
     """(r, provenance). T: aware datetime of the decision. In the archival mode (module docstring) the pinned copies are read and
     `closure` and `allow_after_T` are not used. `ticker` (B1, the decided method only; None: v1, unchanged): the loading is beta.blend of the
     company's own beta (beta.own_beta; `own_beta` replaces it in tests) and the sector loading; a beta that cannot be measured leaves the
-    sector loading, stamped beta_sector_only:<why>. `sic` (with a ticker): the filed industry code; an insurer's beta is at least INSURER_BETA_MIN. The archival mode ignores `ticker` (its pinned legs hold no prices)."""
+    sector loading, stamped beta_sector_only:<why>. The premium is then charged on charged(beta) (v8). `sic` (with a ticker): the filed industry code; an insurer's beta is at least INSURER_BETA_MIN. The archival mode ignores `ticker` (its pinned legs hold no prices)."""
     d = archival_dir()
     if d is not None:
         (rf, rf_src), (ga, ga_src), load, (erp, erp_asof, erp_why), archival = _archival_legs(d, sector)
@@ -216,7 +238,7 @@ def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None,
         if not allow_after_T:
             raise DeskRefusal("coe_anchor_after_T", f"{late} dated after {T.date()}")
         stamps.append("anchor_after_T")
-    loading, own = load[0], None
+    loading, own, band = load[0], None, BETA_FORECAST_SD * erp
     if ticker is not None and not archival:
         own = (own_beta or beta_mod.own_beta)(ticker, T, online=online)
         raw_used, loading, src, w = beta_mod.blend(own["beta_own"], own.get("beta_se"), load[0])
@@ -230,6 +252,8 @@ def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None,
             stamps.append(f"beta_insurer_minimum({loading:.3f})")
             loading = INSURER_BETA_MIN
             own.update(beta_used=loading, insurer_minimum=INSURER_BETA_MIN)
+        own.update(line_slope=LINE_SLOPE, beta_charged=charged(loading))
+        band, loading = half_width(loading, erp), own["beta_charged"]
     places = None
     if ticker is not None and not archival:                               # B4 (2026-12-25): added to the rate, not multiplied by the beta
         try:
@@ -240,7 +264,7 @@ def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None,
             stamps.append(f"country_{places['why']}")
     r = max(rf, ga) + loading * erp + (places["points"] if places else 0.0)
     prov = {"version": COE_OWN_VERSION if own else COE_VERSION, "rf": rf, "rf_source": rf_src, "g_anchor": ga, "g_source": ga_src, "loading_adjusted": load[0],
-            "loading_raw": load[1], "closure_erp": erp, "closure_asof": str(erp_asof), "sector": sector, "stamps": stamps}
+            "loading_raw": load[1], "half_width": band, "closure_erp": erp, "closure_asof": str(erp_asof), "sector": sector, "stamps": stamps}
     if own:
         prov["beta"] = own
     if places:

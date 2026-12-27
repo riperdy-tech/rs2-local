@@ -110,7 +110,7 @@ def test_the_charge_is_added_to_the_required_return_whatever_the_beta(tmp_path, 
         assert with_ - without == pytest.approx(.030)
         assert p["country"]["points"] == pytest.approx(.030) and q["country"]["points"] == 0.0
     r, p = rate("CCC")
-    assert r == pytest.approx(rate("BBB")[0]) and "country_not_read" in p["stamps"] and p["version"] == coe.COE_OWN_VERSION == "m3q.coe.v7"
+    assert r == pytest.approx(rate("BBB")[0]) and "country_not_read" in p["stamps"] and p["version"] == coe.COE_OWN_VERSION == "m3q.coe.v8"
 
 
 def test_no_company_is_valued_without_a_usable_table(tmp_path, rate):

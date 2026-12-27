@@ -104,6 +104,8 @@ def test_quote_normalisation_is_whitespace_and_quote_marks_only():
     t = "We sell “industrial pumps” to   utilities — and the company’s valves."
     assert contract.quote_found('We sell "industrial pumps" to utilities', [t])
     assert contract.quote_found("the company's valves.", [t])
+    row = "Colombia | \u200b\u200b | 596,700 | \ufeff 94%"                                # empty table cells filled with zero-width characters (2026-12-27)
+    assert contract.quote_found("Colombia | | 596,700 | 94%", [row]) and contract.quote_found(row, ["Colombia | | 596,700 | 94%"])
     assert not contract.quote_found("we sell", [t])                                    # case is kept
     assert not contract.quote_found("utilities - and", [t])                            # dashes are kept
     assert not contract.quote_found("", [t]) and not contract.quote_found("   ", [t])  # an empty quote is never found

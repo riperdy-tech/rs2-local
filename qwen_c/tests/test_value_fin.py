@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 ENDS = ["2020-12-31", "2021-12-31", "2022-12-31", "2023-12-31", "2024-12-31", "2025-12-31"]
 R = 0.10
 M = 1e6
-PROV = {"rf": 0.05, "g_anchor": 0.04, "loading_adjusted": 1.0, "closure_erp": 0.05}
+PROV = {"rf": 0.05, "g_anchor": 0.04, "loading_adjusted": 1.0, "closure_erp": 0.05, "half_width": 0.35 * 0.05}
 
 
 # ------------------------------------------------------------------ the production path against truth
