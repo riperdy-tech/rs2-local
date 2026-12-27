@@ -990,8 +990,14 @@ def test_the_terms_of_a_purchase_still_open_are_shown_after_their_120_days(world
     text = ("Item 1.01 Entry into an Agreement.\nSee Item 1.02 below. The Merger Agreement was signed.\nItem 1.02 Termination of an Agreement.\nAs reported in Item 1.01 of the "
             "earlier filing, the loan was repaid.\nItem 8.01 Other Events.\nNone.")
     assert packet._item_text(text, "1.02") == "Item 1.02 Termination of an Agreement.\nAs reported in Item 1.01 of the earlier filing, the loan was repaid.\n"
-    by_reference = "Item 1.01 Entry.\nThe merger agreement was ended.\nItem 1.02 Termination.\nThe text of Item 1.01 is incorporated by reference into this Item 1.02."
-    assert packet._item_text(by_reference, "1.02") == by_reference and packet._item_text("No heading.", "1.02") == "No heading."
+    for last in ("The text of Item 1.01 is incorporated by reference into this Item 1.02.", "Item 1.01 of this report is incorporated herein by reference.",
+                 "The Company incorporates by reference into this Item 1.02 the disclosure in Item 1.01."):
+        by_reference = "Item 1.01 Entry.\nThe merger agreement was ended.\nItem 1.02 Termination.\n" + last
+        assert packet._item_text(by_reference, "1.02") == by_reference
+    stacked = "Item 1.02 Termination.\nItem 3.02 Unregistered Sales.\nThe Agreement and Plan of Merger was ended."
+    assert packet._item_text(stacked, "1.02") == stacked and packet._item_text("No heading.", "1.02") == "No heading."
+    exhibit = "Item 1.02 Termination.\nThe Credit Agreement, filed as Exhibit 10.1 and incorporated herein by reference, was repaid.\n"
+    assert packet._item_text(exhibit + "Item 8.01 Other Events.\nThe Agreement and Plan of Merger is on course.", "1.02") == exhibit
     own = "0000000123-26-000029"                                                                              # in place of AOLD, which is dropped
     for name, day, items, shown in (("both", "2026-05-01", "1.01,1.02", 1),                                    # signed the merger and ended a loan in one filing
                                     ("at_once", "2026-05-01", "1.01,2.01", 0),                                 # signed and completed at once

@@ -56,7 +56,8 @@ def test_the_ways_a_filing_says_a_business_was_sold(claim, want):
 
 def test_a_long_run_of_initials_does_not_stall_the_search():
     t = time.perf_counter()
-    assert not G.BUSINESS_SOLD.search(("Completed the sale of " + "a.b.c." * 40 + " and nothing more ") * 5)
+    for dots in ("A.B.C." * 40, "a.b.c." * 40, "Inc." * 40):
+        assert not G.BUSINESS_SOLD.search(("Completed the sale of " + dots + " and nothing more ") * 5)
     assert time.perf_counter() - t < 1
 
 
