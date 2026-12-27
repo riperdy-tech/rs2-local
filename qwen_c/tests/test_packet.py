@@ -1005,6 +1005,8 @@ def test_the_terms_of_a_purchase_still_open_are_shown_after_their_120_days(world
         row = (own, "8-K", day, f"{day}T14:00:00.000Z", day, items, "own.htm")
         docs = {f"{base(own)}/{own}.txt": deal(merger)}
         assert len(other(build(world, store=with_docs(world, name, extra_rows=[row], drop=(AOLD,), docs_extra=docs)), own)) == shown
+    rows = [(own, "8-K", "2026-05-01", "", "2026-05-01", "1.01", "own.htm"), (end, "8-K", "2026-06-10", "2026-06-10T14:00:00.000Z", "2026-06-10", "2.01,1.02", "end.htm")]
+    assert other(build(world, store=with_docs(world, "no_clock", extra_rows=rows, drop=(AOLD,), docs_extra=docs)), own) == []          # no time of acceptance: not used
 
 
 def test_a_seven_01_only_eight_k_is_an_other_8k_item(world):

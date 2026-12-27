@@ -1010,7 +1010,7 @@ def _open_deal(cik, rows, shown, after, T, fetch, notes):
     not shown already and names such an agreement; none when it or an 8-K after it reports a completion (Item 2.01), or an 8-K after it the end of such an
     agreement (Item 1.02 is most often a repaid loan's, so its text is read). A deal signed before the annual report is told there."""
     has = lambda r, item: r["form"] in EIGHT_K_FORMS and item in _items_list(r["items"])                                    # noqa: E731
-    old = _pick(rows, lambda r: has(r, "1.01") and r["accession"] not in shown and (after is None or r["accepted"] is None or r["accepted"] > after),
+    old = _pick(rows, lambda r: has(r, "1.01") and r["accession"] not in shown and r["accepted"] is not None and (after is None or r["accepted"] > after),
                 "other_8k", T, [], [], limit=DEAL_LOOK)
     known = [r for r in rows if r["accepted"] is not None and r["effective"] <= T]
     for r in old:
