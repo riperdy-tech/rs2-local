@@ -787,7 +787,7 @@ def filed(pk):
 
 def reusable_reading(t, pkj):
     """(q1, None) when the stock's last reading can stand for this one, or (None, why it cannot). It can when the last report's reading
-    is complete, was not a news re-read, its run holds exactly the SEC documents of the new packet, and it answered today's questions
+    is complete, was not a news re-read, no SEC document of the new packet was filed after it, and it answered today's questions
     (prompt version and contract)."""
     p = ONDEMAND / f"{t}.json"
     if not p.exists():
@@ -809,7 +809,9 @@ def reusable_reading(t, pkj):
         old = json.loads((d / "packet.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None, "the earlier reading's packet is not on disk"
-    if filed(pkj) - filed(old):                   # one that only left the window (an old 8-K) is no news: the reading stands (2026-12-25, two stocks were read again for it)
+    # One that only left the window (an old 8-K) is no news: the reading stands (2026-12-25, two stocks were read again for it). Nor is one the packet of that
+    # day left out though it was filed (2026-12-28: builder v11 no longer cuts the newest events, v12 adds an open deal's terms): it is read at the next reading.
+    if {e["source"]["accession"] for e in pkj["evidence"] if (e.get("source") or {}).get("accession") and not (e.get("effective_at") and e["effective_at"] <= old["decision_time_utc"])} - filed(old):
         return None, "a filing is new since the earlier reading"
     try:
         model = json.loads((d / "manifest.json").read_text(encoding="utf-8"))["model"]["tag"]

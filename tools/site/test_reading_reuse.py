@@ -76,6 +76,14 @@ def test_a_filing_that_only_left_the_window_reads_nothing_again_and_its_text_sta
     assert G.gone_items({"run_dir": str(run)}, {"evidence": EVIDENCE}) == {"P9": "an old notice"}
 
 
+@pytest.mark.parametrize("effective, reads", [("2026-12-07T14:30:00Z", 0), ("2026-12-08T14:30:00Z", 1), (None, 1)])
+def test_a_filing_the_earlier_packet_left_out_is_not_new_one_filed_since_is(tmp_path, monkeypatch, effective, reads):
+    more = EVIDENCE + [{"fact_id": "P7", "kind": "other_8k", "form": "8-K", "source": {"accession": "A-7"}, "effective_at": effective, "text": "a deal"}]
+    runs, seeds, run = arrange(tmp_path, monkeypatch, new_evidence=more)
+    assert G.analyze("TEST", "method_changed") == "ok"
+    assert len(runs) == reads and seeds == [1000, 3000]
+
+
 @pytest.mark.parametrize("source", ["list", "new_filing:10-Q:A-3", "web"])
 def test_only_a_method_change_reuses(tmp_path, monkeypatch, source):
     runs, seeds, run = arrange(tmp_path, monkeypatch)
