@@ -33,15 +33,31 @@ def test_shares_issued_at_the_reads_own_value_change_nothing():
     assert DF.value_inputs(DF.with_new_shares(b, 0.08, INP, own)[0], 0.08, INP)[0] == pytest.approx(own)
 
 
+def test_the_dividend_of_such_a_year_comes_from_new_shares_too():
+    b = base()
+    b["capital"]["dividends_year"] = 0.50
+    n, rec = DF.with_new_shares(b, 0.08, INP, 20.0)
+    need = 330e6 * 1.12 * (0.40 - 0.17) + 0.50 * 20e6                                                       # year 2 only: the other years pay it from what they earn
+    assert rec["new_equity"] == pytest.approx([0, need, 0, 0, 0])
+    b["capital"]["dividends_year"] = 50.0
+    assert DF.with_new_shares(b, 0.08, INP, 20.0)[1]["new_equity"][1] == pytest.approx(330e6 * 1.12 * 0.40)      # at most what it earns
+
+
+def test_only_shares_given_for_no_cash_are_taken_as_issued():
+    inp = dict(INP, book_growth=[0.30, 0.10, 0.10, 0.09, 0.08])
+    assert DF.with_new_shares(base(now=19e6, at_end=20e6, cost=50e6), 0.08, inp, 30.0)[1]["in_the_count"] == 0      # bought back at $50, now $30: none was issued
+    assert DF.with_new_shares(base(now=23e6, cost=-30e6), 0.08, inp, 20.0)[1]["in_the_count"] == 0                  # sold at $10, now $20
+
+
 def test_shares_already_in_the_count_are_not_issued_again():
     inp = dict(INP, book_growth=[0.30, 0.10, 0.10, 0.09, 0.08])
     need = 330e6 * (0.30 - 0.17)
     n, rec = DF.with_new_shares(base(now=23e6), 0.08, inp, 20.0)                                            # 3m shares, $60m, for a purchase paid in shares: covers the $42.9m
-    assert rec["in_the_count"] == pytest.approx(need) and n["shares"] == pytest.approx(23e6) and n["excess_cash"] > -5e6
+    assert rec["in_the_count"] == pytest.approx(need * 1.08 ** (360 / 365 + 0.5 - 1)) and n["shares"] == pytest.approx(23e6) and n["excess_cash"] > -5e6
     n, rec = DF.with_new_shares(base(now=23e6, cost=-60e6), 0.08, inp, 20.0)                                # sold for cash, which the base holds already
     assert rec["in_the_count"] == 0 and n["shares"] > 23e6
     n, rec = DF.with_new_shares(base(now=21e6), 0.08, inp, 20.0)                                            # $20m of it
-    assert rec["in_the_count"] == pytest.approx(20e6) and rec["new_shares"] == pytest.approx((need - 20e6) * 1.08 ** (360 / 365 + 0.5 - 1) / 20.0)
+    assert rec["in_the_count"] == pytest.approx(20e6) and rec["new_shares"] == pytest.approx((need * 1.08 ** (360 / 365 + 0.5 - 1) - 20e6) / 20.0)
 
 
 def test_no_price_changes_nothing():

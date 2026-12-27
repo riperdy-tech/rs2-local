@@ -980,11 +980,18 @@ def test_the_terms_of_a_purchase_still_open_are_shown_after_their_120_days(world
     [e] = other(pk, AOLD)
     assert "1.160 shares" in e["text"] and [x["source"]["accession"] for x in pk["evidence"] if x["kind"] == "other_8k"][-1] == AOLD
     assert other(build(world, store=with_docs(world, "credit", docs_extra={url: deal("The Company entered into a credit agreement.")})), AOLD) == []
-    for item in ("2.01", "1.02"):
-        done = ("0000000123-26-000061", "8-K", "2026-06-10", "2026-06-10T14:00:00.000Z", "2026-06-10", item, "done.htm")
-        assert other(build(world, store=with_docs(world, f"done{item}", extra_rows=[done], docs_extra={url: deal(merger)})), AOLD) == []
-    before = with_docs(world, "before", extra_rows=[(AOLD, "8-K", "2026-02-01", "2026-02-01T14:00:00.000Z", "2026-02-01", "1.01", "old.htm")], drop=(AOLD,), docs_extra={url: deal(merger)})
-    assert other(build(world, store=before), AOLD) == []                       # the annual report after it tells of it
+    end = "0000000123-26-000061"
+    for n, (item, text, shown) in enumerate((("2.01", "Completed.", 0), ("1.02", "The Agreement and Plan of Merger was terminated.", 0), ("1.02", "The credit agreement was repaid.", 1))):
+        row = (end, "8-K", "2026-06-10", "2026-06-10T14:00:00.000Z", "2026-06-10", item, "end.htm")
+        docs = {url: deal(merger), f"{base(end)}/{end}.txt": eightk_txt(end, [("8-K", "end.htm", f"<p>Item {item} Heading.</p><p>{text}</p>")])}
+        assert len(other(build(world, store=with_docs(world, f"end{n}", extra_rows=[row], docs_extra=docs)), AOLD)) == shown
+    own = "0000000123-26-000029"                                                                              # in place of AOLD, which is dropped
+    for name, day, items, shown in (("both", "2026-05-01", "1.01,1.02", 1),                                    # signed the merger and ended a loan in one filing
+                                    ("at_once", "2026-05-01", "1.01,2.01", 0),                                 # signed and completed at once
+                                    ("before", "2026-02-01", "1.01", 0)):                                      # the annual report after it tells of it
+        row = (own, "8-K", day, f"{day}T14:00:00.000Z", day, items, "own.htm")
+        docs = {f"{base(own)}/{own}.txt": deal(merger)}
+        assert len(other(build(world, store=with_docs(world, name, extra_rows=[row], drop=(AOLD,), docs_extra=docs)), own)) == shown
 
 
 def test_a_seven_01_only_eight_k_is_an_other_8k_item(world):

@@ -40,7 +40,7 @@ from qwen_c.value import country
 from qwen_c.value.desk import DeskRefusal
 
 COE_VERSION = "m3q.coe.v1"
-COE_OWN_VERSION = "m3q.coe.v8"     # v8 2026-12-27: a third of the distance of the beta from 1 is charged (LINE_SLOPE). v7 2026-12-25: plus the points for the countries the company earns in (country.py). v6 2026-12-24: the premium is market_premium.json (two methods, 12-month average), not one month's solve. v5 2026-12-23: an insurer's beta is at least INSURER_BETA_MIN. v4 2026-12-15: the own beta is a daily winsorized beta with a one-year decay (beta.py v3). v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
+COE_OWN_VERSION = "m3q.coe.v8"     # v8 2026-12-27: a third of the distance of the beta from 1 is charged below 1, two thirds above (charged). v7 2026-12-25: plus the points for the countries the company earns in (country.py). v6 2026-12-24: the premium is market_premium.json (two methods, 12-month average), not one month's solve. v5 2026-12-23: an insurer's beta is at least INSURER_BETA_MIN. v4 2026-12-15: the own beta is a daily winsorized beta with a one-year decay (beta.py v3). v3 2026-12-14: the own-beta weight is Vasicek (beta.py), not 2/3. v2 B1 2026-12-08: with a ticker (the decided method), the loading is the company's own beta blended with the sector's (beta.py)
 ARCHIVAL_VERSION = "m3q.coe.archival.v2"     # v2 2026-11-09: the external premium (manifest "premium": "external")
 CLOSURE_ARCHIVAL_VERSION = "m3q.coe.archival.v1"   # what a closure-premium pinned set records: its computation is v1's, unchanged
 ARCHIVAL_ENV = "RS2_ARCHIVAL_COE_DIR"
@@ -62,23 +62,31 @@ INSURER_SIC = (6311, 6321, 6331, 6351, 6399)
 # The market has never paid for beta as the theory says: from 1928 to 2003 the lowest-beta tenth of US stocks returned 11.1% a year where the theory gives
 # 8.3%, the highest 13.7% where it gives 16.8% (Fama and French 2004), 0.31 of the theory's slope; on this screener's names over the last years 0.13
 # (stocks-workspace check46). And a measured beta drifts back toward 1 over the years a valuation covers (Levi and Welch 2017). So the premium is charged on
-# 1 + LINE_SLOPE x (beta - 1): the average stock's rate is as before, a calm stock's higher, a volatile one's lower. Before, a health insurer with a beta
+# 1 + slope x (beta - 1): the average stock's rate is as before, a calm stock's higher, a volatile one's lower. Before, a health insurer with a beta
 # of 0.5 was discounted at 7.2% and came out at 2.5 times its price (operator, 2026-12-27).
-LINE_SLOPE = 0.33
-LINE_SLOPE_SD = 0.28       # how far off the measured slope may be: 75 years at 20% a year around a premium of 8.3 points (0.20 / 75 ** 0.5 / 0.083)
+# Below 1 the slope is the measured one. Above 1 it is steeper (outside review, 2026-12-28): there the line is flat, or falls, because volatile stocks are
+# bid up (Hong and Sraer 2016), and a price too high is no reason to ask for less. What stays is the drift of the beta itself back toward 1: 0.75 x 0.90 over
+# ten years (Levi and Welch 2017).
+SLOPE_BELOW, SLOPE_ABOVE = 0.33, 0.67
+LINE_SLOPE_SD = 0.30       # how far off a slope may be, in the premium: a spread of one beta moves 20% to 24% a year, 75 to 86 years, a premium of about 8 points
+PREMIUM_SD = 0.007         # how far off the premium itself may be: Damodaran's own monthly figures since 2008 spread by 0.5 to 0.8 points (ERPbymonth.xlsx)
 BETA_FORECAST_SD = 0.35    # how far the beta used misses the beta realized afterwards, the truth's own noise taken out: 0.33 at 2 years, 0.32 at 4, 0.41 at 6
                            # (beta v3, screener universe, 2026-12-15; docs/RR_valuation_depreciation_and_rate_2026-12-08.md, stocks-workspace)
 
 
+def slope(beta):
+    return SLOPE_ABOVE if beta > 1.0 else SLOPE_BELOW
+
+
 def charged(beta):
     """The beta the premium is charged on."""
-    return 1.0 + LINE_SLOPE * (beta - 1.0)
+    return 1.0 + slope(beta) * (beta - 1.0)
 
 
 def half_width(beta, erp):
-    """The rate's error from the beta (its forecast error, as far as it is charged) and from the slope of the line, together. The premium's own error is
-    not in it, so the band is a floor, not a full range."""
-    return erp * ((LINE_SLOPE * BETA_FORECAST_SD) ** 2 + (LINE_SLOPE_SD * (beta - 1.0)) ** 2) ** 0.5
+    """The rate's error from the beta (its forecast error, as far as it is charged), the slope of the line, both together, and the premium itself."""
+    b, s = BETA_FORECAST_SD, LINE_SLOPE_SD
+    return (erp ** 2 * ((slope(beta) * b) ** 2 + (s * (beta - 1.0)) ** 2 + (s * b) ** 2) + (PREMIUM_SD * charged(beta)) ** 2) ** 0.5
 
 
 def insurer(sic):
@@ -248,12 +256,13 @@ def cost_of_equity(sector, T, *, closure=None, allow_after_T=False, ticker=None,
             stamps.append(f"beta_sector_only:{own['why']}")
         elif loading != raw_used:
             stamps.append(f"beta_clamped({raw_used:.3f})")
+        band = half_width(loading, erp)                                   # of its own beta: a minimum makes nothing better known
         if insurer(sic) and loading < INSURER_BETA_MIN:
             stamps.append(f"beta_insurer_minimum({loading:.3f})")
             loading = INSURER_BETA_MIN
             own.update(beta_used=loading, insurer_minimum=INSURER_BETA_MIN)
-        own.update(line_slope=LINE_SLOPE, beta_charged=charged(loading))
-        band, loading = half_width(loading, erp), own["beta_charged"]
+        own.update(line_slope=slope(loading), beta_charged=charged(loading))
+        loading = own["beta_charged"]
     places = None
     if ticker is not None and not archival:                               # B4 (2026-12-25): added to the rate, not multiplied by the beta
         try:

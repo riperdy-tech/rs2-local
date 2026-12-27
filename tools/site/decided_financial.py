@@ -20,6 +20,7 @@ report shapes; only the inputs and the desk differ. Cloud arms only (gemini_onde
 """
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -319,23 +320,31 @@ def current_shares(f, b, code_ev, price):
     return {"shares": shares, "average": avg, "at_year_end": at_end, "cost": cost, "from": how, **({"convertibles": held} if how == "at_the_interim" else {})}
 
 
+SOLD_FOR_CASH = 0.10                    # shares issued since the year end that brought more than this share of their worth were sold, not given for a purchase
+
+
 def with_new_shares(b, r, inp, price):
     """(b, record): the base with the shares a company has to issue where the read's book grows by more than it earns. That equity comes from new shares, as
     a rule given for the bank or insurer bought. Charged as cash, as the engine does, it is given at the read's own value of a share; today's holders get
-    the market's price for it. So its present value is put back, and its shares at the price at T join the count, in every similar case alike. Year 1
-    first uses what the count already holds: shares issued since the year end that brought no cash. {} where nothing is issued or no price is known."""
+    the market's price for it. So its present value is put back, and its shares at the price at T join the count, in every similar case alike. In such a
+    year the company still pays its dividend (the last twelve months', at most what it earns), so that comes from new shares too. Year 1 first uses what
+    the count already holds: shares issued since the year end for no cash, a purchase paid in shares; none where the count did not rise or where the
+    shares brought over a tenth of their worth in cash. {} where nothing is issued or no price is known."""
     if not price:
         return b, {}
     now, R, new = b["capital"]["shares"], float(b["R1"]), []
+    paid = (b["capital"].get("dividends_year") or 0.0) * b["shares"]
     for g, m in zip(inp["book_growth"], inp["roe"]):
-        new.append(max(0.0, R * (float(g) - float(m))))
+        short = R * (float(g) - float(m))
+        new.append(short + min(paid, max(0.0, R * float(m))) if short > 0 else 0.0)
         R *= 1.0 + float(g)
     if not any(new):
         return b, {}
-    counted = min(new[0], max(0.0, (now["shares"] - now["at_year_end"]) * price + now["cost"]))
     at_T = [(1.0 + r) ** (desk.roll_years(b) - t) for t in range(1, len(new) + 1)]
     pv = sum(x * f for x, f in zip(new, at_T))
-    k = (pv - counted * at_T[0]) / price
+    rise = max(0.0, now["shares"] - now["at_year_end"]) * price
+    counted = min(new[0] * at_T[0], rise + max(0.0, now["cost"])) if rise and -now["cost"] <= SOLD_FOR_CASH * rise else 0.0     # at T; `cost`: shares bought back beside it
+    k = (pv - counted) / price
     return dict(b, excess_cash=b["excess_cash"] + pv, shares=b["shares"] + k), {"new_equity": new, "in_the_count": counted, "new_shares": k, "price": price}
 
 
@@ -367,12 +376,15 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     seen, price = D.seen_by_read(b), D.packet_price(packet)
     div, why_div = distributions.paid_since(packet["ticker"], b["fy0"], runner._parse_t(packet["decision_time_utc"]), online=online)
     paid = div["per_share"] * market_cap / price if div and market_cap and price else 0.0
+    T_ = runner._parse_t(packet["decision_time_utc"])
+    year, _ = distributions.paid_since(packet["ticker"], str((T_ - timedelta(days=365)).date()), T_, online=online)
     now = current_shares(f, b, D.code_capital_events(cik, runner._parse_t(packet["decision_time_utc"]), b["fy0"], root), price)
     conv = D.convertible_terms(f, b)
     if conv and now["from"] == "at_the_interim":
         conv["in_count"] = now["convertibles"]
     b = dict(b, excess_cash=b["excess_cash"] - paid - now["cost"], shares=now["shares"], **({"convertibles": conv} if conv else {}),
-             range_key=range_key(f, b), capital={"market_cap": market_cap, "price": price, "dividends": div, "dividends_absent": why_div, "taken_off": paid, "shares": now})
+             range_key=range_key(f, b), capital={"market_cap": market_cap, "price": price, "dividends": div, "dividends_absent": why_div, "taken_off": paid, "shares": now,
+                                                       "dividends_year": year["per_share"] if year else None})
     result.update(family=family, base=b, bar=bar, cost_of_equity=r, coe=prov, facts_provenance=f.get("_provenance"),
                   stamps=b["stamps"] + prov.get("stamps", []) + list(checks.FIN_STAMPS))     # capital_constraint_not_modeled: as the menu route
     old_value, old_how = old_defaults(b, bar, r)                       # code only: before any call
@@ -428,7 +440,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     if out is None:
         result.update(status="no_call", reason="decision_invalid", detail="; ".join(attempts[-1]["problems"]))
         return D._write(run_dir, result)
-    n, obj, verified, vals, base_v, b_new, new_shares = out
+    n, obj, verified, vals, base_v, _, new_shares = out
     inp, rng = obj["inputs"], obj["ranges"]
     flags = flags_of(obj, rec, verified, vals) + D.surfaced_stamps(b)          # WO_UV2
     if b["capital"]["shares"]["from"] != "base_year_average":
@@ -451,7 +463,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     if new_shares:
         dec["new_shares"] = new_shares
     dec["distribution"] = base_v["distribution"]
-    dec["rate_band"] = D.rate_band(b_new, r, inp, rng, prov["half_width"], values)
+    dec["rate_band"] = D.rate_band(b, r, inp, rng, prov["half_width"], lambda x, rr, i, g: values(with_new_shares(x, rr, i, price)[0], rr, i, g))
     if news:
         dec["news"] = D.news_record(news, texts, verified, news_out)
         if dec["news"]["cited"]:

@@ -1,6 +1,8 @@
 """DA1 and B1 (2026-12-08, PLAN_valuation_depreciation_and_rate_2026-12-08.md and its amendment 1): the hard gates on the depreciation path
 and the company's own beta. Hand-built figures; no network."""
 import math
+import random
+import statistics
 from datetime import datetime, timezone
 
 import pytest
@@ -264,7 +266,7 @@ def test_coe_with_a_ticker_uses_the_blend_and_records_it(monkeypatch):
     r1, p1 = coe.cost_of_equity("Technology", T, closure="c", ticker="MSFT", own_beta=own)
     w = 0.10 / (0.10 + 0.155 ** 2)
     used = w * 1.085 + (1 - w) * 1.273
-    assert r1 == pytest.approx(0.05 + (1 + coe.LINE_SLOPE * (used - 1)) * 0.0477) and p1["version"] == coe.COE_OWN_VERSION
+    assert r1 == pytest.approx(0.05 + coe.charged(used) * 0.0477) and p1["version"] == coe.COE_OWN_VERSION
     assert p1["beta"]["beta_used"] == pytest.approx(used) and p1["beta"]["source"] == "own_vasicek"
     assert p1["beta"]["weight_own"] == pytest.approx(w) and p1["beta"]["tau2"] == 0.10
     none = lambda t, T, online: {"beta_own": None, "beta_se": None, "days": 12, "first_day": None, "last_day": None, "why": "fewer_than_250_days(12)"}
@@ -281,16 +283,20 @@ def test_coe_with_a_ticker_uses_the_blend_and_records_it(monkeypatch):
     assert coe.cost_of_equity("Technology", T, closure="c", sic="6331")[0] == r0
 
 
-def test_a_third_of_the_betas_distance_from_1_is_charged():
+def test_a_third_of_the_betas_distance_from_1_is_charged_below_1_and_two_thirds_above():
     """v8 (2026-12-27): the average stock's rate stays, a calm one's rises, a volatile one's falls; the menu method charges its loading in full."""
-    assert coe.charged(1.0) == 1.0 and coe.charged(0.5) == pytest.approx(1 - 0.5 * coe.LINE_SLOPE) and coe.charged(2.0) == pytest.approx(1 + coe.LINE_SLOPE)
-    assert 0 < coe.LINE_SLOPE < 1
+    assert coe.charged(1.0) == 1.0 and coe.charged(0.5) == pytest.approx(1 - 0.5 * coe.SLOPE_BELOW) and coe.charged(2.0) == pytest.approx(1 + coe.SLOPE_ABOVE)
+    assert 0 < coe.SLOPE_BELOW < coe.SLOPE_ABOVE < 1
 
 
 def test_the_rates_band_holds_the_betas_error_and_the_lines(monkeypatch):
-    assert coe.half_width(1.0, 0.05) == pytest.approx(coe.LINE_SLOPE * coe.BETA_FORECAST_SD * 0.05)             # at 1 the slope does not matter
-    far = coe.half_width(0.5, 0.05)
-    assert far == pytest.approx(0.05 * math.hypot(coe.LINE_SLOPE * coe.BETA_FORECAST_SD, coe.LINE_SLOPE_SD * 0.5)) and far == pytest.approx(coe.half_width(1.5, 0.05))
+    def by_draws(beta, erp, n=200_000):                                                      # each error drawn on its own, the rate made again
+        g = random.Random(1)
+        s = coe.slope(beta)
+        x = [(erp + g.gauss(0, coe.PREMIUM_SD)) * (1 + g.gauss(s, coe.LINE_SLOPE_SD) * (beta + g.gauss(0, coe.BETA_FORECAST_SD) - 1)) for _ in range(n)]
+        return statistics.pstdev(x)
+    for beta in (0.5, 1.0, 1.6):
+        assert coe.half_width(beta, 0.045) == pytest.approx(by_draws(beta, 0.045), rel=0.03)
     monkeypatch.setattr(coe.rs2_data, "anchor_risk_free_rate", lambda: (0.05, "x(2026-12-01)"))
     monkeypatch.setattr(coe.rs2_data, "anchor_terminal_g", lambda: (0.0375, "y(2026-12-01)"))
     monkeypatch.setattr(coe.rs2_data, "coe_loading", lambda s: (1.273, 1.408, "z"))

@@ -38,6 +38,17 @@ def _site(tmp_path, monkeypatch, claims, growth=(0.05, 0.05), rep_no="yes", debt
 
 # ---- an offer ----
 
+@pytest.mark.parametrize("claim, want", [
+    ("The company completed the sale of its oil and gas businesses to a larger producer for about $1.3 billion.", True),
+    ("The sale of the coatings business, for $1.3 billion in cash, was completed on March 2, 2026.", True),
+    ("The company closed the divestiture of its packaging segment.", True),
+    ("The company completed a sale-leaseback of 12 stores used by its core businesses.", False),
+    ("The company completed the quarter. The sale of new cars fell in all businesses.", False),
+    ("The company agreed to the sale of its packaging division.", False)])
+def test_the_ways_a_filing_says_a_business_was_sold(claim, want):
+    assert bool(G.BUSINESS_SOLD.search(claim)) == want
+
+
 def test_an_offer_is_found_behind_a_reused_reading(tmp_path, monkeypatch):
     why, offer = G.held_back(_site(tmp_path, monkeypatch, [OFFER]), 1000 * M)
     assert why == G.OFFER_REASON and offer == {"claim": OFFER["claim"], "date": "December 1, 2026"}

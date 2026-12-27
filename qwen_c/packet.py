@@ -143,7 +143,7 @@ OTHER_8K_DAYS = 120
 MAX_OTHER_8K = 4
 DEAL_LOOK = 3                    # v12: how many older Item 1.01 8-Ks are opened to find one that names a purchase or merger
 DEAL = re.compile(r"agreement and plan of merger|merger agreement|business combination agreement|arrangement agreement|share exchange agreement"
-                  r"|(?:stock|share|equity|securities|asset|interest)s? purchase agreement|agreement to acquire", re.I)
+                  r"|(?:stock|share|equity|asset|interest)s? purchase agreement|agreement to acquire", re.I)
 OTHER_8K_ITEMS = ("1.01", "1.02", "1.03", "2.01", "2.03", "2.04", "2.06", "3.01", "4.01", "4.02", "5.02", "7.01", "8.01")
 RELEASE_MAX_DAYS = 120
 AMENDMENT_CAP = 4_000
@@ -998,13 +998,17 @@ def _other_8k(cik, row, fetch, notes):
 def _open_deal(cik, rows, shown, after, T, fetch, notes):
     """v12 (2026-12-27): the terms of a purchase or merger still open. A deal takes four to nine months, and the 8-K that gives its price leaves the
     OTHER_8K_DAYS before it is done: a bank's read had to guess how many shares it would issue. The newest Item 1.01 8-K since the annual report that is
-    not shown already and names such an agreement; none when an 8-K after it reports a completion (Item 2.01) or a termination (Item 1.02)."""
+    not shown already and names such an agreement; none when it or an 8-K after it reports a completion (Item 2.01), or an 8-K after it the end of such an
+    agreement (Item 1.02 is most often a repaid loan's, so its text is read). A deal signed before the annual report is told there."""
     has = lambda r, item: r["form"] in EIGHT_K_FORMS and item in _items_list(r["items"])                                    # noqa: E731
     old = _pick(rows, lambda r: has(r, "1.01") and r["accession"] not in shown and (after is None or r["accepted"] is None or r["accepted"] > after),
                 "other_8k", T, [], [], limit=DEAL_LOOK)
-    done = [r["accepted"] for r in rows if (has(r, "2.01") or has(r, "1.02")) and r["accepted"] is not None and r["effective"] <= T]
+    known = [r for r in rows if r["accepted"] is not None and r["effective"] <= T]
     for r in old:
-        if any(d >= r["accepted"] for d in done):
+        if any(has(x, "2.01") and x["accepted"] >= r["accepted"] for x in known):
+            continue
+        ends = [x for x in known if has(x, "1.02") and x["accepted"] > r["accepted"]]
+        if any(DEAL.search(e["text"]) for x in ends for e in _other_8k(cik, x, fetch, [])):
             continue
         found = _other_8k(cik, r, fetch, notes)
         if found and DEAL.search(found[0]["text"]):
