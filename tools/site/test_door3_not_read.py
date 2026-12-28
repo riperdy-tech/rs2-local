@@ -86,3 +86,63 @@ def test_door_3_only_reads_the_doors_and_not_the_other_tags(monkeypatch):
             "D": ["DOOR_3_TREND_LEADER", "DOOR_2_VALUE_GAP"], "E": None, "F": ["DOOR_4_STEADY_VALUE"]}
     monkeypatch.setattr(G.Q, "screener_rows", lambda: {t: {"fct_nominated_doors": v} for t, v in rows.items()})
     assert G.Q.door3_only() == {"A", "B"}
+
+
+# ---- operator 2026-12-28, "Ok. 90 days.": an AVOID waits 90 days for its refresh -----------------------------------------------------------
+
+def _aged(site, monkeypatch, days, *, verdict="AVOID", value=8.0, price=10.0, **rep):
+    from datetime import datetime, timedelta, timezone
+    G.ONDEMAND.mkdir()
+    monkeypatch.setattr(G.Q, "list_names", lambda: ["ONE"])
+    monkeypatch.setattr(G.Q, "screener_prices", lambda: {} if price is None else {"ONE": price})
+    G.OVERLAY.write_text(json.dumps({"tickers": {"ONE": {"verdict": verdict, "value_base": value}}}), encoding="utf-8")
+    at = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    (G.ONDEMAND / "ONE.json").write_text(json.dumps(dict({"ticker": "ONE", "date": at}, **rep)), encoding="utf-8")
+    return [t for t, *_ in _all()]
+
+
+@pytest.mark.parametrize("days, kw, read", [
+    (31, {}, False), (89, {}, False), (91, {}, True),                          # an AVOID above our value
+    (31, {"price": 8.0}, True), (31, {"price": 5.0}, True),                    # its price came down to our value
+    (31, {"price": None}, True), (31, {"value": None}, True),                  # nothing to compare: due as before
+    (31, {"verdict": "WATCH"}, True), (31, {"verdict": "BUY"}, True), (29, {"verdict": "BUY"}, False),
+    (31, {"value": 0.0}, False),                                               # a value of zero is a value
+])
+def test_an_avoid_waits_ninety_days_unless_its_price_came_down_to_our_value(site, monkeypatch, days, kw, read):
+    assert _aged(site, monkeypatch, days, **kw) == (["ONE"] if read else [])
+
+
+def test_an_avoid_whose_last_read_failed_is_tried_again(site, monkeypatch):
+    assert _aged(site, monkeypatch, 31, retry={"at": "2026-12-01T00:00:00Z"}) == ["ONE"]
+
+
+# ---- 2026-12-28: a name read by the fallback arm is recorded as that arm's ------------------------------------------------------------------
+
+def test_the_records_name_the_arm_that_read_each_name(site, monkeypatch):
+    for a in ("call", "reply_problem", "PROMPT_BYTE_LIMIT", "gpu_preflight", "model_show", "MODEL", "M3M_DIR"):
+        monkeypatch.setattr(G.runner, a, getattr(G.runner, a, None), raising=False)
+    monkeypatch.setattr(G.runner.ollama_raw, "ollama_version", None)
+    for a in ("ARM", "GEM_MODEL", "FLOORS", "LOCK", "USAGE", "EFFORT"):
+        monkeypatch.setattr(G, a, getattr(G, a))
+    G.set_arm("sonnet")
+    monkeypatch.setattr(G.watch, "hourly", lambda: None)
+    monkeypatch.setattr(G, "formation_hold", lambda: False)
+    monkeypatch.setattr(G, "maybe_check_filings", lambda: None)
+    readers, names, seen = iter(["sonnet", "helium", "sonnet"]), iter([("A", "list", False), ("B", "list", False), None]), []
+    monkeypatch.setattr(G, "choose_arm", lambda home: None)
+    monkeypatch.setattr(G, "wait_for_quota", lambda home: G.set_arm(next(readers)) or {})
+    monkeypatch.setattr(G, "next_name", lambda: next(names))
+    G.ONDEMAND.mkdir()
+    (G.ONDEMAND / "A.json").write_text("{}", encoding="utf-8")
+
+    def analyze(t, source):
+        seen.append((t, G.runner.MODEL.split(" via ")[0], G.runner.M3M_DIR.name))
+        return "refused"
+    monkeypatch.setattr(G, "analyze", analyze)
+    assert G.work(None, False) == 0
+    assert seen == [("A", "claude-sonnet-5-6", "m3m_sonnet"), ("B", "gemini-helium-medium", "m3m_helium")]
+
+
+def test_helium_leaves_the_refresh_of_a_buy_to_sonnet(site, monkeypatch):
+    monkeypatch.setattr(G, "ARM", "helium")
+    assert [t for t, *_ in _all()] == ["ONE"]                     # HELD3 and OFF are BUYs

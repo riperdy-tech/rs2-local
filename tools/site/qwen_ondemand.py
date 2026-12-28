@@ -281,11 +281,22 @@ def report(t, source, T, q1, n, results, commit, interest_override=None):
     return rep
 
 
-def screener_rows():
-    """{ticker: row} of factor_scores.json at the verified commit the packets use."""
+def _published(name):
+    """A data file of the screener at the verified commit the packets use."""
     commit, _ = verified_commit()
-    return json.loads(subprocess.run(["git", "-C", str(book_paths.screener_repo()), "show", f"{commit}:public/data/factor_scores.json"],
-                                     capture_output=True, check=True).stdout.decode("utf-8"))["tickers"]
+    return json.loads(subprocess.run(["git", "-C", str(book_paths.screener_repo()), "show", f"{commit}:public/data/{name}"],
+                                     capture_output=True, check=True).stdout.decode("utf-8"))
+
+
+def screener_rows():
+    """{ticker: row} of factor_scores.json."""
+    return _published("factor_scores.json")["tickers"]
+
+
+def screener_prices():
+    """{ticker: last price} of stocks.json; a row without a price is left out."""
+    s = _published("stocks.json")
+    return {r["symbol"]: r["price"] for r in (s if isinstance(s, list) else s["stocks"]) if isinstance(r.get("price"), (int, float))}
 
 
 def door3_only():

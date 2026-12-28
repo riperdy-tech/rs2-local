@@ -128,7 +128,7 @@ def runner_lines(tasks, now, env, waiting=0):
     cloud = env.get("NEWS_CLOUD", "").strip().lower()
     news = "Qwen (local)" + {"off": "", "sonnet": ", then Sonnet", "gemini": ", then Gemini"}.get(cloud, ", then Gemini or Sonnet")
     macro = {"sonnet": "Sonnet", "off": NO_RUNNERS}.get(env.get("MRI_DAILY_READ", "").strip().lower(), "Gemini or Sonnet")
-    rows = (("Stock updates (new filings, news, 30-day refresh, requests)", ", ".join(daily)),
+    rows = (("Stock updates (new filings, news, 30-day refresh (AVOID 90), requests)", ", ".join(daily)),
             ("Re-review after a method change", ", ".join(stale) or ("with the stock updates" if shared else f"{NO_RUNNERS} ({waiting} waiting for GLM)" if waiting else "")),
             ("Morning news check", news if "RS2-News-Watch" in on else ""),
             ("Macro daily read", macro if "MRI-Local-Daily" in on else ""))

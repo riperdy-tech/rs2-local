@@ -120,6 +120,7 @@ CLAIM_STALE_HOURS = 3
 METER_ALERT_AFTER = timedelta(minutes=30)        # a meter failing this long is told on Telegram (one agy timeout is not)
 SCHEMA = "gemini_c_site_v1"
 REFRESH_DAYS = 30
+AVOID_DAYS = 90                                   # an AVOID without a new filing or serious news waits this long (operator 2026-12-28: "Ok. 90 days.")
 EARLY_MIN_DAYS = 15               # a list name this old may be refreshed early, to spread the refreshes out (operator 2026-12-07)
 CLOUD_RELEASE_CAP = 60_000                       # NC10b: characters of an earnings release or interim 6-K the cloud arms read (Qwen's packets keep P.RELEASE_CAP)
 FILING_QUEUE = "filing_queue.jsonl"
@@ -516,7 +517,8 @@ def cloud_reply_problem(resp, num_ctx):
 
 
 def swap():
-    """Gemini in Qwen's place, in this process only."""
+    """The current arm's model in Qwen's place, in this process only. Called again for every name (work): the name goes to a FALLBACK arm in a running process, and
+    the run records take the reader's name from here (2026-12-28: 20 names Helium read for Sonnet were recorded as Sonnet's)."""
     runner.call = gemini_call
     runner.reply_problem = cloud_reply_problem
     runner.PROMPT_BYTE_LIMIT = PROMPT_BYTE_LIMIT
@@ -525,8 +527,7 @@ def swap():
     runner.model_show = lambda url: {"swapped_for": f"{GEM_MODEL} via {via}, effort {GLM_EFFORT if ARM in API_ARMS else EFFORT}"}
     runner.ollama_raw.ollama_version = lambda base: f"not used ({ARM})"
     runner.MODEL = f"{GEM_MODEL} via {via}"
-    if ARM != "gemini":                       # its own run folders: two processes never append to one run ledger
-        runner.M3M_DIR = ROOT / "cache" / f"m3m_{ARM}"
+    runner.M3M_DIR = ROOT / "cache" / ("m3m" if ARM == "gemini" else f"m3m_{ARM}")       # its own run folders: two processes never append to one run ledger
 
 
 THIN_RECORD = re.compile(r"pre_profit: operating income <= 0 in (\d+) of the last (\d+) fiscal years")
@@ -820,8 +821,9 @@ def reusable_reading(t, pkj):
         model = json.loads((d / "manifest.json").read_text(encoding="utf-8"))["model"]["tag"]
     except (OSError, ValueError, KeyError, TypeError):
         model = None
+    # the last report's own word on the reader comes first: manifests written before 2026-12-28 name the scheduled arm where the FALLBACK arm read (swap)
     return {"run_id": an.get("run_id"), "run_dir": str(d), "status": an["status"], "support_summary": an.get("support_summary"),
-            "date": an["decision_time_utc"], "model": model, "reused": True}, None
+            "date": an["decision_time_utc"], "model": (prev.get("reading") or {}).get("model") or model, "reused": True}, None
 
 
 def gone_items(q1, pkj):
@@ -1475,10 +1477,29 @@ def read_names():
     return [t for t in names if t not in out] + sorted(published_buys() - set(names) - set(Q.book_paths.operator_excluded()))
 
 
+def avoids_waiting(names):
+    """The AVOIDs among `names` (read more than REFRESH_DAYS ago) whose refresh waits until AVOID_DAYS. Not one whose price is at or under the middle of our
+    value: the rating was made at a higher price, so it is due as before. Nor one whose last read failed and is to be tried again. What cannot be read waits for nothing."""
+    if not names or not OVERLAY.exists():
+        return set()
+    try:
+        rows, prices = json.loads(OVERLAY.read_text(encoding="utf-8"))["tickers"], Q.screener_prices()
+    except Exception as e:  # noqa: BLE001  no verified screener run
+        log(f"AVOIDs unreadable: {type(e).__name__}: {str(e)[:120]}")
+        return set()
+    out = set()
+    for t in names:
+        r, price = rows.get(t) or {}, prices.get(t)
+        if r.get("verdict") == "AVOID" and price is not None and r.get("value_base") is not None and price > r["value_base"]:
+            if not json.loads((ONDEMAND / f"{t}.json").read_text(encoding="utf-8")).get("retry"):
+                out.add(t)
+    return out
+
+
 def next_name():
     """(ticker, source, from_queue) claimed for this arm, or None: a queued request first (oldest first; from_queue True), then a name with
     a new filing (from_queue "filing", source its reason; an entry whose name was analysed since it was queued is dropped), then the next
-    due name of read_names (30 days old, or valued on a method version that is no longer current): gemini from the top of the list, any other arm from the bottom.
+    due name of read_names (30 days old, an AVOID 90 days (avoids_waiting), or valued on a method version that is no longer current): gemini from the top of the list, any other arm from the bottom.
     STALE_ONLY: the method-stale names only (ASK_AGAIN_ARM: the ask_again names only), those published as BUY first; requests, filings and list refreshes are left to the other workers.
     The everyday worker takes the method-stale names only on the days they are its arm's (leaves_stale_names)."""
     if STALE_ONLY:
@@ -1503,18 +1524,22 @@ def next_name():
     cutoff = (datetime.now(timezone.utc) - timedelta(days=REFRESH_DAYS)).isoformat()
     seen = last_analysed()
     names = read_names()
+    slow = (datetime.now(timezone.utc) - timedelta(days=AVOID_DAYS)).isoformat()
+    waiting = avoids_waiting([t for t in names if slow <= seen.get(t, "") < cutoff])
+    if ARM == "helium":                         # reading for Sonnet (FALLBACK): the 30-day refresh of a BUY waits for Sonnet, a BUY of Helium alone does not enter the limits book
+        waiting |= published_buys()
     stale = set() if leaves_stale_names() else method_stale() - resting() - not_read()
     for t in names if ARM in TOP_ARMS else reversed(names):
         if t in stale and claim(t):
             return t, "method_changed", False
-        if seen.get(t, "") < cutoff and claim(t):
+        if seen.get(t, "") < cutoff and t not in waiting and claim(t):
             return t, "list", False
     for t in sorted(stale - set(names) - set(Q.book_paths.operator_excluded())):      # a name read on request is re-valued too; the list's names first
         if claim(t):
             return t, "method_changed", False
     if ARM == "gemini" and list_refreshes_today() < -(-len(names) // REFRESH_DAYS):
         early = (datetime.now(timezone.utc) - timedelta(days=EARLY_MIN_DAYS)).isoformat()
-        for t in sorted((t for t in names if seen.get(t, "") < early), key=lambda t: seen[t]):
+        for t in sorted((t for t in names if seen.get(t, "") < early and t not in waiting), key=lambda t: seen[t]):
             if claim(t):
                 return t, "list", False
     return None
@@ -1706,6 +1731,7 @@ def work(max_names, do_publish):
             if handed_over(home):
                 log(f"the everyday work goes to {daily_arm()} from today")
                 break
+            swap()                                  # the arm chosen for this name reads it and is named in its records
             nxt = next_name()
             if nxt is None:
                 log("nothing to analyse")

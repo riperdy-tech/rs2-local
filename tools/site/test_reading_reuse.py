@@ -142,3 +142,10 @@ def test_an_older_question_no_answer_a_new_filing_or_a_fresh_read_asks_again(tmp
     asked, seeds = _lost(tmp_path, monkeypatch, record, **kw)
     assert G.analyze("TEST", source) == "ok"
     assert asked == [1] and seeds == [1000, 3000] and written(tmp_path)["loss_record"]["cause"] == "one_off_charges"
+
+
+def test_the_reader_named_by_the_last_report_is_kept_over_the_manifests(tmp_path, monkeypatch):
+    run = f"cache/m3m_sonnet/runs/TEST_{G.runner.t_compact(T_OLD)}_abc_1"
+    arrange(tmp_path, monkeypatch, prev={"reading": {"run_dir": run, "date": T_OLD, "model": "gemini-helium-medium via agy"}})
+    G.analyze("TEST", "method_changed")
+    assert written(tmp_path)["reading"]["model"] == "gemini-helium-medium via agy"
