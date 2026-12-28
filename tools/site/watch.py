@@ -37,6 +37,7 @@ CLOSURE_DAYS = 40
 SITE_BUILD = timedelta(hours=1)
 COUNTRY_DAYS = 230              # editions are of January and July and come out some weeks later
 MRI_QUIET = timedelta(hours=26)
+DOOR4_LATE = timedelta(days=10)
 
 
 def _age(iso, now):
@@ -119,6 +120,16 @@ def country_premium(now, main):
     return None if old <= COUNTRY_DAYS else f"The country premium table is of {doc['asof']}: Damodaran's newer edition has not been read."
 
 
+def door4_list(now, f=None):
+    """The weekly list of cheap stocks for the screener's door 4 (stocks-workspace scripts/second_list.py door4); after 21 days the screener takes no new name from it."""
+    f = f or alerts.ROOT / "cache" / "door4" / "candidates.json"
+    d = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    if not d.get("asof"):
+        return "The screener's fourth door has no candidate list: it takes no new stock."
+    old = _age(d["asof"], now)
+    return None if old < DOOR4_LATE else f"The candidate list of the screener's fourth door is {old.days} days old: its weekly run has not finished."
+
+
 def mri(now, outputs):
     """(problem of the run itself or None, {mri:<code>:<subject>: (severity, problem)})."""
     f = outputs / "health_watch.json"
@@ -146,6 +157,7 @@ def look(now=None, main=None, outputs=None, gh=None, notify=None):
     for key, part, kw in (("site_build", lambda: site_build(now, gh), {}),
                           ("control_agent", lambda: control_agent(now, main), {}),
                           ("telegram_bot", lambda: telegram_bot(now, main), {}),
+                          ("door4_list", lambda: door4_list(now), {"every": timedelta(days=7)}),
                           ("closure", lambda: closure(now, main), {"every": timedelta(days=7)}),
                           ("market_premium", lambda: market_premium(now, main), {"every": timedelta(days=7)}),
                           ("country_premium", lambda: country_premium(now, main), {"every": timedelta(days=7)})):

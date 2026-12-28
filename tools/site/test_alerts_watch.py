@@ -81,3 +81,14 @@ def test_the_hourly_look_runs_once_an_hour_and_never_raises(tmp_path, monkeypatc
     watch.hourly(T0 + timedelta(minutes=59))
     watch.hourly(T0 + timedelta(hours=1))
     assert looks == [T0, T0 + timedelta(hours=1)]
+
+
+def test_a_missing_or_late_list_for_the_fourth_door_is_told(tmp_path):
+    now, f = datetime(2027, 1, 20, tzinfo=timezone.utc), tmp_path / "candidates.json"
+    assert "no candidate list" in watch.door4_list(now, f)
+    f.write_text(json.dumps({"checked": {}}), encoding="utf-8")          # a first run that never finished
+    assert "no candidate list" in watch.door4_list(now, f)
+    f.write_text(json.dumps({"asof": "2027-01-11T00:00:00Z"}), encoding="utf-8")
+    assert watch.door4_list(now, f) is None
+    f.write_text(json.dumps({"asof": "2027-01-09T00:00:00Z"}), encoding="utf-8")
+    assert "11 days old" in watch.door4_list(now, f)
