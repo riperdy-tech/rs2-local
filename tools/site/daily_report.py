@@ -122,7 +122,8 @@ def runner_lines(tasks, now, env, waiting=0):
         shared = shared or arm == G.stale_arm(today)
         last = dict(G.DAILY_ARMS)[arm]
         after = G.daily_arm((datetime.fromisoformat(last) + timedelta(days=1)).date().isoformat()) if last else None
-        daily.insert(0, ARM_NAMES[arm] + (f" (until {last[5:]}, then {ARM_NAMES[after]})" if last else ""))
+        spent = G.FALLBACK.get(arm)                             # who reads while the arm's allowance is spent
+        daily.insert(0, ARM_NAMES[arm] + (f" (until {last[5:]}, then {ARM_NAMES[after]})" if last else "") + (f", {ARM_NAMES[spent]} while its allowance is spent" if spent else ""))
     stale = [ARM_NAMES[a] for t, a in STALE_TASKS.items() if t in on]
     cloud = env.get("NEWS_CLOUD", "").strip().lower()
     news = "Qwen (local)" + {"off": "", "sonnet": ", then Sonnet", "gemini": ", then Gemini"}.get(cloud, ", then Gemini or Sonnet")

@@ -194,8 +194,9 @@ def leaves_stale_names():
     return DAILY and ARM != stale_arm()
 
 
-FALLBACK = {"gemini": "sonnet"}     # operator 2026-11-19: a name the Gemini worker cannot take because Gemini's allowance is under its floor goes to
-#                                     Claude Sonnet (same messages, same checks; the report records the model). Sonnet under its own floor: wait, as before
+# Who reads a name when an arm's allowance is under its floor (same messages, same checks; the report records the model). Operator 2026-11-19: Gemini's go to
+# Claude Sonnet; operator 2026-12-27, "Use gemini while claude is spent": Sonnet's go to Gemini Helium. Both under their floors: wait
+FALLBACK = {"gemini": "sonnet", "sonnet": "helium"}
 
 
 # Operator 2026-11-28: half of the Claude weekly allowance may go to the news re-reads, so that ten a day can be read.

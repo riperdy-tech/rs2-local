@@ -589,7 +589,7 @@ def test_pending_offer_reads_the_supported_pending_acquisition_of_the_company(tm
 
 
 def test_a_name_goes_to_the_fallback_arm_only_when_the_home_allowance_is_low_and_the_fallbacks_is_not(monkeypatch):
-    left = {"gemini": 0.5, "sonnet": 0.5}
+    left = {"gemini": 0.5, "sonnet": 0.5, "helium": 0.5, "glm": 0.0}
     monkeypatch.setattr(G, "meter", lambda: {k: (left[G.ARM], None) for k in G.FLOORS})
     monkeypatch.setattr(G, "log", lambda msg: None)
     try:
@@ -600,7 +600,10 @@ def test_a_name_goes_to_the_fallback_arm_only_when_the_home_allowance_is_low_and
         assert G.choose_arm("gemini") == "gemini" and G.ARM == "gemini" and G.LOCK.name == "worker.lock"      # both low: wait at home
         left["gemini"] = 0.5
         assert G.choose_arm("gemini") == "gemini"
-        assert G.choose_arm("sonnet") == "sonnet"                 # an arm with no fallback stays itself
+        assert G.choose_arm("sonnet") == "helium" and G.ARM == "helium" and G.GEM_MODEL == G.ARMS["helium"]["model"]      # Claude spent: Gemini reads (2026-12-27)
+        left["sonnet"] = 0.5
+        assert G.choose_arm("sonnet") == "sonnet"
+        assert G.choose_arm("glm") == "glm"                       # an arm with no fallback stays itself
     finally:
         G.set_arm("gemini")
 
