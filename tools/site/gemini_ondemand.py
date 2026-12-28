@@ -1579,9 +1579,10 @@ def decision_time(rep):
     return (rep.get("based_on") or {}).get("decision_time") or rep["date"]
 
 
-def triggering_filing(subs, since, now):
+def triggering_filing(subs, since, now, results=lambda row: False):
     """(form, accession) of the newest filing on a submissions list (bytes) that became effective after `since` and by `now` and re-values
-    the name, or None: a 10-Q, 10-K, 20-F or 40-F; a 6-K that is an interim report (P._six_k_periodic); an 8-K with item 2.02 (results) or
+    the name, or None: a 10-Q, 10-K, 20-F or 40-F; a 6-K that is an interim report (P._six_k_periodic), or one dated its own filing day whose
+    text `results(row)` finds to be results (2026-12-29: 25 of 44 foreign filers date theirs so); an 8-K with item 2.02 (results) or
     2.01 (a purchase or sale of a business completed, 2026-12-26: its price leaves the value with the business in it). Effective
     is the packet's own rule (P.effective_at): a filing accepted before `since` but effective after it was left out of that packet. One
     not yet effective at `now` cannot be in a packet yet and is taken at the check after it is."""
@@ -1590,9 +1591,10 @@ def triggering_filing(subs, since, now):
         if r["accepted"] is None or not since < r["effective"] <= now:
             continue
         f = r["form"]
-        if f in P.PERIODIC_FORMS or (f == "6-K" and P._six_k_periodic(r)) or (f == "8-K" and (P._has_item_202(r["items"]) or "2.01" in (r["items"] or ""))):
-            if best is None or (r["effective"], r["accession"]) > (best["effective"], best["accession"]):
-                best = r
+        if best is not None and (r["effective"], r["accession"]) <= (best["effective"], best["accession"]):
+            continue
+        if f in P.PERIODIC_FORMS or (f == "6-K" and (P._six_k_periodic(r) or results(r))) or (f == "8-K" and (P._has_item_202(r["items"]) or "2.01" in (r["items"] or ""))):
+            best = r
     if best is None:
         return None
     deal = best["form"] == "8-K" and not P._has_item_202(best["items"])
@@ -1654,7 +1656,8 @@ def check_filings(get=None, now=None, names=None, ciks=None):
         try:
             if not ciks.get(t):
                 raise ValueError("no CIK in cik_map.json")
-            hit = triggering_filing(get(f"https://data.sec.gov/submissions/CIK{ciks[t]}.json"), _dt(decision_time(reps[t])), now)
+            hit = triggering_filing(get(f"https://data.sec.gov/submissions/CIK{ciks[t]}.json"), _dt(decision_time(reps[t])), now,
+                                    results=lambda r, cik=ciks[t]: P.six_k_results_text(cik, r, get) is not None)
             out["checked"] += 1
         except Exception as e:  # noqa: BLE001
             out["errors"].append(t)

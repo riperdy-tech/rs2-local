@@ -247,7 +247,7 @@ def test_full_build_order_kinds_and_sections(world):
     assert pk["screener"]["commit"] == world["commit"]
     assert pk["screener"]["verified_row"] == {"run_id": "r-ok", "verdict": "PASS", "pair": "PASS", "output_commit": world["commit"],
                                               "run_updated_at": RUN_UPDATED}          # ruling 5.1: the row as found
-    assert pk["builder_version"] == "m3m.packet.builder.v12" and pk["regime"] == "verified" and "cik_source" not in pk
+    assert pk["builder_version"] == "m3m.packet.builder.v13" and pk["regime"] == "verified" and "cik_source" not in pk
     assert pk["screener"]["stocks_blob_sha"] == git(world["repo"], "rev-parse", f"HEAD:{packet.STOCKS_PATH}")
     assert pk["screener"]["factor_blob_sha"] == git(world["repo"], "rev-parse", f"HEAD:{packet.FACTOR_PATH}")
     assert "Total assets | 84,464 | 76,926" in by["F1"]["text"]                       # the real R4 report, flattened
@@ -1074,7 +1074,7 @@ def test_an_archival_packet_needs_no_verified_record_and_records_the_regime(worl
     pk = build_a(world)
     v = build(world)
     sh = pk["screener"]
-    assert pk["regime"] == ARCH and v["regime"] == "verified" and pk["builder_version"] == "m3m.packet.builder.v12"
+    assert pk["regime"] == ARCH and v["regime"] == "verified" and pk["builder_version"] == "m3m.packet.builder.v13"
     assert pk["cik_source"] == "cik_map" and pk["cik"] == CIK
     assert sh["regime"] == ARCH and sh["screener_commit_verified"] is False and sh["verified_row"] is None
     assert sh["commit_time_utc"] == "2026-10-01T00:00:00Z" and sh["commit"] == world["commit"]
@@ -1243,7 +1243,7 @@ def gc_store(w, name, tenk=None, tenq=None):
 
 
 def test_builder_v6_constants():
-    assert packet.BUILDER_VERSION == "m3m.packet.builder.v12" and packet.GC_CAP == 6_000 and packet.OTHER_8K_CAP == 4_000
+    assert packet.BUILDER_VERSION == "m3m.packet.builder.v13" and packet.GC_CAP == 6_000 and packet.OTHER_8K_CAP == 4_000
 
 
 def test_the_going_concern_note_follows_the_sections_of_its_filing_with_a_paragraph_each_side(world):
@@ -1449,6 +1449,49 @@ def test_builder_v8_six_k_interim_by_the_period_of_report_gap():
     assert packet.SIX_K_FORMS == ("6-K", "6-K/A") and packet.MAX_SIX_K == 4 and packet.SIX_K_PERIODIC_DAYS == 7
 
 
+def _quarter(word="third", end="September 30, 2026", n=24):
+    return f"Test Co reports {word} quarter 2026 results. " + f"Revenue for the {word} quarter ended {end} was $1,234,567 and net income $98,765. " * n
+
+
+def test_builder_v13_tells_results_from_an_event_notice():
+    """v13 (2026-12-29): 25 of 44 foreign filers date their results the day they file them; the text says which they are."""
+    assert packet.is_results(_quarter()) and packet.is_results(_quarter("first fiscal", "August 31, 2026"))
+    assert packet.is_results("Interim report for the nine-month period ended 30 September 2026. " + "In the third quarter volumes rose in most markets and costs fell. " * 30)      # few figures: its opening says so
+    short = "Results for the first half of the fiscal year. " + "In the half-year income grew. " * 12
+    assert packet.is_results(short + "Income statement and balance sheet follow.") and not packet.is_results(short)
+    day = "Capital markets day. " + "Growth since the first quarter of 2026 supports the targets set for the years ahead by the board. " * 30
+    assert not packet.is_results(day)                                               # names a quarter often, holds few figures, opens as no report
+    assert not packet.is_results("Invitation to the Q3 2026 results webcast. " + "Dial in on Thursday. " * 200)
+    assert not packet.is_results("")
+
+
+def test_builder_v13_reads_the_month_end_a_report_is_for():
+    acc = datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc)
+    assert packet.results_period(_quarter() + "At December 31, 2025 and December 31, 2025 cash was $5.", acc) == "2026-09-30"      # the newest within 200 days
+    assert packet.results_period("for the period ended 30 September 2026 and as of 30 September 2026", acc) == "2026-09-30"
+    assert packet.results_period("as of Aug. 31, 2026, and for the quarter ended Aug. 31, 2026", acc) == "2026-08-31"
+    assert packet.results_period("ended September 30, 2026, paid on October 31, 2026", acc) is None                              # each named once
+    assert packet.results_period("on November 15, 2026 and November 15, 2026", acc) is None                                      # no month end
+
+
+def test_builder_v13_newest_results_of_a_foreign_filer(monkeypatch):
+    def row(acc, day, form="6-K", period=None):
+        at = datetime(2026, *day, 12, 0, tzinfo=timezone.utc)
+        return {"accession": acc, "form": form, "accepted": at, "effective": at, "earliest": at, "accepted_raw": at.isoformat(), "report_date": period or at.date().isoformat(), "items": ""}
+    texts = {"notice": "A new ship was ordered. " * 50, "release": _quarter(), "report": _quarter(n=40) + " Balance sheet. Cash flow statement. Statement of income.",
+             "august": _quarter("second", "June 30, 2026")}
+    opened = []
+    monkeypatch.setattr(packet, "_six_k", lambda cik, r, fetch, notes, kind, cap, flag=False: opened.append(r["accession"]) or [{"text": texts[r["accession"]]}])
+    rows = [row("notice", (11, 20)), row("release", (11, 17)), row("report", (11, 17)), row("august", (8, 18)), row("old", (5, 5))]
+    T_ = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    found = packet._newest_results("1", rows, datetime(2026, 6, 1, tzinfo=timezone.utc), T_, None)
+    assert (found[0]["accession"], found[1]) == ("report", "2026-09-30") and "old" not in opened      # the fuller of the day's two; none before the annual report
+    texts["report"] = texts["report"].replace("September 30, 2026", "the period")                             # it names no date: the release of the same day does
+    assert packet._newest_results("1", rows, None, T_, None)[1] == "2026-09-30"
+    assert packet._newest_results("1", rows, datetime(2026, 11, 18, tzinfo=timezone.utc), T_, None) is None
+    assert packet._newest_results("1", rows, None, datetime(2026, 8, 20, tzinfo=timezone.utc), None)[1] == "2026-06-30"      # as of August
+
+
 def build_s(w, ticker="TEST", T=T, s0_row=None, cik=CIK, **kw):
     row = s0_row if s0_row is not None else {"symbol": ticker, "name": "Test Corp", "sector": "Technology", "industry": "Software",
                                                "country": "US", "price": 12.5, "marketCap": 1.25e9, "Last_Updated": "2026-10-28"}
@@ -1459,7 +1502,7 @@ def test_builder_v9_sec_only_packet_has_the_same_sec_evidence_and_its_own_s0(wor
     """K2 v0.2 ruling 2: archival_sec_only_v1 reads no screener commit; its S0 is the caller's row, told as no screener record; every
     SEC slot is identical to the verified regime's build over the same store."""
     pk, v = build_s(world), build(world)
-    assert pk["regime"] == packet.REGIME_SEC_ONLY and pk["builder_version"] == "m3m.packet.builder.v12" and pk["cik_source"] == "argument"
+    assert pk["regime"] == packet.REGIME_SEC_ONLY and pk["builder_version"] == "m3m.packet.builder.v13" and pk["cik_source"] == "argument"
     sh = pk["screener"]
     assert sh["commit"] is None and sh["s0_source"] == "sec_and_price_at_T" and sh["verified_row"] is None and len(sh["s0_row_sha256"]) == 64
     s0 = pk["evidence"][0]

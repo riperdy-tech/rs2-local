@@ -40,6 +40,18 @@ def test_a_six_k_triggers_only_as_an_interim_report():
     assert P.SIX_K_PERIODIC_DAYS == 7
 
 
+def test_a_six_k_dated_its_own_filing_day_triggers_where_its_text_is_results():
+    """2026-12-29: 25 of 44 foreign filers dated their results the day they filed them, and none of these asked for a re-read."""
+    notice, results = ("A-7", "6-K", "2026-11-09T14:00:00.000Z", "2026-11-09", ""), ("A-6", "6-K", "2026-11-05T14:00:00.000Z", "2026-11-05", "")
+    asked = []
+    look = lambda r: asked.append(r["accession"]) or r["accession"] == "A-6"                                 # noqa: E731
+    assert G.triggering_filing(subs(notice, results), DECISION, NOW, look) == ("6-K", "A-6") and asked == ["A-7", "A-6"]
+    assert G.triggering_filing(subs(notice), DECISION, NOW, look) is None
+    asked.clear()
+    assert G.triggering_filing(subs(("A-9", "20-F", "2026-11-12T14:00:00.000Z", "2026-09-30", ""), results), DECISION, NOW, look) == ("20-F", "A-9")
+    assert asked == []                                                                                       # one older than the filing found is not opened
+
+
 def test_an_eight_k_triggers_only_with_item_2_02():
     assert hit(("A-8", "8-K", "2026-11-05T14:00:00.000Z", "2026-11-05", "2.02,9.01")) == ("8-K", "A-8")
     assert hit(("A-8", "8-K", "2026-11-05T14:00:00.000Z", "2026-11-05", "8.01,9.01")) is None
@@ -164,6 +176,20 @@ def test_check_filings_queues_stale_names_only_and_survives_a_failed_read(site):
     assert reasons == {"A": "new_filing:10-Q:N-1", "D": "new_filing:8-K:N-4"}
     again = G.check_filings(get=get, now=NOW, ciks=ciks)                    # a second check adds nothing: one entry per name
     assert again["queued"] == [] and len(G.Q._jsonl(G.filing_queue_file())) == 2
+
+
+def test_check_filings_opens_a_foreign_filers_new_reports(site):
+    report(site, "A", "2026-08-10T20:00:00Z", {"decision_time": "2026-08-10T20:00:00Z"})
+    text = "<p>Test Co reports third quarter 2026 results</p>" + "<p>Revenue for the third quarter of 2026 was $1,234,567 against $1,111,222 in the third quarter of 2025.</p>" * 30
+    doc = f"<DOCUMENT>\n<TYPE>EX-99.1\n<SEQUENCE>1\n<FILENAME>e.htm\n<TEXT>\n{text}\n</TEXT>\n</DOCUMENT>\n".encode()
+    urls = []
+
+    def get(url):
+        urls.append(url)
+        return subs(("0000000001-26-000006", "6-K", "2026-11-05T14:00:00.000Z", "2026-11-05", "")) if "submissions" in url else doc
+    out = G.check_filings(get=get, now=NOW, ciks={"A": "0000000001"})
+    assert out["queued"] == ["A"] and out["errors"] == [] and urls[1].endswith("/0000000001-26-000006.txt")
+    assert G.Q._jsonl(G.filing_queue_file())[0]["reason"] == "new_filing:6-K:0000000001-26-000006"
 
 
 def test_a_name_without_a_cik_is_an_error_not_a_stop(site):

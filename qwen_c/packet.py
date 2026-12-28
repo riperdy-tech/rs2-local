@@ -27,7 +27,8 @@ EVIDENCE, in this fixed order (ids S0, then F1..., then P1..., sequential within
                         RELEASE_MAX_DAYS before T is not used and is annotated release_stale
   P  six_k_interim      (v8) a foreign private issuer (annual report a 20-F or 40-F): the newest eligible 6-K accepted after that
                         annual report whose period of report ends >= SIX_K_PERIODIC_DAYS before its acceptance (an interim report),
-                        its EX-99.x exhibits (the 6-K document itself when it has none) to RELEASE_CAP, as the release slot
+                        its EX-99.x exhibits (the 6-K document itself when it has none) to RELEASE_CAP, as the release slot; (v13) or a
+                        newer one that holds the results of a quarter or half-year though it is dated its own filing day (_newest_results)
   P  six_k              (v8) that issuer's other eligible 6-Ks of the OTHER_8K_DAYS before T accepted after the annual report, newest
                         first, at most MAX_SIX_K, each to OTHER_8K_CAP, as the other-8-K slot. Why (audit B 2026-11-07): such a filer
                         files no 10-Q or 8-K, so its interim results, deals and events reach the SEC only as 6-Ks; without them the
@@ -84,6 +85,7 @@ regimes); the CIK comes from the commit's cik_map.json, else from the `cik` argu
 development checkout) and is read only through git. Evidence selection, the acceptance rule, the caps and the excluded tickers are the same.
 """
 import argparse
+import calendar
 import hashlib
 import html
 import importlib.metadata
@@ -108,7 +110,8 @@ from sec_primary import _is_text_exhibit, _items_list, _split_documents, _units,
 from qwen_c import sec_store
 
 CONTRACT = "m3m.packet.v1"
-BUILDER_VERSION = "m3m.packet.builder.v12"     # v12 2026-12-27: the 8-K with the terms of a purchase or merger not yet completed (_open_deal);
+BUILDER_VERSION = "m3m.packet.builder.v13"     # v13 2026-12-29: a foreign filer's results in a 6-K dated its own filing day are its interim report;
+                                               # v12 2026-12-27: the 8-K with the terms of a purchase or merger not yet completed (_open_deal);
                                                # v11 2026-12-26: the event filings (other_8k, six_k) are never cut (_trim): 140 of 301 reads had
                                                #   lost some, the 8-K that said a sale was completed among them;
                                                # v10 2026-12-06: a 40-F's annual sections come from its exhibits (forty_f_sections);
@@ -153,6 +156,16 @@ SIX_K_PERIODIC_DAYS = 7          # v8: a 6-K whose period of report ends >= 7 da
                                  # 2026-11-07 on 1,091 6-Ks of 25 foreign private issuers since 2025: 960 at 0-6 days (event notices dated
                                  # the day they are filed), 131 at >= 20 days (interim reports), none at 7-19
 MAX_SIX_K = 4                    # the event 6-Ks, as MAX_OTHER_8K
+SIX_K_LOOK = 20                  # v13: how many 6-Ks dated their own filing day are opened to find the newest results among them
+RESULTS_READ = 60_000            # ... and how much of each is read for it
+RESULTS_PERIODS = 20             # a results report names its quarter or half-year this often and is full of figures, or its opening lines say what it is.
+RESULTS_DIGITS = 0.05            # Measured 2026-12-29 on 269 such 6-Ks of 54 foreign filers: all 44 found are results, one report of 45 is missed, and no
+RESULTS_PERIODS_SHORT = 10       # other notice is taken for one (two strategy days name a quarter 21 and 42 times, with under 5% digits)
+_MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_abbr) if m}
+_PERIOD = r"(?:(?:first|second|third|fourth|1st|2nd|3rd|4th)[- ](?:fiscal )?quarter|[1-4]Q ?'?(?:20)?2\d|Q[1-4]|(?:three|six|nine|3|6|9)[- ]months?(?: periods?)? ended|half[- ]year|first half|H[12])"
+RESULTS_PERIOD = re.compile(rf"\b{_PERIOD}\b", re.I)
+RESULTS_OPENING = re.compile(rf"\b{_PERIOD}\b.{{0,80}}\b(?:results|earnings)\b|\b(?:results|interim report)\b.{{0,80}}\b(?:{_PERIOD}|(?:three|six|nine)[- ]month)\b", re.I)
+STATEMENT_NAMES = re.compile(r"(?:balance sheets?|cash flows?|income statements?|statements? of (?:\w+ ){0,3}(?:operations|income|profit|earnings|loss|financial position))", re.I)
 TOC_MIN_CHARS = 1_500
 SHORT_MIN_CHARS = 100            # a short section kept only as the last of two or more headings (find_section); an amendment's heading
 MIN_TRIMMED = 600
@@ -885,7 +898,7 @@ def _release(cik, row, fetch, notes, cap=RELEASE_CAP, flag_truncated=False):
 
 def _six_k(cik, row, fetch, notes, kind, cap, flag_truncated=False):
     """A six_k_interim or six_k item (v8): a 6-K's EX-99.x exhibits (_release_docs order), else the 6-K document itself, read as one
-    document to `cap` by sec_primary.select_text. Nothing is chosen by content: the interim slot by the period-of-report gap, the
+    document to `cap` by sec_primary.select_text. The interim slot is chosen by the period-of-report gap or by _newest_results (v13), the
     event slots by date. A filing with no readable text is annotated six_k_text_not_found."""
     url = f"{_base(cik, row['accession'])}/{row['accession']}.txt"
     raw = _submission(fetch, url, row, notes, kind)
@@ -910,6 +923,57 @@ def _six_k_periodic(row):
         return (row["accepted"].date() - date.fromisoformat(row["report_date"])).days >= SIX_K_PERIODIC_DAYS
     except (TypeError, ValueError, AttributeError):
         return False
+
+
+def is_results(text):
+    """v13: whether a 6-K's text is a company's results for a quarter or half-year: it names the period often, and it is full of figures or
+    its opening lines say so; a short one names it less often and names its statements. A foreign filer may date such a filing the day it is
+    filed (25 of 44 did), as it dates an event notice."""
+    n = len(RESULTS_PERIOD.findall(text))
+    if n >= RESULTS_PERIODS and sum(c.isdigit() for c in text) >= RESULTS_DIGITS * len(text):
+        return True
+    return RESULTS_OPENING.search(re.sub(r"\s+", " ", text[:3_000])) is not None and (n >= RESULTS_PERIODS or n >= RESULTS_PERIODS_SHORT and _statement_kinds(text) >= 2)
+
+
+def _statement_kinds(text):
+    """How many different financial statements a text names."""
+    return len({re.sub(r"\W+", " ", m.lower())[-12:] for m in STATEMENT_NAMES.findall(text)})
+
+
+def results_period(text, accepted):
+    """The month end a results report is for (YYYY-MM-DD): of the month ends 7 to 200 days before its acceptance the newest that the text names at least
+    twice, else None. Such a filing's own period of report is its filing day."""
+    seen = {}
+    for m, d, y in [(m, d, y) for m, d, y in re.findall(r"\b([A-Z][a-z]{2,8})\.? (\d{1,2}),? (20\d\d)\b", text)] + [(m, d, y) for d, m, y in re.findall(r"\b(\d{1,2}) ([A-Z][a-z]{2,8})\.?,? (20\d\d)\b", text)]:
+        k = _MONTHS.get(m[:3].lower())
+        if k and int(d) == calendar.monthrange(int(y), k)[1]:
+            seen[date(int(y), k, int(d))] = seen.get(date(int(y), k, int(d)), 0) + 1
+    ends = [e for e, n in seen.items() if n >= 2 and SIX_K_PERIODIC_DAYS <= (accepted.date() - e).days <= 200]
+    return max(ends).isoformat() if ends else None
+
+
+def six_k_results_text(cik, row, fetch):
+    """v13: the text of a 6-K that holds results (is_results), else None."""
+    text = "\n".join(e["text"] for e in _six_k(cik, row, fetch, [], "six_k_interim", RESULTS_READ))
+    return text if is_results(text) else None
+
+
+def _newest_results(cik, rows, since, T, fetch):
+    """v13: (row, period end) of the newest eligible 6-K accepted after `since` (all where None) that is dated its own filing day and holds results
+    (is_results), or None. Of several of one day (a release and the report itself) the one with the most kinds of statement, then the longest; the
+    period end is its own, or another's of that day where it names none."""
+    best, end = None, None
+    for r in _pick(rows, lambda r: r["form"] in SIX_K_FORMS and not _six_k_periodic(r) and (since is None or r["accepted"] is None or r["accepted"] > since),
+                   "six_k_interim", T, [], [], limit=SIX_K_LOOK):
+        if best and r["accepted"].date() != best[1]["accepted"].date():
+            break
+        text = six_k_results_text(cik, r, fetch)
+        if text:
+            rank, own = (_statement_kinds(text), len(text)), results_period(text, r["accepted"])
+            end = end or own
+            if best is None or rank > best[0]:
+                best = (rank, r, own)
+    return best and (best[1], best[2] or end)
 
 
 def _item_head(items):
@@ -1263,6 +1327,9 @@ def _core(ticker, T, commit_full, repo, fetch, verified, regime=REGIME_VERIFIED,
     if annual and annual[0]["form"] in ("20-F", "40-F"):                   # v8: a foreign private issuer's interim filings
         later = lambda r: r["form"] in SIX_K_FORMS and (r["accepted"] is None or r["accepted"] > after)
         interim = _pick(rows, lambda r: later(r) and _six_k_periodic(r), "six_k_interim", T, excluded, notes)
+        newer = _newest_results(cik, rows, interim[0]["accepted"] if interim else after, T, fetch)
+        if newer:                                                          # v13: its period is the month end it reports, not its filing day
+            interim = [dict(newer[0], report_date=newer[1] or newer[0]["report_date"])]
         if interim:
             items += _six_k(cik, interim[0], fetch, notes, "six_k_interim", release_cap, flag_cut)
         else:
