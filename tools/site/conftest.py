@@ -20,6 +20,14 @@ def _quiet_alerts(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_door_3(monkeypatch, request):
+    """No test reads the live screener list: no name is Door 3's alone unless the test says so."""
+    import qwen_ondemand
+    if request.node.get_closest_marker("door3") is None:
+        monkeypatch.setattr(qwen_ondemand, "door3_only", set)
+
+
+@pytest.fixture(autouse=True)
 def _countries_on_file(monkeypatch, request):
     """No test asks where a company sells unless its marker `country` says so."""
     if request.node.get_closest_marker("country") is None:
@@ -49,5 +57,6 @@ def _v39_steps_apart(tmp_path, monkeypatch, request):
 def pytest_configure(config):
     config.addinivalue_line("markers", "net_cash: the test runs decided_value.net_cash itself")
     config.addinivalue_line("markers", "tracked: the test runs tracked.value with its refinancing and its tax path")
+    config.addinivalue_line("markers", "door3: the test runs qwen_ondemand.door3_only itself")
     config.addinivalue_line("markers", "country: the test runs country.of and countries.ensure themselves")
     config.addinivalue_line("markers", "dividends: the test runs distributions.paid_since or split_units itself")

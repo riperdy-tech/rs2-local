@@ -208,8 +208,9 @@ def today_utc(now=None):
 
 # ---------------------------------------------------------------- the stocks and their points
 def reports():
-    """{ticker: report} of the stocks whose analysis ran and named at least one point; operator-excluded names are never watched."""
-    excluded = set(Q.book_paths.operator_excluded())
+    """{ticker: report} of the stocks whose analysis ran and named at least one point; operator-excluded names are never watched, nor are the names the AI
+    no longer reads (G.not_read)."""
+    excluded = set(Q.book_paths.operator_excluded()) | G.not_read()
     out = {}
     for p in sorted(G.ONDEMAND.glob("*.json")) if G.ONDEMAND.exists() else []:
         d = _read(p)

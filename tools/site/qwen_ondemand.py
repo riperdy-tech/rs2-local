@@ -281,11 +281,21 @@ def report(t, source, T, q1, n, results, commit, interest_override=None):
     return rep
 
 
+def screener_rows():
+    """{ticker: row} of factor_scores.json at the verified commit the packets use."""
+    commit, _ = verified_commit()
+    return json.loads(subprocess.run(["git", "-C", str(book_paths.screener_repo()), "show", f"{commit}:public/data/factor_scores.json"],
+                                     capture_output=True, check=True).stdout.decode("utf-8"))["tickers"]
+
+
+def door3_only():
+    """The names that no door but Door 3 (the strongest price rise) lists. A row's other tags (HYSTERESIS_RETAINED, GLOBAL_WILDCARD) are not doors."""
+    return {t for t, r in screener_rows().items() if [d for d in r.get("fct_nominated_doors") or [] if d.startswith("DOOR_")] == ["DOOR_3_TREND_LEADER"]}
+
+
 def list_names():
     """research_now then watchlist, each by screener rank, from factor_scores.json at the verified commit the packets use."""
-    commit, _ = verified_commit()
-    d = json.loads(subprocess.run(["git", "-C", str(book_paths.screener_repo()), "show", f"{commit}:public/data/factor_scores.json"],
-                                  capture_output=True, check=True).stdout.decode("utf-8"))["tickers"]
+    d = screener_rows()
     excluded = set(book_paths.operator_excluded())
     order = {"research_now": 0, "watchlist": 1}
     rows = [(order[r["fct_band"]], r.get("fct_rank") or 10 ** 6, t) for t, r in d.items() if r.get("fct_band") in order and t not in excluded]

@@ -1157,9 +1157,11 @@ def site_stem(t):
 
 
 def fill_state(have):
-    """(names on the list, how many of them have a report), or (None, None) when the list cannot be read."""
+    """(names on the list, how many of them have a report), or (None, None) when the list cannot be read. The names the AI does not read (not_read) count
+    on neither side: one that was never read must not keep the fill from being complete."""
     try:
-        names = Q.list_names()
+        names, out = Q.list_names(), not_read()
+        names = [t for t in names if t not in out]
     except Exception as e:  # noqa: BLE001  no verified screener run: the fill is then not called complete
         print(f"list unreadable: {type(e).__name__}: {str(e)[:120]}", flush=True)
         return None, None
@@ -1455,14 +1457,32 @@ def published_buys():
     return {t for t, r in tickers.items() if r.get("verdict") == "BUY"}
 
 
+def not_read():
+    """The names only Door 3 lists (the strongest price rise): the AI does not read them again (operator 2026-12-28, "Then dont read it": of 15 with a verdict
+    none was a BUY). Not left out: a published BUY, which the AI book holds, and a request. A list that cannot be read leaves nobody out."""
+    try:
+        return Q.door3_only() - published_buys()
+    except Exception as e:  # noqa: BLE001  no verified screener run
+        log(f"door 3 names unreadable: {type(e).__name__}: {str(e)[:120]}")
+        return set()
+
+
+def read_names():
+    """The names the everyday work keeps current (new filings, the 30-day refresh): the list in its order without not_read(), then the published BUYs that are
+    not on it. The AI book holds every BUY; until 2026-12-28 a held stock that had left the list, or never was on it, was read again only for a serious
+    warning of the news watch, not for its new quarterly report (22 of 49)."""
+    names, out = Q.list_names(), not_read()
+    return [t for t in names if t not in out] + sorted(published_buys() - set(names) - set(Q.book_paths.operator_excluded()))
+
+
 def next_name():
     """(ticker, source, from_queue) claimed for this arm, or None: a queued request first (oldest first; from_queue True), then a name with
     a new filing (from_queue "filing", source its reason; an entry whose name was analysed since it was queued is dropped), then the next
-    due list name (30 days old, or valued on a method version that is no longer current): gemini from the top of the list, any other arm from the bottom.
+    due name of read_names (30 days old, or valued on a method version that is no longer current): gemini from the top of the list, any other arm from the bottom.
     STALE_ONLY: the method-stale names only (ASK_AGAIN_ARM: the ask_again names only), those published as BUY first; requests, filings and list refreshes are left to the other workers.
     The everyday worker takes the method-stale names only on the days they are its arm's (leaves_stale_names)."""
     if STALE_ONLY:
-        names, stale = Q.list_names(), (ask_again() if ARM == ASK_AGAIN_ARM else method_stale() - ask_again()) - resting() - LEFT
+        names, stale = Q.list_names(), (ask_again() if ARM == ASK_AGAIN_ARM else method_stale() - ask_again()) - resting() - LEFT - (set() if NO_CALLS else not_read())
         due = [t for t in (names if ARM in TOP_ARMS else reversed(names)) if t in stale] + sorted(stale - set(names) - set(Q.book_paths.operator_excluded()))
         buys = published_buys()
         for t in sorted(due, key=lambda t: t not in buys):         # the AI book trades on the BUY names: their corrections first (2026-12-22)
@@ -1482,8 +1502,8 @@ def next_name():
             return q["ticker"], q["reason"], "filing"
     cutoff = (datetime.now(timezone.utc) - timedelta(days=REFRESH_DAYS)).isoformat()
     seen = last_analysed()
-    names = Q.list_names()
-    stale = set() if leaves_stale_names() else method_stale() - resting()
+    names = read_names()
+    stale = set() if leaves_stale_names() else method_stale() - resting() - not_read()
     for t in names if ARM in TOP_ARMS else reversed(names):
         if t in stale and claim(t):
             return t, "method_changed", False
@@ -1592,12 +1612,12 @@ def _ciks(names):
 
 
 def check_filings(get=None, now=None, names=None, ciks=None):
-    """Reads the SEC submissions list of every list name that has a report (valued or refused) and queues each name with a filing newer
+    """Reads the SEC submissions list of every name of read_names that has a report (valued or refused) and queues each name with a filing newer
     than its report (triggering_filing). `get(url)` defaults to sec_store online. Returns {checked, stale, queued, errors}; a name whose
     list cannot be read is an error, logged, never a reason to stop."""
     get = get or (lambda url: sec_store.get(url, online=True))
     now = now or datetime.now(timezone.utc)
-    names = Q.list_names() if names is None else names
+    names = read_names() if names is None else names
     reps = {}
     for p in ONDEMAND.glob("*.json") if ONDEMAND.exists() else []:
         d = json.loads(p.read_text(encoding="utf-8"))
