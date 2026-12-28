@@ -125,17 +125,31 @@ def test_news_gives_the_counts_the_readers_and_the_serious_warnings_of_the_day_h
     assert R.news_lines(NOW, logs(tmp_path)["news_log"], rows, tmp_path / "checks", set()) == ["\U0001F4F0 News: no check ran today"]
 
 
-def test_re_reads_count_the_day_by_why_the_queues_and_the_verdict_changes():
-    now_ov = {"AAA": {"date": "2026-11-28T01:00:00Z", "source": "news warning (news:x)", "verdict": "WATCH"},
-              "BBB": {"date": "2026-11-27T20:00:00Z", "source": "screener list refresh", "verdict": "BUY"},
-              "CCC": {"date": "2026-11-27T04:00:00Z", "source": "new filing (x)", "verdict": "AVOID"},
+def test_re_reads_count_the_day_by_why_the_queues_and_the_label_changes():
+    now_ov = {"AAA": {"date": "2026-11-28T01:00:00Z", "source": "news warning (news:x)", "verdict": "WATCH", "valued": True, "value_base": 116.0},
+              "BBB": {"date": "2026-11-27T20:00:00Z", "source": "screener list refresh", "verdict": "BUY", "valued": True, "value_base": 150.0},
+              "CCC": {"date": "2026-11-27T04:00:00Z", "source": "new filing (x)", "verdict": "AVOID", "valued": True, "value_base": 85.0},
               "DDD": {"date": "2026-11-28T02:00:00Z", "source": "on request (telegram)", "verdict": "BUY"}}
-    before = {"AAA": {"verdict": "BUY"}, "BBB": {"verdict": "BUY"}, "CCC": {"verdict": "AVOID"}}
+    old = lambda v, x: {"verdict": v, "valued": True, "value_base": x}  # noqa: E731
+    before = {"AAA": old("BUY", 140.0), "BBB": old("BUY", 150.0), "CCC": old("AVOID", 60.0)}
+    prices = {t: [100.0, None] for t in now_ov}
     waiting = [{"source": "news"}, {"source": "news"}, {"source": "new_filing"}, {"source": "telegram"}]
-    assert R.reread_lines(NOW, now_ov, before, waiting) == ["\U0001F501 Re-reads (24 h): 3 done: 1 news · 1 refresh · 1 request",
-                                                            "   Waiting: 4 (1 filing · 2 news · 1 request)", "   Verdict changes: AAA BUY → WATCH"]
-    assert R.reread_lines(NOW, now_ov, None, [])[1:] == ["   Waiting: 0", "   Verdict changes: the overlay of 24 hours ago could not be read"]
+    assert R.reread_lines(NOW, now_ov, before, waiting, prices) == ["\U0001F501 Re-reads (24 h): 3 done: 1 news · 1 refresh · 1 request",
+                                                            "   Waiting: 4 (1 filing · 2 news · 1 request)", "   Label changes: AAA Significantly undervalued → Undervalued, "
+                                                            "CCC Overvalued → Fairly valued"]
+    assert R.reread_lines(NOW, now_ov, None, [])[1:] == ["   Waiting: 0", "   Label changes: the overlay of 24 hours ago could not be read"]
     assert R.reread_lines(NOW, None, None, []) == ["\U0001F501 Re-reads: the site's overlay could not be read"]
+
+
+def test_the_label_is_the_sites():
+    """The cases of the site's own test (lib/desk/yardstick.test.ts): whole percent, 15 is fair, the strict label needs the BUY."""
+    row = lambda v, x, **k: {"verdict": v, "valued": True, "value_base": x, **k}  # noqa: E731
+    at = lambda v, x: R.label(row(v, x), 100.0)  # noqa: E731
+    assert [at("BUY", 130.0), at("WATCH", 130.0), at("BUY", 115.0), at("WATCH", 115.4), at("AVOID", 85.0), at("AVOID", 84.0)] == [
+        "Significantly undervalued", "Undervalued", "Fairly valued", "Fairly valued", "Fairly valued", "Overvalued"]
+    assert R.label(row("WATCH", 130.0, price_at_publish=100.0), None) == "Undervalued"
+    assert R.label({"verdict": "NO_CALL", "valued": False, "value_base": None}, 100.0) == R.label(row("WATCH", 130.0), None) == "Not valued"
+    assert R.label(row("AVOID", 0.0), 100.0) == "Overvalued"
 
 
 def test_quota_reads_n_a_for_an_account_not_read_and_the_html_escapes_text_and_keeps_the_table_fixed_width(tmp_path):

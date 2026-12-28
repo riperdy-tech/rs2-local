@@ -15,7 +15,7 @@ long"; it now alerts only on a serious warning on a held stock): the counts of t
 day's check files), and the serious warnings of the last 24 hours, at most NEWS_SHOWN, held stocks first. Every warning is on the site.
 
 RE-READS. From the live site's analyst overlay (the publish clone's origin/main, fetched and read, never checked out): the reports made in
-the last 24 hours by why they were made, the stocks waiting in the worker's queues, and the stocks whose verdict differs from the overlay
+the last 24 hours by why they were made, the stocks waiting in the worker's queues, and the stocks whose label differs from the overlay
 published 24 hours earlier.
 
 QUOTA. The fraction left of the Gemini and Claude allowances, from each account's own usage report (gemini_ondemand.meter, no tokens).
@@ -33,6 +33,7 @@ The message is sent with Telegram's HTML mode (the table in <pre>); if that send
 import collections
 import html
 import json
+import math
 import os
 import re
 import subprocess
@@ -54,11 +55,13 @@ OVERDUE = timedelta(minutes=15)
 WORKER_QUIET = timedelta(minutes=60)      # the worker's task starts every 15 minutes and logs each pass
 LEDGER = "public/data/paper_ledgers.json"
 OVERLAY = "public/data/gemini_c_overlay.json"
+PRICES = "public/data/prices.json"
 BOOK = "ai_book"
 LINES = ("60/40", "QQQ", "SPY", "IWM", "DRAM", "SOXL")
 NAMES_SHOWN = 40
 NEWS_SHOWN = 3                            # serious warnings named in the message; the rest are counted
-CHANGES_SHOWN = 8                         # verdict changes named; the rest are counted
+CHANGES_SHOWN = 8                         # label changes named; the rest are counted
+FAIR_PCT = 15                             # the site's band for "Fairly valued" (lib/desk/yardstick.ts FAIR_PCT)
 DAY = timedelta(hours=24)
 STATE = G.SITE / "daily_report.json"
 CHECK_LINE = re.compile(r" check: (\d+) stock-days checked, (\d+) warnings \((\d+) serious\)")
@@ -210,8 +213,21 @@ def _kind(source):
     return next((k for prefix, k in KINDS if str(source or "").startswith(prefix)), "request")
 
 
-def reread_lines(now, ov_now, ov_before, waiting):
-    """The re-reads part. `ov_now`/`ov_before`: the overlay's tickers now and 24 hours ago (None: not read); `waiting`: the queues' rows."""
+def label(row, price):
+    """The label the site shows for an overlay row at `price` (operator 2026-12-29: the message uses the site's words): the rule of the site's
+    `valueLabel` (lib/desk/yardstick.ts), so the two change together. Without a price the price of the valuation is used."""
+    v, p = row.get("value_base"), price if price is not None else row.get("price_at_publish")
+    if row.get("verdict") == "NO_CALL" or not row.get("valued") or v is None or not p:
+        return "Not valued"
+    pct = math.floor((v / p - 1) * 100 + 0.5)                         # halves go up, as in the site's Math.round
+    if pct > FAIR_PCT:
+        return "Significantly undervalued" if row.get("verdict") == "BUY" else "Undervalued"
+    return "Fairly valued" if pct >= -FAIR_PCT else "Overvalued"
+
+
+def reread_lines(now, ov_now, ov_before, waiting, prices=None):
+    """The re-reads part. `ov_now`/`ov_before`: the overlay's tickers now and 24 hours ago (None: not read); `waiting`: the queues' rows;
+    `prices`: the site's prices ({ticker: [price, its own older date]}). Both days are labelled at the price of today, so only a new valuation makes a change."""
     if ov_now is None:
         return ["\U0001F501 Re-reads: the site's overlay could not be read"]
     since = _utc(now - DAY)
@@ -223,12 +239,12 @@ def reread_lines(now, ov_now, ov_before, waiting):
     out.append(f"   Waiting: {len(waiting)}" + (" (" + " · ".join(f"{wait[k]} {k}" for k in ("filing", "news", "request", "set for a later day") if wait[k]) + ")"
                                                  if waiting else ""))
     if ov_before is None:
-        out.append("   Verdict changes: the overlay of 24 hours ago could not be read")
+        out.append("   Label changes: the overlay of 24 hours ago could not be read")
         return out
-    verdict = lambda ov, t: (ov.get(t) or {}).get("verdict") if isinstance(ov.get(t), dict) else None  # noqa: E731
-    changes = [f"{t} {verdict(ov_before, t)} → {verdict(ov_now, t)}" for t in sorted(ov_now)
-               if t in ov_before and verdict(ov_before, t) != verdict(ov_now, t)]
-    out.append("   Verdict changes: " + (", ".join(changes[:CHANGES_SHOWN]) + (f" and {len(changes) - CHANGES_SHOWN} more"
+    both = [(t, *(label(ov[t], ((prices or {}).get(t) or [None])[0]) for ov in (ov_before, ov_now))) for t in sorted(ov_now)
+            if isinstance(ov_now[t], dict) and isinstance(ov_before.get(t), dict)]
+    changes = [f"{t} {a} → {b}" for t, a, b in both if a != b]
+    out.append("   Label changes: " + (", ".join(changes[:CHANGES_SHOWN]) + (f" and {len(changes) - CHANGES_SHOWN} more"
                                                                                     if len(changes) > CHANGES_SHOWN else "") if changes else "none"))
     return out
 
@@ -442,7 +458,8 @@ def main(send):
     meters, why = read_quota()
     parts, session = compose(now, tasks, ledgers, state.get("session"), news=news,
                              rereads=reread_lines(now, (ov_now or {}).get("tickers") if ov_now else None,
-                                                  (ov_before or {}).get("tickers") if ov_before else None, waiting),
+                                                  (ov_before or {}).get("tickers") if ov_before else None, waiting,
+                                                  (read_publish(PRICES) or {}).get("prices")),
                              runners=runner_lines(tasks, now, os.environ, stale),
                              quota=quota_lines(meters, why), more_problems=[f"{n} quota meter not read, {n} is out of use: {w}" for n, w in why.items()]
                              + [f"{p} (since {s[5:16].replace('T', ' ')} UTC)" for s, p in alerts.open_problems(skip=("meter:",))]
