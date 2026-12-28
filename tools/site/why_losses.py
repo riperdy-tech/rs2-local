@@ -129,6 +129,12 @@ def check(obj, texts):
     return {"cause": cause, "explanation": why.strip(), "quotes": kept}, None
 
 
+def kept(report):
+    """The answer the stock's last report holds, as ask() returned it, or None: no report, no valid answer, or an answer to an older question."""
+    old = (json.loads(report.read_text(encoding="utf-8")).get("loss_record") if report.exists() else None) or {}
+    return (old, MENU[old["cause"]][1]) if old.get("version") == WHY_LOSSES_VERSION and old.get("cause") in MENU else None
+
+
 def ask(packet, f, raw_dir, fetch=None):
     """(loss_record, no-call reason or None). One call, one retry when the reply is not a valid answer; still not valid is `unexplained`
     with the failure recorded. A call that gets no reply raises: that is not an answer (the worker's failure path takes it). v2: the packet

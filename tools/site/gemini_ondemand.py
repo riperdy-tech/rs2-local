@@ -651,8 +651,10 @@ def analyze(t, source):
         if b.get("tax_fallback") or (thin and not why) or lost:
             STATE["label"] = f"{t}:why_losses"
             raw = out_root / f"{pkj['ticker']}_{runner.t_compact(pkj['decision_time_utc'])}_{runner.sha256_bytes(Path(packet).read_bytes())[:12]}_why_losses"
-            why, why_reason = why_losses.ask(pkj, f, raw)
-            log(f"{t} why losses: {why['cause']} {why_reason or 'valued'}")
+            # no filing is new since the answer and only the valuation method changed: the answer stands (2026-12-28; until then every new method asked again)
+            told = why_losses.kept(ONDEMAND / f"{t}.json") if q1_reused and source == "method_changed" and t not in ask_again() else None
+            why, why_reason = told or why_losses.ask(pkj, f, raw)
+            log(f"{t} why losses{' (kept)' if told else ''}: {why['cause']} {why_reason or 'valued'}")
     except desk.DeskRefusal as e:                 # the seeds record the same refusal
         if ifl and override is not None:
             ifl["kd_used"] = (getattr(e, "figures", None) or {}).get("kd")

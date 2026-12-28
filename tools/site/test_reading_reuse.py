@@ -103,3 +103,42 @@ def test_the_list_refresh_counts_the_reading_age_not_the_report_date(tmp_path, m
                                                  "reading": {"date": T_OLD, "reused": True}}), encoding="utf-8")
     (tmp_path / "B.json").write_text(json.dumps({"ticker": "B", "date": "2026-12-17T00:00:00Z", "analysis": "complete"}), encoding="utf-8")
     assert G.last_analysed() == {"A": T_OLD, "B": "2026-12-17T00:00:00Z"}
+
+
+# ---- 2026-12-28: why there were losses is asked once per set of filings -----------------------------------------------------------------
+
+LOST = {"cause": "financing_burden", "label": "x", "explanation": "x", "quotes": [], "version": G.why_losses.WHY_LOSSES_VERSION}
+
+
+def _lost(tmp_path, monkeypatch, record, **kw):
+    runs, seeds, run = arrange(tmp_path, monkeypatch, prev={"loss_record": record}, **kw)
+    monkeypatch.setattr(G.vrun, "prepare", lambda *a, **k: (TW.F, {"tax_fallback": {"rate": 0.21}}, None, None, None, None, None))
+    asked = []
+    monkeypatch.setattr(G.why_losses, "ask", lambda *a: asked.append(1) or (dict(LOST, cause="one_off_charges"), None))
+    return asked, seeds
+
+
+def test_a_method_change_keeps_the_answer_on_the_losses_and_asks_nothing(tmp_path, monkeypatch):
+    asked, seeds = _lost(tmp_path, monkeypatch, LOST)
+    assert G.analyze("TEST", "method_changed") == "ok"
+    assert asked == [] and seeds == [1000, 3000] and written(tmp_path)["loss_record"] == LOST
+
+
+def test_a_kept_answer_that_gives_no_value_still_gives_none(tmp_path, monkeypatch):
+    cause, reason = next((c, r) for c, (_, r) in G.why_losses.MENU.items() if r)
+    asked, seeds = _lost(tmp_path, monkeypatch, dict(LOST, cause=cause))
+    assert G.analyze("TEST", "method_changed") == "ok"
+    assert asked == [] and seeds == [] and G.why_losses.kept(tmp_path / "ondemand" / "TEST.json")[1] == reason
+
+
+@pytest.mark.parametrize("record, source, kw", [
+    (dict(LOST, version="why_losses.v1"), "method_changed", {}),
+    (dict(LOST, cause=None), "method_changed", {}),
+    (None, "method_changed", {}),
+    (LOST, "list", {}),
+    (LOST, "method_changed", {"new_evidence": EVIDENCE + [{"fact_id": "F3", "kind": "statement", "form": "10-Q", "source": {"accession": "A-3"}, "text": "z"}]}),
+])
+def test_an_older_question_no_answer_a_new_filing_or_a_fresh_read_asks_again(tmp_path, monkeypatch, record, source, kw):
+    asked, seeds = _lost(tmp_path, monkeypatch, record, **kw)
+    assert G.analyze("TEST", source) == "ok"
+    assert asked == [1] and seeds == [1000, 3000] and written(tmp_path)["loss_record"]["cause"] == "one_off_charges"
