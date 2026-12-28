@@ -150,6 +150,17 @@ def test_an_entry_for_a_name_analysed_since_it_was_queued_is_dropped(site):
     assert G.next_name() == ("A", "list", False) and G.Q._jsonl(G.filing_queue_file()) == []
 
 
+def test_the_buys_filings_and_corrections_come_before_the_others(site, monkeypatch):
+    """2026-12-29: with a few reads of the week left, a WATCH's new report stood before a BUY still on the older method."""
+    monkeypatch.setattr(G, "published_buys", lambda: {"B", "C"})
+    monkeypatch.setattr(G, "method_stale", lambda: {"A", "C"})
+    monkeypatch.setattr(G, "leaves_stale_names", lambda: False)
+    monkeypatch.setattr(G, "not_read", lambda: set())
+    assert G.enqueue_filing("D", "6-K", "A-1") and G.enqueue_filing("B", "10-Q", "A-2")
+    assert [G.next_name() for _ in range(4)] == [("B", "new_filing:10-Q:A-2", "filing"), ("C", "method_changed", False), ("D", "new_filing:6-K:A-1", "filing"),
+                                                 ("A", "method_changed", False)]
+
+
 # ---- check_filings ----------------------------------------------------------------------------------------------------------------
 
 def test_check_filings_queues_stale_names_only_and_survives_a_failed_read(site):

@@ -1499,7 +1499,8 @@ def avoids_waiting(names):
 
 def next_name():
     """(ticker, source, from_queue) claimed for this arm, or None: a queued request first (oldest first; from_queue True), then a name with
-    a new filing (from_queue "filing", source its reason; an entry whose name was analysed since it was queued is dropped), then the next
+    a new filing (from_queue "filing", source its reason; an entry whose name was analysed since it was queued is dropped; the published BUYs' filings,
+    then the BUYs left on an older method, then the other filings: the AI book trades on them and an allowance may not reach all), then the next
     due name of read_names (30 days old, an AVOID 90 days (avoids_waiting), or valued on a method version that is no longer current): gemini from the top of the list, any other arm from the bottom.
     STALE_ONLY: the method-stale names only (ASK_AGAIN_ARM: the ask_again names only), those published as BUY first; requests, filings and list refreshes are left to the other workers.
     The everyday worker takes the method-stale names only on the days they are its arm's (leaves_stale_names)."""
@@ -1514,14 +1515,19 @@ def next_name():
     for q in Q._jsonl(queue_file()):
         if claim(q["ticker"]):
             return q["ticker"], q.get("source") or "web", True
-    for q in Q._jsonl(filing_queue_file()):
-        if to_come(q):
-            continue
-        p = ONDEMAND / f"{q['ticker']}.json"
-        if p.exists() and _dt(decision_time(json.loads(p.read_text(encoding="utf-8")))) > _dt(q["queued_at"]):
-            drop_filing(q["ticker"], q["reason"])
-        elif claim(q["ticker"]):
-            return q["ticker"], q["reason"], "filing"
+    buys, stale = published_buys(), set() if leaves_stale_names() else method_stale() - resting() - not_read()
+    for first in (True, False):
+        for q in Q._jsonl(filing_queue_file()):
+            if to_come(q) or (q["ticker"] in buys) != first:
+                continue
+            p = ONDEMAND / f"{q['ticker']}.json"
+            if p.exists() and _dt(decision_time(json.loads(p.read_text(encoding="utf-8")))) > _dt(q["queued_at"]):
+                drop_filing(q["ticker"], q["reason"])
+            elif claim(q["ticker"]):
+                return q["ticker"], q["reason"], "filing"
+        for t in sorted(stale & buys) if first else ():
+            if claim(t):
+                return t, "method_changed", False
     cutoff = (datetime.now(timezone.utc) - timedelta(days=REFRESH_DAYS)).isoformat()
     seen = last_analysed()
     names = read_names()
@@ -1529,7 +1535,6 @@ def next_name():
     waiting = avoids_waiting([t for t in names if slow <= seen.get(t, "") < cutoff])
     if ARM == "helium":                         # reading for Sonnet (FALLBACK): the 30-day refresh of a BUY waits for Sonnet, a BUY of Helium alone does not enter the limits book
         waiting |= published_buys()
-    stale = set() if leaves_stale_names() else method_stale() - resting() - not_read()
     for t in names if ARM in TOP_ARMS else reversed(names):
         if t in stale and claim(t):
             return t, "method_changed", False
