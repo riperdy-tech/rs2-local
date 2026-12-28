@@ -199,6 +199,8 @@ def record_text(f, f_all, b, r, prov, no_oi="no operating income being filed"):
                  f"net debt (debt less that cash) {_money(b['debt0'] - b['excess_cash'])}.")
     if not b.get("real_estate"):                                                                      # real estate adds depreciation back: another basis
         lines.append(added_return_line(f_all, b))                                                     # C3
+    if b.get("margin_stand"):
+        lines.append(stand_line(b["margin_stand"]))
     if b.get("cash_detail"):
         lines.append(cash_line_text(b["cash_detail"]))                                                # G1
     if b.get("nonop_profile"):
@@ -234,6 +236,52 @@ def added_return_line(f, b):
         made = (oi[ends[-1]] + oi[ends[-2]] - oi[ends[-k - 1]] - oi[ends[-k - 2]]) / 2 * (1 - b["tau"])
         out.append(f"{k} years: {made / (c1 - c0):.4f} (after-tax operating profit {_money(made)} on {_money(c1 - c0)} of tangible capital)")
     return "This company's own after-tax return on the tangible capital it added: " + "; ".join(out) + "."
+
+
+# What became of an operating margin STAND_MIN or more away from the middle of the company's own 3 to 5 years before it (company-years with sales of $300 million or more, up to 2023;
+# companies that later failed or were bought kept at their last report; check66_after_a_peak_all_companies.py): cases, companies, the share of the rise or fall still there after
+# 1, 2, 3 and 5 years at the middle company, and one in four under and one in four above after 3 years. The readers kept 90% to 99% of a rise from a profit and took a fall as wholly
+# made good (check67_readers_on_peaks.py). Rises from a loss to under STAND_HIGH stayed whole, as the readers have them: no line. Falls that left a profit went the same way in
+# commodity and other companies: one group, by the margin left (STAND_LOW).
+STAND_MIN, STAND_HIGH, STAND_LOW = .10, .30, .10
+STAND = {"rise_ordinary": (582, 344, (.87, .74, .65, .71), .07, 1.04), "rise_commodity": (299, 150, (.68, .37, .37, .21), -.21, .98),
+         "rise_from_loss": (74, 53, (.90, .78, .74, .68), .36, .97),
+         "fall_loss_ordinary": (917, 619, (.54, .38, .37, .31), .03, .98), "fall_loss_commodity": (257, 153, (.42, .30, .29, .38), -.11, 1.00),
+         "fall_to_low": (331, 261, (.94, .84, .78, .89), .23, 1.35), "fall_to_profit": (337, 209, (1.00, 1.00, 1.00, 1.28), .46, 1.75)}
+WHAT = {"rise_ordinary": "ordinary companies, rises from years with a profit", "rise_commodity": "commodity companies, rises from years with a profit",
+        "rise_from_loss": f"companies, rises to {STAND_HIGH:.0%} or more from years of losses", "fall_loss_ordinary": "ordinary companies, falls from years with a profit into a loss",
+        "fall_loss_commodity": "commodity companies, falls from years with a profit into a loss", "fall_to_low": f"companies, falls from years with a profit to a margin of 0 to {STAND_LOW:.0%}",
+        "fall_to_profit": f"companies, falls from years with a profit to a margin still at {STAND_LOW:.0%} or more"}
+
+
+def margin_stand(f, b, family):
+    """Where the base year's operating margin stands far from the company's own earlier years: {margin, middle, years, case}, else None (also for real estate, whose margins are another basis,
+    for fewer than three earlier years, and for a fall from a loss, which was not measured)."""
+    rev, oi = _by_end(f, "revenue"), _by_end(f, "operating_income")
+    m = {e: oi[e] / rev[e] for e in sorted(set(rev) & set(oi)) if rev[e] > 0}
+    past = [v for e, v in m.items() if e < b["fy0"] and int(b["fy0"][:4]) - int(e[:4]) <= 5][-5:]
+    if family not in ("operating", "commodity") or b["fy0"] not in m or len(past) < 3:
+        return None
+    m0, mid, group = m[b["fy0"]], statistics.median(past), "commodity" if family == "commodity" else "ordinary"
+    if abs(m0 - mid) < STAND_MIN or (mid <= 0 and m0 < STAND_HIGH):
+        return None
+    fall = f"fall_loss_{group}" if m0 < 0 else "fall_to_low" if m0 < STAND_LOW else "fall_to_profit"
+    case = fall if m0 < mid else "rise_from_loss" if mid <= 0 else f"rise_{group}"
+    return {"margin": m0, "middle": mid, "years": len(past), "case": case}
+
+
+def stand_line(st):
+    """The record's line on such a margin: the measured share still there, and what that share is at this company."""
+    n, firms, kept, low, high = STAND[st["case"]]
+    up, gap = st["margin"] > st["middle"], st["margin"] - st["middle"]
+    least = f"had {low:.0%} of it or less" if low >= 0 else f"had {'lost' if up else 'made good'} more than all of it"
+    here = [f"{st['middle'] + k * gap:.4f}" for k in kept]
+    return (f"Base-year margin against the company's own past: {st['margin']:.4f}, {abs(gap):.4f} {'above' if up else 'below'} {st['middle']:.4f}, the middle of the {st['years']} fiscal years before it. "
+            f"What became of such margins (filed history, one-offs in the margin as filed, {n} cases of {firms} {WHAT[st['case']]}, by {STAND_MIN * 100:.0f} points or more; those that later failed or were bought counted up to their last "
+            f"report): of the {'rise' if up else 'fall'}, the middle company still had {kept[0]:.0%} one year later, {kept[1]:.0%} after two years, {kept[2]:.0%} after three and {kept[3]:.0%} after five; "
+            f"after three years one in four {least} and one in four still had {high:.0%} or more. At this company the middle case is a margin of "
+            f"{', '.join(here[:3])} and {here[3]} in years 1, 2, 3 and 5. Information, not an instruction: say in the reasons for op_margin and "
+            f"long_run_op_margin what makes this company keep more or less of it; where the filings name a one-off in the base year's operating income, quote it and judge the margin without it.")
 
 
 def nonop_lines(b):
@@ -1483,7 +1531,8 @@ def seen_by_read(b):
     skip = {"excess_cash", "shares"} if "R1" in b else set()             # the financial route: its answer rests on returns and book equity, not on the count or what was paid out
     b = dict(b, k0_interest=b["k0_interest"] + b["k0_floor_plan"]) if b.get("k0_floor_plan") else b                    # whose interest it is changes no forecast
     r9 = lambda v: float(f"{v:.9g}") if isinstance(v, (int, float)) and not isinstance(v, bool) else v              # noqa: E731
-    return {**{k: r9(b[k]) for k in SEEN if k in b and k not in skip}, "nonop": {e: r9(v) for e, v in sorted(((b.get("nonop") or {}).get("history") or {}).items())}}
+    return {**{k: r9(b[k]) for k in SEEN if k in b and k not in skip}, "nonop": {e: r9(v) for e, v in sorted(((b.get("nonop") or {}).get("history") or {}).items())},
+            **({"margin_stand": {k: r9(v) for k, v in b["margin_stand"].items()}} if b.get("margin_stand") else {})}
 
 
 def same_to_the_read(shown, now, profile=None):
@@ -1559,8 +1608,10 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
                          "baa": rs2_data.bill_rate_mean(str(T_.date() - timedelta(days=91)), str(T_.date()), "BAA10Y")[0] if family != "financial" else None,
                          "disputed_tax": disputed_tax_charge((code_ev or {}).get("disputed_tax")) if family != "financial" else None})     # book equity is net of it already
     b = dict(b, range_key=range_key(f, b, family), **({"convertibles": conv} if (conv := convertible_terms(f, b)) else {}))
-    result["base"] = b
     f_all = facts.build(cik, runner._parse_t(packet["decision_time_utc"]), online=False, root=root, years=ALL_YEARS, substitute_revenue=True, substitute_items=True)
+    if stand := margin_stand(f_all, b, family):
+        b = dict(b, margin_stand=stand)
+    result["base"] = b
     rec_text, rec = (V.record_text if V else record_text)(f, f_all, b, r, prov)
     prior, n_kept, n_dropped = prior_read(analysis)
     note, news_out = (news_note(news["cause"]) if news else None), []
