@@ -56,7 +56,7 @@ def test_the_filing_check_asks_for_the_buys_off_the_list_and_not_for_door_3(site
     G.ONDEMAND.mkdir()
     for t in ("ONE", "THREE", "OFF", "GONE"):
         (G.ONDEMAND / f"{t}.json").write_text(json.dumps({"ticker": t, "date": "2026-12-01T00:00:00Z"}), encoding="utf-8")
-    monkeypatch.setattr(G, "triggering_filing", lambda subs, since, now: None)
+    monkeypatch.setattr(G, "triggering_filing", lambda subs, since, now, **k: None)
     asked = []
     r = G.check_filings(get=lambda url: asked.append(url) or "{}", ciks={t: t for t in ("ONE", "THREE", "OFF", "GONE")})
     assert r["checked"] == 2 and r["errors"] == [] and [u.split("CIK")[1] for u in asked] == ["ONE.json", "OFF.json"]

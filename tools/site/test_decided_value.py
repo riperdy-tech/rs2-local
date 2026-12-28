@@ -109,7 +109,7 @@ def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
     assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "0741609b49268084b31204e6a8dc0aca1143c5313d6b588ef6e70e60d3547a49"
     assert "1 in 4 chance of being undershot" in D.TASK and "1 in 4 chance of being overshot" in D.TASK and "Do not quote the PRIOR READ" in D.TASK
-    assert D.METHOD == "decided.v1" and D.DECIDED_VERSION.startswith("decided.v4")        # WO_NC10a: the label stays, the prompt version moves
+    assert D.METHOD == "decided.v1" and D.DECIDED_VERSION.startswith("decided.v5")        # WO_NC10a: the label stays, the prompt version moves
     assert "cash_not_free" in D.TASK and "non_operating_recurring" in D.TASK and "tax_rate_representative" in D.TASK and "debt_level_representative" in D.TASK
     assert "organic growth only" in D.TASK and "neither bought nor sold businesses: ordinary companies 3.5%" in D.BASE_RATES and "counted up to their last report" in D.BASE_RATES      # v4.0
     assert "since_base_year" in D.TASK and "you neither leave an acquisition out of your inputs nor lower them for its cost" in D.TASK        # WO_NC10a
@@ -485,6 +485,7 @@ def test_a_report_refused_for_a_null_since_figure_is_due_once(tmp_path, monkeypa
         d = root / "cache" / "m3q_glm" / "runs" / f"{t}_{G.runner.t_compact(date)}_abc_decided_3000"
         d.mkdir(parents=True)
         (d / "result.json").write_text(json.dumps({"status": "no_call", "attempts": [{"problems": ["x"]}, {"problems": last}]}), encoding="utf-8")
+    monkeypatch.setitem(G.FIXED_REFUSALS, qwen_site.NO_VALUE["decision_invalid"], "2026-11-26T14:20:00Z")
     assert G.method_stale() == {"EMPTY"}
 
 
@@ -664,6 +665,21 @@ def adj_run(tmp_path, monkeypatch, over, **k):
 def hand_base(b, **upd):
     """The base with the adjusted fields written out by hand (fixture: tau 0.2, bill rate 0.04, base cash 7.0 million, x0 10.176 million, k0 3.28 million)."""
     return dict(b, **upd)
+
+
+def test_a_small_cash_note_that_fails_its_check_twice_is_left_out_and_a_large_one_still_refuses(tmp_path, monkeypatch):
+    bad = reply(cash_not_free=cash(value=3000))                                                     # 3.0 million, in no quote; the cash counted is 7.0 million
+    obj, texts = json.loads(json.dumps(bad)), {"F2": Q_CASH}
+    b = dict(C_BASE(tmp_path, monkeypatch), capital={"market_cap": 100e6})
+    assert D.read_adjustments(obj, b, texts, attempt=1)[0]
+    p, a, adj, held, _ = D.read_adjustments(obj, b, texts, attempt=2)
+    assert p == [] and held is None and "the number 3000 does not appear" in adj["cash_not_free_left_out"] and a["excess_cash"] == b["excess_cash"]
+    assert D.read_adjustments(obj, dict(b, capital={"market_cap": 50e6}), texts, attempt=2)[0]              # 6% of the market value
+    assert D.read_adjustments(obj, dict(b, capital=None), texts, attempt=2)[0]
+
+
+def C_BASE(tmp_path, monkeypatch):
+    return arrange(tmp_path, monkeypatch, [])[1]
 
 
 def test_cash_not_free_reduces_excess_cash_and_returns_its_interest_to_the_earnings_base_and_both_stay_consistent(tmp_path, monkeypatch):

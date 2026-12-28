@@ -537,6 +537,7 @@ def test_only_the_financial_reports_fb1_can_change_are_due_again(tmp_path, monke
     monkeypatch.setattr(G, "ONDEMAND", od)
     monkeypatch.setattr(G, "ROOT", root)
     monkeypatch.setattr(G, "VALUE_METHOD", "decided")
+    monkeypatch.setitem(G.FIXED_REFUSALS, qwen_site.NO_VALUE["decision_invalid"], "2026-11-26T14:20:00Z")
     T = "2026-12-01T00:00:00Z"
     invalid = qwen_site.NO_VALUE["decision_invalid"] + ", so no value is given"
     reports = {"KEPT": dict(valued=True, decided={"version": DF.UNCHANGED_BY_FB1}),

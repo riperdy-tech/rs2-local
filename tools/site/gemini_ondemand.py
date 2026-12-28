@@ -1355,8 +1355,9 @@ def last_analysed():
 FIXED_REFUSALS = {
     qwen_site.NO_VALUE["e0_not_positive"]: "2026-11-26T16:00:00Z",                               # inputs.base(defer_e0): asked why, valued where the cause does not recur
     "no valuation route yet for a company with no operating profit": "2026-11-26T14:48:00Z",       # thin_record
-    qwen_site.NO_VALUE["decision_invalid"]: "2026-11-26T14:20:00Z",                              # the request no longer loses its task (decided_value.fitted)
+    qwen_site.NO_VALUE["decision_invalid"]: "2026-12-28T20:00:00Z",                              # decided_value.cash_left_out; 2026-11-26: the request no longer loses its task (decided_value.fitted)
     "no valuation route yet for " + qwen_site.NOT_BUILT_KIND["reit_or_real_estate"]: "2026-11-20T00:00:00Z",     # WO_NC9c: the real-estate route
+    qwen_site.NO_VALUE["kd_out_of_band"]: "2026-12-28T20:00:00Z",                                # inputs.rate_kept
 }
 
 

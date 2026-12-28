@@ -366,3 +366,29 @@ def test_kd_takes_the_financing_interest_outside_nonoperating_interest():
     assert b["k0_interest"] == pytest.approx(0.1)                            # the bridge keeps the nonoperating interest only
     with pytest.raises(desk.DeskRefusal):                                    # any other interest tag may already hold it: not added
         base(facts(interest_expense=series([0.1, 0.1, 0.1, 0.1, 0.1], tag="InterestExpense"), financing_interest=series([1.5])))
+
+
+# ---- a cost of debt outside the band that cannot matter (inputs v36, 2026-12-29) ----------------------------------------------------
+
+def decided_base(f, mcap=180.0):
+    return inputs.base(f, market_cap=mcap, bill_rate=BILL, decided=True)
+
+
+@pytest.mark.parametrize("over, mcap, why", [
+    ({"interest_expense": series([1, 1, 1, 1, .1]), "cash": series([5, 5, 5, 6, 25])}, 180.0, "cash_covers_the_debt:0.0050"),
+    ({"interest_expense": series([1, 1, 1, 1, .1])}, 250.0, "small_debt:0.0050"),
+    ({"interest_expense": series([1, 1, 1, 1, .1]), "_convertibles": [{"principal": 12.0}]}, 180.0, "convertible_notes:0.0050"),
+    ({"interest_expense": series([1, 1, 1, 1, 8])}, 1700.0, "small_interest:0.4000")])
+def test_a_rate_that_cannot_matter_or_is_what_convertibles_pay_is_kept_and_stamped(over, mcap, why):
+    b = decided_base(facts(**over), mcap)
+    assert f"cost_of_debt_outside_the_band_kept:{why}" in b["stamps"] and b["kd"] == pytest.approx(float(why.split(":")[1]))
+
+
+@pytest.mark.parametrize("over", [{"interest_expense": series([1, 1, 1, 1, .1])}, {"interest_expense": series([1, 1, 1, 1, 8])},
+                                  {"interest_expense": series([1, 1, 1, 1, .1]), "_convertibles": [{"principal": 9.0}]}])
+def test_a_rate_that_does_matter_still_refuses_and_the_older_method_is_unchanged(over):
+    with pytest.raises(desk.DeskRefusal) as e:
+        decided_base(facts(**over))
+    assert e.value.code == "kd_out_of_band" and e.value.figures["debt0"] == 20
+    with pytest.raises(desk.DeskRefusal):
+        base(facts(**over), mcap=1e6)
