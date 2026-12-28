@@ -12,18 +12,18 @@ def spend(growth=.05, margin=.25, capex=.40, da=200.0, b=B):
 
 
 def test_what_the_new_plant_earns_is_measured_only_at_a_steady_margin_and_for_real_spending():
-    q = spend()                                                                  # sales 5,802 over five years; 2,321 spent less 1,000 written off
-    assert q["net"] == pytest.approx(1320.8, abs=.1) and q["made"] == pytest.approx(250 * (1.05 ** 5 - 1) * .8) and q["earns"] == pytest.approx(.0418, abs=1e-4)
+    q = spend()                                                                  # sales 4,526 over four years; 1,810 spent less 800 written off
+    assert q["net"] == pytest.approx(1010.3, abs=.1) and q["made"] == pytest.approx(250 * (1.05 ** 5 - 1) * .8) and q["earns"] == pytest.approx(.0547, abs=1e-4)
     assert q["cost"] == pytest.approx(.08 * .5 + .05 * .8 * .5)
-    assert spend(growth=.10) is None                                             # 122 on 1,686: earns its 6%
-    assert spend(capex=.21) is None                                              # 4% of sales beyond depreciation
-    assert spend(margin=.22) is None and spend(margin=.28) is None               # a margin on its way elsewhere says nothing about new plant
+    assert spend(growth=.06) is None                                             # 67.6 on 1,055: earns its 6%
+    assert spend(capex=.21) is None                                              # 3% of sales beyond depreciation
+    assert spend(margin=.22) is None and spend(margin=.28) is None               # over a tenth from the base year's own margin
     assert spend(b=dict(B, oi0=None)) is None and spend(growth=-.02)["made"] < 0
 
 
 def test_the_question_names_the_three_inputs_and_the_two_rates():
     t = D.spending_question(spend())
-    assert "4.2% on that spending" in t and "ask 6.0%" in t and all(k in t for k in ("rev_growth", "op_margin", "capex_to_revenue")) and "above the base year's" in t
+    assert "5.5% on that spending" in t and "ask 6.0%" in t and all(k in t for k in ("rev_growth", "op_margin", "capex_to_revenue")) and "above the base year's" in t
     assert "below the base year's" in D.spending_question(spend(growth=-.02))
 
 

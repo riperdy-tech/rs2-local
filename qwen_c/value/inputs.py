@@ -37,7 +37,7 @@ PERSISTENT_SPREAD = 0.05
 STATUTORY_UPLIFT = 0.055       # WO_NC3: the upper quartile of (measured rate - filed statutory rate) on 28 stored US filers, 2026-11-18: the second rate of a statutory fallback
 TAX_DEPART = 0.05            # ruling 9: the latest in-band rate is used only within 5 points of the in-band median
 KD_BAND = (0.01, 0.20)       # ruling 5 (the audited coverage rule)
-KD_SMALL_DEBT, KD_SMALL_INTEREST, KD_CONVERTIBLE = .10, .005, .50          # rate_kept
+KD_SMALL_DEBT, KD_SMALL_INTEREST, KD_CONVERTIBLE = .05, .005, .50          # rate_kept
 SHARES_TOL = 0.05            # ruling 5: NI / diluted shares against filed diluted EPS
 RONIC0_CAP = 1.0             # ruling 21 (the doctrine's cap)
 EPS_ROUNDING = 0.006         # CROSS_CHECK_Q2 N15
@@ -462,7 +462,7 @@ E0_PRETAX_POSITIVE = "base_year_pretax_income_positive"     # with it: the filed
 def rate_kept(kd, debt, interest, cash, market_cap, notes):
     """Why a cost of debt outside KD_BAND does not stop the valuation (decided method, 2026-12-29), or None. The debt is priced at the filed rate now and at the market's rate after ten years
     (tracked.value), so a low filed rate leaves out a few years of interest at most: no matter where cash covers the debt or the debt is under KD_SMALL_DEBT of the market value, and no error
-    where convertible notes, which pay 0% to 1%, are KD_CONVERTIBLE of it or more. A high one is fees on a small debt where the year's interest is under KD_SMALL_INTEREST of the market value."""
+    where convertible notes, which pay 0% to 1%, are KD_CONVERTIBLE of it or more. What the market will ask is then not read from the filed rate (tracked.OWN_RATE). A high one is fees on a small debt where the year's interest is under KD_SMALL_INTEREST of the market value."""
     if kd > KD_BAND[1]:
         return "small_interest" if interest <= KD_SMALL_INTEREST * market_cap else None
     if kd <= 0:

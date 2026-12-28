@@ -376,7 +376,7 @@ def decided_base(f, mcap=180.0):
 
 @pytest.mark.parametrize("over, mcap, why", [
     ({"interest_expense": series([1, 1, 1, 1, .1]), "cash": series([5, 5, 5, 6, 25])}, 180.0, "cash_covers_the_debt:0.0050"),
-    ({"interest_expense": series([1, 1, 1, 1, .1])}, 250.0, "small_debt:0.0050"),
+    ({"interest_expense": series([1, 1, 1, 1, .1])}, 410.0, "small_debt:0.0050"),
     ({"interest_expense": series([1, 1, 1, 1, .1]), "_convertibles": [{"principal": 12.0}]}, 180.0, "convertible_notes:0.0050"),
     ({"interest_expense": series([1, 1, 1, 1, 8])}, 1700.0, "small_interest:0.4000")])
 def test_a_rate_that_cannot_matter_or_is_what_convertibles_pay_is_kept_and_stamped(over, mcap, why):

@@ -670,11 +670,11 @@ def hand_base(b, **upd):
 def test_a_small_cash_note_that_fails_its_check_twice_is_left_out_and_a_large_one_still_refuses(tmp_path, monkeypatch):
     bad = reply(cash_not_free=cash(value=3000))                                                     # 3.0 million, in no quote; the cash counted is 7.0 million
     obj, texts = json.loads(json.dumps(bad)), {"F2": Q_CASH}
-    b = dict(C_BASE(tmp_path, monkeypatch), capital={"market_cap": 100e6})
+    b = dict(C_BASE(tmp_path, monkeypatch), capital={"market_cap": 141e6})
     assert D.read_adjustments(obj, b, texts, attempt=1)[0]
     p, a, adj, held, _ = D.read_adjustments(obj, b, texts, attempt=2)
     assert p == [] and held is None and "the number 3000 does not appear" in adj["cash_not_free_left_out"] and a["excess_cash"] == b["excess_cash"]
-    assert D.read_adjustments(obj, dict(b, capital={"market_cap": 50e6}), texts, attempt=2)[0]              # 6% of the market value
+    assert D.read_adjustments(obj, dict(b, capital={"market_cap": 139e6}), texts, attempt=2)[0]             # the 7.0 million counted are over 5% of it, whatever amount was named
     assert D.read_adjustments(obj, dict(b, capital=None), texts, attempt=2)[0]
 
 

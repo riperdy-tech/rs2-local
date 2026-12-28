@@ -239,19 +239,17 @@ def added_return_line(f, b):
 
 
 # What became of an operating margin STAND_MIN or more away from the middle of the company's own 3 to 5 years before it (company-years with sales of $300 million or more, up to 2023;
-# companies that later failed or were bought kept at their last report; check66_after_a_peak_all_companies.py): cases, companies, the share of the rise or fall still there after
-# 1, 2, 3 and 5 years at the middle company, and one in four under and one in four above after 3 years. The readers kept 90% to 99% of a rise from a profit and took a fall as wholly
-# made good (check67_readers_on_peaks.py). Rises from a loss to under STAND_HIGH stayed whole, as the readers have them: no line. Falls that left a profit went the same way in
-# commodity and other companies: one group, by the margin left (STAND_LOW).
-STAND_MIN, STAND_HIGH, STAND_LOW = .10, .30, .10
-STAND = {"rise_ordinary": (582, 344, (.87, .74, .65, .71), .07, 1.04), "rise_commodity": (299, 150, (.68, .37, .37, .21), -.21, .98),
-         "rise_from_loss": (74, 53, (.90, .78, .74, .68), .36, .97),
-         "fall_loss_ordinary": (917, 619, (.54, .38, .37, .31), .03, .98), "fall_loss_commodity": (257, 153, (.42, .30, .29, .38), -.11, 1.00),
-         "fall_to_low": (331, 261, (.94, .84, .78, .89), .23, 1.35), "fall_to_profit": (337, 209, (1.00, 1.00, 1.00, 1.28), .46, 1.75)}
-WHAT = {"rise_ordinary": "ordinary companies, rises from years with a profit", "rise_commodity": "commodity companies, rises from years with a profit",
-        "rise_from_loss": f"companies, rises to {STAND_HIGH:.0%} or more from years of losses", "fall_loss_ordinary": "ordinary companies, falls from years with a profit into a loss",
-        "fall_loss_commodity": "commodity companies, falls from years with a profit into a loss", "fall_to_low": f"companies, falls from years with a profit to a margin of 0 to {STAND_LOW:.0%}",
-        "fall_to_profit": f"companies, falls from years with a profit to a margin still at {STAND_LOW:.0%} or more"}
+# companies that later failed or were bought kept at their last report; check66_after_a_peak_all_companies.py): cases, companies, the share of the gap still there after 1, 2 and 3
+# years at the middle company, and one in four under and one in four above after 3 years. The readers kept 90% to 99% of a rise from a profit and took a fall as wholly made good
+# (check67_readers_on_peaks.py). Rises from a loss to under STAND_HIGH stayed whole, as the readers have them: no line. How much of a fall comes back goes with the margin that is
+# left: under -STAND_EVEN, around nothing, or a profit of STAND_EVEN or more
+STAND_MIN, STAND_HIGH, STAND_EVEN = .10, .30, .05
+STAND = {"rise_ordinary": (582, 344, (.87, .74, .65), .07, 1.04), "rise_commodity": (299, 150, (.68, .37, .37), -.21, .98), "rise_from_loss": (74, 53, (.90, .78, .74), .36, .97),
+         "fall_loss_ordinary": (724, 514, (.47, .34, .33), .02, .94), "fall_loss_commodity": (228, 149, (.42, .31, .29), -.12, 1.00),
+         "fall_even_ordinary": (352, 292, (.82, .72, .65), .12, 1.21), "fall_even_commodity": (69, 58, (.78, .41, .65), .01, 2.42),
+         "fall_profit_ordinary": (358, 213, (.99, 1.00, 1.00), .41, 1.50), "fall_profit_commodity": (111, 74, (1.00, 1.00, 1.06), .47, 2.39)}
+WHAT = {"rise": "rises from years with a profit", "rise_from_loss": f"companies, rises to a margin of {STAND_HIGH:.0%} or more from years of losses", "fall_loss": f"falls from years with a profit to a loss of over {STAND_EVEN:.0%} of sales",
+        "fall_even": f"falls from years with a profit to a margin between -{STAND_EVEN:.0%} and {STAND_EVEN:.0%}", "fall_profit": f"falls from years with a profit to a margin still at {STAND_EVEN:.0%} or more"}
 
 
 def margin_stand(f, b, family):
@@ -265,23 +263,25 @@ def margin_stand(f, b, family):
     m0, mid, group = m[b["fy0"]], statistics.median(past), "commodity" if family == "commodity" else "ordinary"
     if abs(m0 - mid) < STAND_MIN or (mid <= 0 and m0 < STAND_HIGH):
         return None
-    fall = f"fall_loss_{group}" if m0 < 0 else "fall_to_low" if m0 < STAND_LOW else "fall_to_profit"
-    case = fall if m0 < mid else "rise_from_loss" if mid <= 0 else f"rise_{group}"
+    fall = "fall_loss" if m0 < -STAND_EVEN else "fall_even" if m0 < STAND_EVEN else "fall_profit"
+    case = f"{fall}_{group}" if m0 < mid else "rise_from_loss" if mid <= 0 else f"rise_{group}"
     return {"margin": m0, "middle": mid, "years": len(past), "case": case}
 
 
 def stand_line(st):
-    """The record's line on such a margin: the measured share still there, and what that share is at this company."""
+    """The record's line on such a margin: what to set aside first, the measured share of the gap still there, and the margins that is at this company in year 3. Neon (2026-12-29) would
+    leave the company's own margins out, as targets that draw a forecast; they stay as a range, since the readers did not use the group's figures alone (BASE_RATES)."""
     n, firms, kept, low, high = STAND[st["case"]]
-    up, gap = st["margin"] > st["middle"], st["margin"] - st["middle"]
-    least = f"had {low:.0%} of it or less" if low >= 0 else f"had {'lost' if up else 'made good'} more than all of it"
-    here = [f"{st['middle'] + k * gap:.4f}" for k in kept]
-    return (f"Base-year margin against the company's own past: {st['margin']:.4f}, {abs(gap):.4f} {'above' if up else 'below'} {st['middle']:.4f}, the middle of the {st['years']} fiscal years before it. "
-            f"What became of such margins (filed history, one-offs in the margin as filed, {n} cases of {firms} {WHAT[st['case']]}, by {STAND_MIN * 100:.0f} points or more; those that later failed or were bought counted up to their last "
-            f"report): of the {'rise' if up else 'fall'}, the middle company still had {kept[0]:.0%} one year later, {kept[1]:.0%} after two years, {kept[2]:.0%} after three and {kept[3]:.0%} after five; "
-            f"after three years one in four {least} and one in four still had {high:.0%} or more. At this company the middle case is a margin of "
-            f"{', '.join(here[:3])} and {here[3]} in years 1, 2, 3 and 5. Information, not an instruction: say in the reasons for op_margin and "
-            f"long_run_op_margin what makes this company keep more or less of it; where the filings name a one-off in the base year's operating income, quote it and judge the margin without it.")
+    gap, group = st["margin"] - st["middle"], st["case"].rsplit("_", 1)[-1]
+    who = WHAT["rise_from_loss"] if st["case"] == "rise_from_loss" else f"{group} companies, {WHAT[st['case'].rsplit('_', 1)[0]]}"
+    least = f"had {low:.0%} of it or less" if low >= 0 else "had all of it closed and more"
+    lo, mid, hi = sorted(st["middle"] + k * gap for k in (low, kept[2], high))
+    return (f"Base-year margin against the company's own past: {st['margin']:.4f}, {abs(gap) * 100:.0f} points {'above' if gap > 0 else 'below'} {st['middle']:.4f}, the middle of the {st['years']} fiscal years before it. "
+            f"First set aside a charge or gain in the base year's operating income that the filings name and the earlier years did not have (one that comes back most years stays in); what follows is for the gap that is "
+            f"left. What became of gaps of {STAND_MIN * 100:.0f} points or more (filed history, {n} cases of {firms} {who}; those that later failed or were bought counted up to their last report): the middle company "
+            f"still had {kept[0]:.0%} of the gap one year later, {kept[1]:.0%} after two years and {kept[2]:.0%} after three; after three years one in four {least} and one in four still had {high:.0%} or more. On this "
+            f"company's gap that is a margin of about {mid:.0%} in year 3, under {lo:.0%} for one in four and above {hi:.0%} for one in four. Information, not an instruction: say in the reasons for op_margin and "
+            f"long_run_op_margin what closes this company's gap, or keeps it open, faster or slower than that.")
 
 
 def nonop_lines(b):
@@ -788,32 +788,33 @@ def numeric_problems(obj, r):
     return p
 
 
-SPENDING_NET, SPENDING_STEADY = .05, .02
+SPENDING_NET, SPENDING_STEADY = .05, .10
 
 
 def new_spending(b, r, inp, v):
-    """What the forecast's own new plant earns, where a check of it means something: {net, share, made, earns, cost}, else None. net = capital spending less depreciation of years 1 to 5,
-    SPENDING_NET of sales or more; made = after-tax operating profit of year 5 over the base year's, with a margin within SPENDING_STEADY of it (a margin on its way back to normal says
-    nothing about new plant); earns < cost, the after-tax rate lenders and owners ask. Two regulated utilities stood at a fifth of their price this way (check68_new_spending_live.py)."""
+    """What the forecast's own new plant earns, where a check of it means something: {net, share, made, earns, cost}, else None. net = capital spending less depreciation of years 1 to 4
+    (what is spent in year 5 hardly earns in it), SPENDING_NET of sales or more; made = after-tax operating profit of year 5 over the base year's, with a margin within SPENDING_STEADY of the base
+    year's own (a margin on its way elsewhere says nothing about new plant); earns < cost, the after-tax rate lenders and owners ask. A regulated utility stood at a fifth of its price
+    this way (check68_new_spending_live.py)."""
     if not b.get("oi0") or not b.get("R0"):
         return None
     sales = [float(b["R0"])]
     for g in inp["rev_growth"]:
         sales.append(sales[-1] * (1 + float(g)))
-    net = sum(float(inp["capex_to_revenue"]) * s - d for s, d in zip(sales[1:], v["da_path"]))
+    net = sum(float(inp["capex_to_revenue"]) * s - d for s, d in zip(sales[1:5], v["da_path"]))
     m0, m5, tau, d = b["oi0"] / b["R0"], float(inp["op_margin"][-1]), b["tau"], b.get("delta") or 0.0
-    if net < SPENDING_NET * sum(sales[1:]) or abs(m5 - m0) > SPENDING_STEADY:
+    if net < SPENDING_NET * sum(sales[1:5]) or abs(m5 - m0) > SPENDING_STEADY * abs(m0):
         return None
     made, cost = (sales[-1] * m5 - b["oi0"]) * (1 - tau), r * (1 - d) + (b.get("kd") or 0.0) * (1 - tau) * d
-    return None if made >= cost * net else {"net": net, "share": net / sum(sales[1:]), "made": made, "earns": made / net, "cost": cost}
+    return None if made >= cost * net else {"net": net, "share": net / sum(sales[1:5]), "made": made, "earns": made / net, "cost": cost}
 
 
 def spending_question(q):
     """The one question back on such a forecast (first turn only; an answer that keeps the inputs is accepted and flagged)."""
-    return (f"inputs: your forecast puts {_money(q['net'])} of new capital spending beyond depreciation into years 1 to 5 ({q['share']:.0%} of sales), and after-tax operating profit in year 5 is {_money(abs(q['made']))} "
-            f"{'above' if q['made'] >= 0 else 'below'} the base year's: {q['earns']:.1%} on that spending, where its lenders and owners ask {q['cost']:.1%}. Check rev_growth, op_margin and capex_to_revenue against "
-            f"each other: spending the growth does not need, or growth and margins that leave out what the new plant is allowed or expected to earn. Correct what is inconsistent; where the filings do support all three "
-            f"(plant not in service yet, replacement at higher cost), keep them and say so with a quote in the reason for capex_to_revenue")
+    return (f"inputs: your forecast puts {_money(q['net'])} of new capital spending beyond depreciation into years 1 to 4 ({q['share']:.0%} of sales), and after-tax operating profit in year 5 is {_money(abs(q['made']))} "
+            f"{'above' if q['made'] >= 0 else 'below'} the base year's: {q['earns']:.1%} on that spending, where its lenders and owners ask {q['cost']:.1%}. Check rev_growth, op_margin and capex_to_revenue against each "
+            f"other once more. Change an input only where the filings show it does not fit the others; where they fit (plant not in service yet, replacement at higher cost, spending that is required or meant to earn "
+            f"little), keep all three and say which it is, with a quote, in the reason for capex_to_revenue")
 
 
 def verify_quotes(obj, texts):
@@ -1073,11 +1074,11 @@ def apply_events(b, a, ev):
 CASH_SMALL = .05          # cash_left_out: of the market value
 
 
-def cash_left_out(it, b):
-    """Whether a cash_not_free that failed its check a second time may simply be left out: all it could move is the smaller of the amount named and the cash counted, at most CASH_SMALL of
-    the market value. Three companies had no value at all for such an amount, one of them 0.5% of its market value (2026-12-29)."""
-    v, cap = IFF._printed(it["value"]), (b.get("capital") or {}).get("market_cap")
-    return bool(cap) and min(abs(float(v)) * float(IFF.SCALES[it["scale"]]) if v is not None else b["excess_cash"], b["excess_cash"]) <= CASH_SMALL * cap
+def cash_left_out(b):
+    """Whether a cash_not_free that failed its check a second time may simply be left out: all the cash counted, the most it could move, is at most CASH_SMALL of the market value (the amount
+    named is not taken for it: its number is what failed). Three companies had no value at all for such an item, one of them for 0.5% of its market value (2026-12-29)."""
+    cap = (b.get("capital") or {}).get("market_cap")
+    return bool(cap) and b["excess_cash"] <= CASH_SMALL * cap
 
 
 def read_adjustments(obj, b, texts, events=None, *, r=None, inp=None, price=None, attempt=1):
@@ -1103,7 +1104,7 @@ def read_adjustments(obj, b, texts, events=None, *, r=None, inp=None, price=None
                                 "amount sits INSIDE the counted cash (a minimum balance the company states, cash held for customers), or null")
             else:
                 cash = dict(cash, near_restricted=True)
-        if problems and attempt > 1 and cash_left_out(obj["cash_not_free"], b):
+        if problems and attempt > 1 and cash_left_out(b):
             left_out, problems, cash = problems[0], [], None
     if b.get("nonop_profile") and not problems:
         def vf(k):                                                       # the run valued with k held, at the read's own inputs (None: the base year)

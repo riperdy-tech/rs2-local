@@ -58,6 +58,16 @@ def test_a_debt_dear_for_its_countries_is_not_refinanced_without_them_and_a_chea
     assert em["kd_to"] == pytest.approx(0.045 + T.spread(em["coverage"], 0.04 - 0.045 - 0.03, R0) + 0.03) and em["value_per_share"] < run()["value_per_share"]
 
 
+def test_a_convertibles_coupon_says_nothing_about_what_the_market_will_ask():
+    known, coupon, fees = run(kd=0.012, interest0=0.6), run(kd=0.005, interest0=0.25), run(kd=0.30, interest0=15.0)      # 50 of debt each
+    s = coupon["kd_to"] - 0.045
+    assert s == pytest.approx(T.spread(coupon["coverage"], s, R0), abs=1e-9)                                             # the own spread is the one the other terms give
+    assert known["kd_to"] == pytest.approx(0.045 + T.spread(known["coverage"], 0.012 - 0.045, R0)) and coupon["kd_to"] > known["kd_to"]
+    assert fees["kd_to"] == pytest.approx(coupon["kd_to"], abs=1e-6)
+    em = run(kd=0.005, interest0=0.25, country_debt=0.03, em_borrower=True)                                              # its countries' part is put on top once
+    assert em["kd_to"] - 0.03 == pytest.approx(0.045 + T.spread(em["coverage"], em["kd_to"] - 0.03 - 0.045, R0), abs=1e-9)
+
+
 def test_the_spread_by_hand():
     assert T.spread(1.0, 0.02, 2e9) == pytest.approx(0.0381348)                     # -.0036 + .0176 + .260*.02 + .372*.0509
     assert T.spread(6.0, 0.01, 2e10) == pytest.approx(0.0139497, abs=1e-7)          # -.0036 + .0176 + .260*.01 + .372*.00835 - .0025*ln 10

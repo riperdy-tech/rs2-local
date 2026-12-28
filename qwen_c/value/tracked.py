@@ -23,7 +23,7 @@ import math
 
 from qwen_c.value import desk
 
-VERSION = "m3q.tracked.v3"     # v3 2026-12-28 the refinanced spread as companies later paid it: part own spread, part coverage, part size. v2 2026-12-26 short_lived: software and contract costs written off over five years. v1 2026-12-24
+VERSION = "m3q.tracked.v4"     # v4 2026-12-29 a filed rate outside OWN_RATE says nothing about what the market will ask. v3 2026-12-28 the refinanced spread as companies later paid it: part own spread, part coverage, part size. v2 2026-12-26 short_lived: software and contract costs written off over five years. v1 2026-12-24
 DeskRefusal = desk.DeskRefusal
 REFI_YEARS = 10                # how long until the whole debt has been refinanced
 TAX_YEARS = 5
@@ -41,6 +41,7 @@ SPREAD_LATER_RE = (.0091, .449, .293, 0.0)       # real estate (609 pairs, 55 co
 # interest over debt holds beyond the yield lenders ask (old dear coupons of years in which yields fell, fees), against our own names' debt at market (check63_level_today.py)
 BAA_THEN, LEVEL_GAP = .0216, -.0036
 OWN_SPREAD, SALES_FITTED, SPREAD_MIN = (-.03, .10), (2.5e8, 1e11), .0040
+OWN_RATE = (.01, .20)          # a filed rate outside it is a convertible's coupon or fees on a small debt: the own spread is then the one the other terms give
 # How much of a tax rate lasts (3,230 pairs of 1,089 companies from 2018 on, 3 and 5 years later, companies held out by fifths; check12_tax_fit.py): the weight on today's
 # rate is exp(-spread / TAX_DECAY), spread = the highest less the lowest of its last three yearly rates; the rest goes to TAX_LEVEL. The statutory rate the company
 # files, tried in the place of the level, missed by as much or more, also for companies whose statutory rate is not 21%
@@ -141,9 +142,10 @@ def value(d):
     if rf is not None and d["interest0"] > 0 and owed > 0:
         sold = d.get("treasury_sold")
         own = kd0 - (rf if sold is None else sold) - (d.get("country_debt", 0.0) if d.get("em_borrower") else 0.0)       # what its countries add is put on top below
-        kd1 = rf
+        kd1, s, known = rf, 0.0, OWN_RATE[0] <= kd0 <= OWN_RATE[1]
         for _ in range(30):
-            kd1 = rf + spread(profit / (kd1 * owed), own, R[0], re, d.get("baa"))
+            s = spread(profit / (kd1 * owed), own if known else s, R[0], re, d.get("baa"))
+            kd1 = rf + s
             kd1 += d.get("country_debt", 0.0) if d.get("em_borrower") else min(d.get("country_debt", 0.0), max(0.0, kd0 - kd1))
     kd_t = lambda t: kd0 + (kd1 - kd0) * min(1.0, t / REFI_YEARS)                                       # noqa: E731
     # years 1 to 5
