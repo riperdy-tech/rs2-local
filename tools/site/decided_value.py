@@ -788,6 +788,34 @@ def numeric_problems(obj, r):
     return p
 
 
+SPENDING_NET, SPENDING_STEADY = .05, .02
+
+
+def new_spending(b, r, inp, v):
+    """What the forecast's own new plant earns, where a check of it means something: {net, share, made, earns, cost}, else None. net = capital spending less depreciation of years 1 to 5,
+    SPENDING_NET of sales or more; made = after-tax operating profit of year 5 over the base year's, with a margin within SPENDING_STEADY of it (a margin on its way back to normal says
+    nothing about new plant); earns < cost, the after-tax rate lenders and owners ask. Two regulated utilities stood at a fifth of their price this way (check68_new_spending_live.py)."""
+    if not b.get("oi0") or not b.get("R0"):
+        return None
+    sales = [float(b["R0"])]
+    for g in inp["rev_growth"]:
+        sales.append(sales[-1] * (1 + float(g)))
+    net = sum(float(inp["capex_to_revenue"]) * s - d for s, d in zip(sales[1:], v["da_path"]))
+    m0, m5, tau, d = b["oi0"] / b["R0"], float(inp["op_margin"][-1]), b["tau"], b.get("delta") or 0.0
+    if net < SPENDING_NET * sum(sales[1:]) or abs(m5 - m0) > SPENDING_STEADY:
+        return None
+    made, cost = (sales[-1] * m5 - b["oi0"]) * (1 - tau), r * (1 - d) + (b.get("kd") or 0.0) * (1 - tau) * d
+    return None if made >= cost * net else {"net": net, "share": net / sum(sales[1:]), "made": made, "earns": made / net, "cost": cost}
+
+
+def spending_question(q):
+    """The one question back on such a forecast (first turn only; an answer that keeps the inputs is accepted and flagged)."""
+    return (f"inputs: your forecast puts {_money(q['net'])} of new capital spending beyond depreciation into years 1 to 5 ({q['share']:.0%} of sales), and after-tax operating profit in year 5 is {_money(abs(q['made']))} "
+            f"{'above' if q['made'] >= 0 else 'below'} the base year's: {q['earns']:.1%} on that spending, where its lenders and owners ask {q['cost']:.1%}. Check rev_growth, op_margin and capex_to_revenue against "
+            f"each other: spending the growth does not need, or growth and margins that leave out what the new plant is allowed or expected to earn. Correct what is inconsistent; where the filings do support all three "
+            f"(plant not in service yet, replacement at higher cost), keep them and say so with a quote in the reason for capex_to_revenue")
+
+
 def verify_quotes(obj, texts):
     """{key of inputs: (the quotes found word for word in the item they cite, the number given)}."""
     out = {}
@@ -1673,6 +1701,8 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
                     runner._write_json(run_dir / "raw" / f"attempt_{n}.json", {"messages": msgs, "response": content, "problems": [str(e)]})
                     result.update(status="engine_defect", reason="engine_defect", detail=str(e), attempts=attempts)
                     return _write(run_dir, result)
+            if not problems and family in FAMILIES and (n or stored.get("attempt") or 1) == 1 and (q := new_spending(b, r, obj["inputs"], base_v)):
+                problems = [spending_question(q)]
         att.update(outcome="ok" if not problems else "invalid", problems=problems)
         attempts.append(att)
         runner._write_json(run_dir / "raw" / f"attempt_{n}.json", {"messages": msgs, "response": content, "problems": problems})
@@ -1703,6 +1733,8 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
         flags.append(f"disposal_proceeds_held_to_interim_balance: {adj['capital_position']['disposal_held_to_interim']['taken_off']:,.0f} of the sale proceeds had left the company by the interim")
     if why_div:
         flags.append(f"dividends_since_base_year_not_read: {why_div}")
+    if family in FAMILIES and (q := new_spending(b, r, inp, base_v)):              # kept at the second turn
+        flags.append(f"new_spending_below_cost: the forecast's new plant earns {q['earns']:.1%} after tax against {q['cost']:.1%} asked")
     flags += [s for s in b["stamps"] if s.startswith("upc_share_classes_unresolved")]       # outside review 2026-12-20: a flag on the verdict
     if adj["capital_events"]:                                                    # WO_NC10a: what was taken from the interim, and what is doubtful in it
         flags += adj["capital_events"]["flags"] + adj["capital_events"]["stamps"]

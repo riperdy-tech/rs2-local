@@ -1019,7 +1019,7 @@ OFFER_REASON = "an offer to acquire the company is announced and pending: the pr
 ACQUIRED_REASON = "the company has been acquired: its shares are only a claim on the price paid, and are leaving the market"
 SEPARATION_REASON = ("the company separated or sold a large business after its last annual report, so the filed accounts behind this value describe a different company; "
                      "it gets a verdict from its first annual report after that")
-UNPRICED_REASON = ("the interest line in the accounts covers only a small part of the company's debt (a finance arm's interest sits in its operating costs), "
+UNPRICED_REASON = ("the interest line in the accounts covers only a small part of the company's debt (the rest is charged to operating costs, as at a finance arm, or added to the cost of plant being built), "
                    "so this value counts the cash in full and leaves most of the debt out")
 
 
