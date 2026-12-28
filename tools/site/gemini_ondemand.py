@@ -81,8 +81,9 @@ ARMS = {"gemini": {"model": "gemini-4-hydrogen-high", "floors": {"gemini-5h": 0.
         "opus": {"model": "claude-opus-5-5", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
         # sonnet: the same route as opus with the smaller model, at the same effort (operator 2026-11-17: test whether it gets close
         # at less quota). The everyday reader. Operator 2026-12-25, "Lock Sonnet 5.6 medium as the standard reader": Sonnet 5.5 at high
-        # effort put values 10% above GLM's, 5.6 at medium effort within 1% (same instructions)
-        "sonnet": {"model": "claude-sonnet-5-6", "effort": "medium", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
+        # effort put values 10% above GLM's, 5.6 at medium effort within 1% (same instructions). The week down to its last 1% since operator
+        # 2026-12-29 ("unless you explicitly need gemini helium analysis, run with sonnet"): it was 5% while Helium took over below it
+        "sonnet": {"model": "claude-sonnet-5-6", "effort": "medium", "floors": {"claude-5h": 0.10, "claude-weekly": 0.01}},
         # sonnet_medium: operator 2026-12-24, "Use sonnet 5.6 medium effort ... For the 25": the names of ask_again() only, with its own lock and runs
         "sonnet_medium": {"model": "claude-sonnet-5-6", "effort": "medium", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
         # haiku: operator 2026-12-18, the rest of the v3.6 re-review on Claude Haiku (same messages, same effort, its own lock and runs)
@@ -196,26 +197,25 @@ def leaves_stale_names():
 
 
 # Who reads a name when an arm's allowance is under its floor (same messages, same checks; the report records the model). Operator 2026-11-19: Gemini's go to
-# Claude Sonnet; operator 2026-12-27, "Use gemini while claude is spent": Sonnet's go to Gemini Helium. Both under their floors: wait
-FALLBACK = {"gemini": "sonnet", "sonnet": "helium"}
+# Claude Sonnet. Sonnet's went to Gemini Helium from 2026-12-27 to 2026-12-29; operator 2026-12-29: "unless you explicitly need gemini helium analysis,
+# run with sonnet", so that Gemini's week is kept for Neon, the reviewer. Sonnet's names now wait for Sonnet
+FALLBACK = {"gemini": "sonnet"}
 
 
 # Operator 2026-11-28: half of the Claude weekly allowance may go to the news re-reads, so that ten a day can be read.
-# Operator 2026-11-30: "We use gemini first. When it's used up, then use resort to sonnet." A news re-read is read like any other name:
-# Gemini, or Sonnet when Gemini's allowance is under its floor (choose_arm). Ten a day are queued while Gemini has room, or while Sonnet
-# has at least NEWS_ARM_WEEKLY_FLOOR of its weekly allowance left; otherwise news_watch queues three.
+# Since 2026-12-29 the room is the everyday reader's own (Gemini is kept for Neon): ten a day are queued while Sonnet has at least
+# NEWS_ARM_WEEKLY_FLOOR of its weekly allowance left, or while the day's reader is paid by the token; otherwise news_watch queues three.
 NEWS_ARM, NEWS_ARM_WEEKLY_FLOOR = "sonnet", 0.50
 
 
 def news_arm_has_room():
-    """True when the news re-reads have room: Gemini's allowances are above their floors, or Sonnet's weekly allowance left is at or above
-    NEWS_ARM_WEEKLY_FLOOR and its five-hour allowance is not under its floor. A meter that cannot be read is never read as room. The arm of
-    the process is left as it was."""
+    """True when the news re-reads have room: the everyday reader is paid by the token (API_ARMS), or Sonnet's weekly allowance left is at or
+    above NEWS_ARM_WEEKLY_FLOOR and its five-hour allowance is not under its floor. A meter that cannot be read is never read as room. The
+    arm of the process is left as it was."""
+    if daily_arm() in API_ARMS:
+        return True
     cur = ARM
     try:
-        set_arm("gemini")
-        if not quota_low():
-            return True
         set_arm(NEWS_ARM)
         m = meter()
         return m["claude-weekly"][0] >= NEWS_ARM_WEEKLY_FLOOR and m["claude-5h"][0] >= FLOORS["claude-5h"]

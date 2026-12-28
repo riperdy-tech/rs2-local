@@ -45,10 +45,16 @@ def _age(iso, now):
     return now - (t if t.tzinfo else t.astimezone())
 
 
+def gh(args):
+    """gh's stdout, run in the publish clone, so gh names the repository. Read as UTF-8: a commit message with a dash or a Chinese character in
+    it does not decode in this PC's own code page, and the whole answer was lost (2026-12-29)."""
+    return subprocess.run(["gh", *args], cwd=str(paths.resolve("screener_publish_repo")), capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=120, check=True).stdout
+
+
 def workflows(run=None):
     """{workflow file: problem or None}. `run(args)` returns gh's stdout; gh is run in the publish clone, so it names the repository."""
-    repo = paths.resolve("screener_publish_repo")
-    run = run or (lambda a: subprocess.run(["gh", *a], cwd=str(repo), capture_output=True, text=True, timeout=120, check=True).stdout)
+    run = run or gh
     out = {}
     for wf, what in WORKFLOWS.items():
         runs = [r for r in json.loads(run(["run", "list", "--workflow", wf, "--limit", "10", "--json", "status,conclusion,createdAt,url"]))
@@ -61,8 +67,7 @@ def workflows(run=None):
 
 def site_build(now, run=None):
     """The newest commit on the site's main without a finished build, once it is SITE_BUILD old. `run(args)` as in workflows()."""
-    repo = paths.resolve("screener_publish_repo")
-    run = run or (lambda a: subprocess.run(["gh", *a], cwd=str(repo), capture_output=True, text=True, timeout=120, check=True).stdout)
+    run = run or gh
     c = json.loads(run(["api", "repos/{owner}/{repo}/commits/main"]))
     at = c["commit"]["committer"]["date"]
     if _age(at, now) < SITE_BUILD:

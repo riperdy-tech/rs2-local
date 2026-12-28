@@ -600,7 +600,7 @@ def test_a_name_goes_to_the_fallback_arm_only_when_the_home_allowance_is_low_and
         assert G.choose_arm("gemini") == "gemini" and G.ARM == "gemini" and G.LOCK.name == "worker.lock"      # both low: wait at home
         left["gemini"] = 0.5
         assert G.choose_arm("gemini") == "gemini"
-        assert G.choose_arm("sonnet") == "helium" and G.ARM == "helium" and G.GEM_MODEL == G.ARMS["helium"]["model"]      # Claude spent: Gemini reads (2026-12-27)
+        assert G.choose_arm("sonnet") == "sonnet" and G.ARM == "sonnet"                 # Claude spent: its names wait, Gemini is kept for the reviewer (2026-12-29)
         left["sonnet"] = 0.5
         assert G.choose_arm("sonnet") == "sonnet"
         assert G.choose_arm("glm") == "glm"                       # an arm with no fallback stays itself
@@ -1389,17 +1389,18 @@ def test_the_news_note_is_pinned():
     assert hashlib.sha256(D.news_note(["x"]).encode()).hexdigest() == "3e3515eb868f3a9018f1ab676f5d4ef7675e6a1f6a092f6ec87f7075a5b42c30"
 
 
-def test_the_news_re_reads_have_room_while_gemini_has_or_else_at_half_sonnets_weekly_allowance(monkeypatch):
+def test_the_news_re_reads_have_room_at_half_sonnets_weekly_allowance_or_with_a_reader_paid_by_the_token(monkeypatch):
     left = {"gemini-weekly": 0.30, "gemini-5h": 0.90, "claude-weekly": 0.10, "claude-5h": 0.60}
     asked = []
     monkeypatch.setattr(G, "meter", lambda: asked.append(G.ARM) or {k: (left[k], None) for k in left})
+    monkeypatch.setattr(G, "daily_arm", lambda today=None: "sonnet")
     try:
         G.set_arm("sonnet")
-        assert G.news_arm_has_room() and asked == ["gemini"] and G.ARM == "sonnet"      # Gemini first (operator 2026-11-30); the arm is left as it was
+        assert not G.news_arm_has_room() and asked == ["sonnet"]                        # what Gemini has left is no room: it is the reviewer's (2026-12-29)
         G.set_arm("gemini")
-        left.update({"gemini-weekly": 0.01, "claude-weekly": 0.50})
+        left["claude-weekly"] = 0.50
         asked.clear()
-        assert G.news_arm_has_room() and asked == ["gemini", "sonnet"] and G.ARM == "gemini" and G.LOCK.name == "worker.lock"
+        assert G.news_arm_has_room() and asked == ["sonnet"] and G.ARM == "gemini" and G.LOCK.name == "worker.lock"      # the arm is left as it was
         left["claude-weekly"] = 0.49
         assert not G.news_arm_has_room()
         left.update({"claude-weekly": 0.80, "claude-5h": 0.05})
@@ -1409,6 +1410,8 @@ def test_the_news_re_reads_have_room_while_gemini_has_or_else_at_half_sonnets_we
             raise OSError("meter not read")
         monkeypatch.setattr(G, "meter", broken)
         assert not G.news_arm_has_room() and G.ARM == "gemini"               # a meter that cannot be read is never room
+        monkeypatch.setattr(G, "daily_arm", lambda today=None: "glm")
+        assert G.news_arm_has_room() and G.ARM == "gemini"                   # paid by the token: no allowance to pace on
         assert (G.NEWS_ARM, G.NEWS_ARM_WEEKLY_FLOOR) == ("sonnet", 0.50)
     finally:
         G.set_arm("gemini")

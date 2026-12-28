@@ -73,6 +73,15 @@ def test_a_site_update_its_host_never_built_is_told_after_an_hour(monkeypatch, t
     assert "(failure)" in watch.site_build(now, api("failure", [{"context": "host"}]))
 
 
+def test_the_answer_of_gh_is_read_as_utf_8_whatever_a_commit_message_holds(monkeypatch, tmp_path):
+    """2026-12-29: a dash and Chinese characters in a commit message did not decode in this PC's own code page, and the answer came back as None."""
+    monkeypatch.setattr(watch.paths, "resolve", lambda key: tmp_path)
+    real, text = watch.subprocess.run, '{"commit": {"message": "A simpler site \u2014 \u4f30\u503c\u2026"}}'
+    code = f"import sys; sys.stdout.buffer.write({text!r}.encode('utf-8'))"
+    monkeypatch.setattr(watch.subprocess, "run", lambda args, **kw: real([sys.executable, "-c", code], **kw))
+    assert watch.gh(["api", "x"]) == text
+
+
 def test_the_hourly_look_runs_once_an_hour_and_never_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(watch, "STATE", tmp_path / "watch.json")
     looks = []
