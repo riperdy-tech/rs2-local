@@ -11,8 +11,8 @@ The equity flow of year t, everything in dollars:
     I_t  net investment             = capex_t - D&A_t + w (R_t - R_t-1) in years 1 to 5; g_t+1 P_t / RONIC_t in the fade, with the gap between the two at year 5 fading out
     D_t  debt                       = max(0, D_t-1 + delta I_t), also where I_t is negative: a release of capital repays its share of the debt
     Flow_t = P_t - I_t + (D_t - D_t-1) - kd_t (1 - tau_t) (D_t-1 + D_t) / 2 - lease_t + tau_t A_t
-    kd_t moves in ten equal steps from the filed rate to rf + spread(coverage), and stays there. Coverage: operating profit of years 3 to 5 over the interest the
-         debt of those years costs at that very rate (a fixed point, from the Treasury yield up), so that cheap old coupons cannot make a deep debt look safe
+    kd_t moves in ten equal steps from the filed rate to rf + spread(coverage, own spread, size), and stays there. Coverage: operating profit of years 3 to 5 over the
+         interest the debt of those years costs at that very rate (a fixed point, from the Treasury yield up), so that cheap old coupons cannot make a deep debt look safe
          A company that earns in risky countries is not refinanced at a rate without them: `country_debt` (country.py; 2026-12-25) goes on top: whole where
          `em_borrower`; for the others never above the filed rate, which already holds what their lenders ask
     tau_t moves in five equal steps from the base year's rate to `tau_long` (tax_long)
@@ -23,16 +23,24 @@ import math
 
 from qwen_c.value import desk
 
-VERSION = "m3q.tracked.v2"     # v2 2026-12-26 short_lived: software and contract costs written off over five years. v1 2026-12-24
+VERSION = "m3q.tracked.v3"     # v3 2026-12-28 the refinanced spread as companies later paid it: part own spread, part coverage, part size. v2 2026-12-26 short_lived: software and contract costs written off over five years. v1 2026-12-24
 DeskRefusal = desk.DeskRefusal
 REFI_YEARS = 10                # how long until the whole debt has been refinanced
 TAX_YEARS = 5
 NO_DEBT_RATE = 0.02            # a debt that starts at 0 and grows: the rate above the Treasury until it is refinanced
-# Pretax interest coverage -> spread over the Treasury: Damodaran, ratings.xls, January 2026; companies of $5 billion of market value or more, and smaller ones.
-# Below the last line the spread is SPREAD_MAX (his B-): a weaker rating prices a default, which the low case holds already
-SPREAD_LARGE = ((8.5, .0040), (6.5, .0055), (5.5, .0070), (4.25, .0078), (3, .0089), (2.5, .0111), (2.25, .0138), (2, .0184), (1.75, .0275), (1.5, .0321))
-SPREAD_SMALL = ((12.5, .0040), (9.5, .0055), (7.5, .0070), (6, .0078), (4.5, .0089), (4, .0111), (3.5, .0138), (3, .0184), (2.5, .0275), (2, .0321))
-SPREAD_MAX, LARGE_CAP = .0509, 5e9
+# Pretax interest coverage -> spread over the Treasury: Damodaran, ratings.xls, January 2026, smaller companies; each line's spread at the middle of the line, straight
+# between them. Below the first point it stays (his B-): a weaker rating prices a default, which the low case holds already
+SPREAD_AT = ((1.5, .0509), (2.25, .0321), (2.75, .0275), (3.25, .0184), (3.75, .0138), (4.25, .0111), (5.25, .0089), (6.75, .0078), (8.5, .0070), (11, .0055), (15, .0040))
+# What companies paid over the Treasury 7 to 10 years later (15,705 pairs of 1,097 companies, 2009 to 2026, failed ones included, companies held out by fifths;
+# check59_own_spread_lasts.py, check64_level_and_weak.py): a + b x their own spread at the start + c x the table's at their later coverage + d x ln(sales / $2 billion).
+# It misses by 1.40 points, the table alone by 1.80 and the own spread kept by 1.83: the table asks too much of weak companies (5.1 against 4.1 paid) and too little of
+# strong ones (0.4 against 1.7). Steps for coverage under 1.5 add nothing: those who lasted paid no more
+SPREAD_LATER = (.0176, .260, .372, -.0025)
+SPREAD_LATER_RE = (.0091, .449, .293, 0.0)       # real estate (609 pairs, 55 companies), coverage before depreciation as here: its own spread lasts longer
+# The level moves with the market's own spread (Moody's Baa less the 10-year Treasury): 2.16 points on average over the years of those pairs, which count it 0.72 to 1. LEVEL_GAP: what
+# interest over debt holds beyond the yield lenders ask (old dear coupons of years in which yields fell, fees), against our own names' debt at market (check63_level_today.py)
+BAA_THEN, LEVEL_GAP = .0216, -.0036
+OWN_SPREAD, SALES_FITTED, SPREAD_MIN = (-.03, .10), (2.5e8, 1e11), .0040
 # How much of a tax rate lasts (3,230 pairs of 1,089 companies from 2018 on, 3 and 5 years later, companies held out by fifths; check12_tax_fit.py): the weight on today's
 # rate is exp(-spread / TAX_DECAY), spread = the highest less the lowest of its last three yearly rates; the rest goes to TAX_LEVEL. The statutory rate the company
 # files, tried in the place of the level, missed by as much or more, also for companies whose statutory rate is not 21%
@@ -43,9 +51,16 @@ TAX_MIN_MARGIN = .03                             # a year whose pretax profit is
 TONNAGE_SIC = (4400, 4412)                       # shipping: taxed by the ship's tonnage
 
 
-def spread(coverage, market_cap):
-    table = SPREAD_LARGE if (market_cap or 0) >= LARGE_CAP else SPREAD_SMALL
-    return next((s for c, s in table if coverage > c), SPREAD_MAX)
+def spread(coverage, own, sales, real_estate=False, baa=None):
+    """The spread over the Treasury a debt is refinanced at. own: the rate paid now less the mean 10-year Treasury of the five years the debt was sold in. baa: the market's
+    Baa spread of the last three months (None: as in the years of the fit)."""
+    table, above = SPREAD_AT[0][1], [i for i, (c, _) in enumerate(SPREAD_AT) if coverage > c]
+    if above:
+        (c0, s0), (c1, s1) = SPREAD_AT[above[-1]], SPREAD_AT[min(above[-1] + 1, len(SPREAD_AT) - 1)]
+        table = s0 + (s1 - s0) * (coverage - c0) / (c1 - c0) if c1 > c0 else s0
+    a, b, c, d = SPREAD_LATER_RE if real_estate else SPREAD_LATER
+    held = lambda x, lo, hi: min(max(x, lo), hi)                                                        # noqa: E731
+    return max(SPREAD_MIN, LEVEL_GAP + ((baa - BAA_THEN) if baa is not None else 0.0) + a + b * held(own, *OWN_SPREAD) + c * table + d * math.log(held(sales, *SALES_FITTED) / 2e9))
 
 
 def tax_long(tau, revenue, pretax, tax, fy0, *, own_law=False):
@@ -89,7 +104,7 @@ def _da_path(rev, capex, d_ratio, ppe, short=None):
 
 def value(d):
     """d: revenue R_0..R_5, op_margin 1..5, op_margin_long, capex 1..5, d_ratio, ppe, short_lived (or None), w, p_ratio, rou_ratio, amort_schedule, amort_thereafter, other, nci (share of
-    revenue), interest0, kd (or None), delta, tau, tau_long, rf (or None), country_debt (absent: 0), em_borrower (absent: no), market_cap, r, g_T, F, ronic0, ronic_T, shares, excess_cash, stub_days, mid_year, real_estate.
+    revenue), interest0, kd (or None), delta, tau, tau_long, rf (or None), country_debt (absent: 0), em_borrower (absent: no), treasury_sold (the mean Treasury of the five years to the base year's end; absent or None: rf), baa (the market's Baa spread now, or None), r, g_T, F, ronic0, ronic_T, shares, excess_cash, stub_days, mid_year, real_estate.
     Returns the value per share and the schedule, in desk.value_operating's names where the two share a thing."""
     R, m, cx, F = [float(x) for x in d["revenue"]], [float(x) for x in d["op_margin"]], [float(x) for x in d["capex"]], int(d["F"])
     r, gT, delta, tau, tau_l = (float(d[k]) for k in ("r", "g_T", "delta", "tau", "tau_long"))
@@ -124,9 +139,11 @@ def value(d):
         debt.append(max(0.0, debt[-1] + delta * x))
     owed, profit, kd1 = (debt[2] / 2 + debt[3] + debt[4] + debt[5] / 2) / 3, sum(pre[t] + (da[t] if re else 0.0) for t in (2, 3, 4)) / 3, kd0
     if rf is not None and d["interest0"] > 0 and owed > 0:
+        sold = d.get("treasury_sold")
+        own = kd0 - (rf if sold is None else sold) - (d.get("country_debt", 0.0) if d.get("em_borrower") else 0.0)       # what its countries add is put on top below
         kd1 = rf
         for _ in range(30):
-            kd1 = rf + spread(profit / (kd1 * owed), d.get("market_cap"))
+            kd1 = rf + spread(profit / (kd1 * owed), own, R[0], re, d.get("baa"))
             kd1 += d.get("country_debt", 0.0) if d.get("em_borrower") else min(d.get("country_debt", 0.0), max(0.0, kd0 - kd1))
     kd_t = lambda t: kd0 + (kd1 - kd0) * min(1.0, t / REFI_YEARS)                                       # noqa: E731
     # years 1 to 5

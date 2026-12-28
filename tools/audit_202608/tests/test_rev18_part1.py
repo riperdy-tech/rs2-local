@@ -602,6 +602,14 @@ def test_bill_rate_mean_is_the_dtb3_mean_over_the_window_as_a_fraction(tmp_path,
     assert none is None and why.startswith("no_raw_observations_parquet")
 
 
+def test_bill_rate_mean_takes_the_series_into_the_query_and_the_source_text(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs2_data, "bill_rate_mean", REAL_BILL_RATE_MEAN)
+    monkeypatch.setenv("MRI_DIR", str(_fred_store(tmp_path, [("DTB3", "2025-06-30", 5.0), ("DGS10", "2025-06-30", 4.0), ("DGS10", "2025-07-01", 3.0)])))
+    rate, why = rs2_data.bill_rate_mean("2024-12-31", "2025-12-31", "DGS10")
+    assert rate == pytest.approx(0.035) and why.startswith("DGS10_mean(2 observations")
+    assert rs2_data.bill_rate_mean("2020-01-01", "2020-12-31", "DGS10")[1].startswith("no_DGS10_observations")
+
+
 # ---- the pack: the cash term reaches the facts, the reference and the desk ---------------------------------------------------------
 
 def _pack_with_bill_rate(monkeypatch, rate, sector="Industrials", pilot_arm=None):

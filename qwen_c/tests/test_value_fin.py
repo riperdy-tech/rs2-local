@@ -215,3 +215,35 @@ def test_memo_renders_a_financial_result(ctx):
     text = memo.render(result)
     assert "- **roe.y1**: last, 0.1049 (record-neutral 0.1034), up; driver record_persistence" in text and "Tax" not in text
     assert "  - [A2.s1] Our return on equity in commercial lending was 14.0% for the year." in text
+
+
+# ------------------------------------------------------------------ the units of outside partners (inputs v35)
+def holders(shares=200.0, stamps=(), **over):
+    """Own profit 100 on 200 diluted shares, 100 of them basic, filed diluted EPS 1.0, and an outside share of the profit."""
+    f = dict({"eps_diluted": 1.0, "basic_shares": 100.0, "nci_income": 50.0}, **over)
+    stamps = list(stamps)
+    got = inputs.own_holders_shares({k: {"values": [{"end": ENDS[-1], "value": v}]} for k, v in f.items() if v is not None}, ENDS[-1], 100.0, shares, stamps)
+    return got, stamps
+
+
+def test_the_partners_units_leave_the_share_count():
+    got, stamps = holders(stamps=[inputs.SCALE_GAP_PREFIX + "-50%", "other"])
+    assert got == 100.0 and stamps == ["other", "shares_without_partners_units:100_of_200"]
+    assert holders(nci_income=None, nci_equity=50.0)[0] == 100.0
+
+
+@pytest.mark.parametrize("over", [{"nci_income": None}, {"nci_income": 0.0}])
+def test_the_count_stays_without_an_outside_share(over):
+    assert holders(**over) == (200.0, [])
+
+
+def test_the_count_stays_where_convertible_shares_are_filed():
+    assert holders(shares_of_convertibles=10.0) == (200.0, [])
+
+
+def test_the_count_stays_where_the_basic_count_does_not_meet_the_eps_either():
+    assert holders(basic_shares=150.0) == (200.0, [])
+
+
+def test_the_count_stays_where_the_diluted_one_already_meets_the_eps():
+    assert holders(eps_diluted=0.5) == (200.0, [])

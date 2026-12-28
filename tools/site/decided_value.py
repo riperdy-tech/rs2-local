@@ -37,16 +37,17 @@ import statistics
 import re
 import sys
 import time
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+import rs2_data  # noqa: E402
 from qwen_c import contract, runner, sec_store, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, distributions, facts, inputs, menu, ranges, run as vrun, task as vtask, tracked  # noqa: E402
 import interest_from_filing as IFF  # noqa: E402                    # WO_NC9a: the digit-in-quote rule and the scales
 
-DECIDED_VERSION = "decided.v4.8 2026-12-27 a flatter line of return for beta"     # v4.8 (operator 2026-12-27): a third of a beta's distance from 1 is charged and the rate band follows (coe v8); a business sold since the base year holds the verdict as a separation does (gemini_ondemand). v4.7 (outside review 2026-12-26): the interest the income statement charges stands where only interest paid was read, and what a net interest line leaves out is the interest on cash (inputs v34); a convertible note counts once, as debt under its conversion price and as shares above it (as_converted); software and contract costs are written off over five years, and plant filed together with finance leases is read (tracked v2); a purchase or sale a later filing says was completed after the newest interim report counts (task text). v4.6 (outside review 2026-12-25): the debt is never less than the lines the balance sheet prints, own tags included (inputs v33); the similar cases of a company whose margins swung more than twice as far as theirs are moved apart (ranges v2). v4.5 (outside review 2026-12-25, every debt line held against the balance sheet): the part due within a year where the filed total is only the long-term line, and no lease twice (inputs v32). v4.4 (A5, outside review 2026-12-25): the interest on a dealer's floor-plan notes is a cost that grows with sales, no longer the debt's (its notes were never in the debt): the refinancing leaves it alone and it does not raise the debt's rate; a stored reply may quote a filing that has left the packet since. v4.3 (C3, outside review 2026-12-25): the record prints the return the company earned on the tangible capital it added, the BASE RATES what companies earned on theirs, and the task asks for the reason to differ; a stored forecast is kept. v4.2 (A5, outside review 2026-12-25): finance leases and long-term loans filed under their own names are debt (inputs v30); no new forecast. v4.1.1 (outside review 2026-12-25): the record asks for unbiased expected cash flows with their real troubles in them, no safety margin on top; country.py v1.1. v4.1 (operator and outside review 2026-12-25): the required return holds the points for the countries the sales come from (coe v7, country.py, countries.py), and the record says so. v4.0 (operator and outside review 2026-12-24, record stocks-workspace docs/VALUATION_CHECKLIST.md): the market premium of two methods over 12 months (coe v6); debt that adds up, its refinancing, other items flat in dollars, a tax rate that goes where such rates go (tracked.py); low and high from what happened to similar companies (ranges.py); the prompt's base rates of organic growth and of commodity margins, failed companies included. v3.10 (operator 2026-12-23): a year's cash counts from the middle of the year (desk.roll_years); an insurer's beta is at least 0.72 (coe v5); a run names the model that judged it. v3.9 (own audit 2026-12-23, record docs/RR_valuation_audit_2026-12-23.md): dividends paid since the base year leave the value (capital_position); cash first pays the debt, and net cash left is at face beside an operating equity discounted at the stock's beta unlevered for it (net_cash); the proceeds of a large sale are held to the interim's filed balance (tax and other payments left it); where the read says the filed tax rate will not last, the current year's filed rate, between the filed and the statutory one (tax_adjusted). Inputs v29, facts v22.   # v3.8.7 (operator 2026-12-22): cash interest paid is interest also where cash covers the debt (inputs v28); v3.8.6 reports it does not touch are kept (KEPT_BY_COVERED_DEBT).   # v3.8.6 (outside audit 2026-12-22): a substituted interest is no longer inside the non-operating items (it was zeroed with them), depreciation is never negative (inputs v27); the newest interim's basic share count carries the dilution (interim_dilution); a broker-dealer or exchange funded by its customers' balances takes the financial route (value_family v3). Earlier v3.8 reports none of these touches are kept (KEPT_BY_AUDIT).   # v3.8.5 (outside review and operator 2026-12-20): a base year whose negative minority share dominates while pretax income is at or below 0 in most filed years is not valued (nci_negative_loss_dominant: a GAAP residual-earnings value is not reliable there); an Up-C whose all-class count is far above the share count used is flagged upc_share_classes_unresolved (inputs v26). Reports valued on v3.8.4 (and those kept from earlier versions) that neither touches are kept (UNCHANGED_BY_NCI_LOSS).   # v3.8.4 (QC 2026-12-20): a non-operating history too short to test (under OP_PERSISTENT years) counts as a leak where the operating-income check persists and the base year's non-operating cost offsets at least OP_OFFSET of the excess; reports valued on v3.8.3 that this does not touch are kept (UNCHANGED_BY_SHORT_LEAK).   # v3.8.3 (operator 2026-12-20): the operating-income check (filed operating income against gross profit less SG&A): stamped and stated in the record only where it trips; where the excess persists and the items below are a net cost, mode zero is refused and code's figure never 0 (inputs v25, facts v20). Reports valued on v3.8.2 that the check does not trip are kept (UNCHANGED_BY_OP_CHECK).   # v3.8.2 (operator 2026-12-20): where the two runs' non-operating amounts alone move the value 5% or more apart, both are valued at code's own amount (nonop_tiebreak), the reads' kept and stamped.   # v3.8.1 (GLM trial 2026-12-20): where a history of 3+ years trips no check the base year is held whatever the read answers (a shorter history keeps the read's checked answer); an answer still refused at the last attempt falls back to code's figure (0 on a swinging series, else the earlier years' median), flagged; wider ended and transient terms.   # v3.8 (G2 and the outside review 2026-12-19): the non-operating items other than interest are the read's non_operating_recurring (zero, itemized or a filed anchor), checked against their filed history; null keeps the base year where no check trips; the record shows the history and its tagged lines; a negative minority share is 0; the preferred charge follows the year-end balance; dilution is added to the year-end count (inputs v24, facts v19).   # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
+DECIDED_VERSION = "decided.v4.9 2026-12-28 the low side"     # v4.9 (operator 2026-12-28, agreed with the outside reviewer): old debt is refinanced at what such companies later paid (tracked v3), not at the coverage table alone; a tax rate the read calls over goes to the statutory one where this year shows none; disputed taxes are taken off; partners' units leave the financial route's share count; no value under 0. v4.8 (operator 2026-12-27): a third of a beta's distance from 1 is charged and the rate band follows (coe v8); a business sold since the base year holds the verdict as a separation does (gemini_ondemand). v4.7 (outside review 2026-12-26): the interest the income statement charges stands where only interest paid was read, and what a net interest line leaves out is the interest on cash (inputs v34); a convertible note counts once, as debt under its conversion price and as shares above it (as_converted); software and contract costs are written off over five years, and plant filed together with finance leases is read (tracked v2); a purchase or sale a later filing says was completed after the newest interim report counts (task text). v4.6 (outside review 2026-12-25): the debt is never less than the lines the balance sheet prints, own tags included (inputs v33); the similar cases of a company whose margins swung more than twice as far as theirs are moved apart (ranges v2). v4.5 (outside review 2026-12-25, every debt line held against the balance sheet): the part due within a year where the filed total is only the long-term line, and no lease twice (inputs v32). v4.4 (A5, outside review 2026-12-25): the interest on a dealer's floor-plan notes is a cost that grows with sales, no longer the debt's (its notes were never in the debt): the refinancing leaves it alone and it does not raise the debt's rate; a stored reply may quote a filing that has left the packet since. v4.3 (C3, outside review 2026-12-25): the record prints the return the company earned on the tangible capital it added, the BASE RATES what companies earned on theirs, and the task asks for the reason to differ; a stored forecast is kept. v4.2 (A5, outside review 2026-12-25): finance leases and long-term loans filed under their own names are debt (inputs v30); no new forecast. v4.1.1 (outside review 2026-12-25): the record asks for unbiased expected cash flows with their real troubles in them, no safety margin on top; country.py v1.1. v4.1 (operator and outside review 2026-12-25): the required return holds the points for the countries the sales come from (coe v7, country.py, countries.py), and the record says so. v4.0 (operator and outside review 2026-12-24, record stocks-workspace docs/VALUATION_CHECKLIST.md): the market premium of two methods over 12 months (coe v6); debt that adds up, its refinancing, other items flat in dollars, a tax rate that goes where such rates go (tracked.py); low and high from what happened to similar companies (ranges.py); the prompt's base rates of organic growth and of commodity margins, failed companies included. v3.10 (operator 2026-12-23): a year's cash counts from the middle of the year (desk.roll_years); an insurer's beta is at least 0.72 (coe v5); a run names the model that judged it. v3.9 (own audit 2026-12-23, record docs/RR_valuation_audit_2026-12-23.md): dividends paid since the base year leave the value (capital_position); cash first pays the debt, and net cash left is at face beside an operating equity discounted at the stock's beta unlevered for it (net_cash); the proceeds of a large sale are held to the interim's filed balance (tax and other payments left it); where the read says the filed tax rate will not last, the current year's filed rate, between the filed and the statutory one (tax_adjusted). Inputs v29, facts v22.   # v3.8.7 (operator 2026-12-22): cash interest paid is interest also where cash covers the debt (inputs v28); v3.8.6 reports it does not touch are kept (KEPT_BY_COVERED_DEBT).   # v3.8.6 (outside audit 2026-12-22): a substituted interest is no longer inside the non-operating items (it was zeroed with them), depreciation is never negative (inputs v27); the newest interim's basic share count carries the dilution (interim_dilution); a broker-dealer or exchange funded by its customers' balances takes the financial route (value_family v3). Earlier v3.8 reports none of these touches are kept (KEPT_BY_AUDIT).   # v3.8.5 (outside review and operator 2026-12-20): a base year whose negative minority share dominates while pretax income is at or below 0 in most filed years is not valued (nci_negative_loss_dominant: a GAAP residual-earnings value is not reliable there); an Up-C whose all-class count is far above the share count used is flagged upc_share_classes_unresolved (inputs v26). Reports valued on v3.8.4 (and those kept from earlier versions) that neither touches are kept (UNCHANGED_BY_NCI_LOSS).   # v3.8.4 (QC 2026-12-20): a non-operating history too short to test (under OP_PERSISTENT years) counts as a leak where the operating-income check persists and the base year's non-operating cost offsets at least OP_OFFSET of the excess; reports valued on v3.8.3 that this does not touch are kept (UNCHANGED_BY_SHORT_LEAK).   # v3.8.3 (operator 2026-12-20): the operating-income check (filed operating income against gross profit less SG&A): stamped and stated in the record only where it trips; where the excess persists and the items below are a net cost, mode zero is refused and code's figure never 0 (inputs v25, facts v20). Reports valued on v3.8.2 that the check does not trip are kept (UNCHANGED_BY_OP_CHECK).   # v3.8.2 (operator 2026-12-20): where the two runs' non-operating amounts alone move the value 5% or more apart, both are valued at code's own amount (nonop_tiebreak), the reads' kept and stamped.   # v3.8.1 (GLM trial 2026-12-20): where a history of 3+ years trips no check the base year is held whatever the read answers (a shorter history keeps the read's checked answer); an answer still refused at the last attempt falls back to code's figure (0 on a swinging series, else the earlier years' median), flagged; wider ended and transient terms.   # v3.8 (G2 and the outside review 2026-12-19): the non-operating items other than interest are the read's non_operating_recurring (zero, itemized or a filed anchor), checked against their filed history; null keeps the base year where no check trips; the record shows the history and its tagged lines; a negative minority share is 0; the preferred charge follows the year-end balance; dilution is added to the year-end count (inputs v24, facts v19).   # v3.7 (base audit 2026-12-19): cash_not_free is cash INSIDE the counted line (the record names the line and the restricted cash filed outside it) and a named amount equal to that outside cash is refused; preferred dividends held as a fixed charge; the minority share grows with revenue; the year-end share count (inputs v23). v3.6: capex_to_revenue counts the right-of-use additions of future leases where the depreciation includes right-of-use assets. v3.5: the plant rule takes the life from net plant and keeps amortization with no schedule (inputs v22); capex_to_revenue counts every capitalized outlay; flags depreciation_above_capex and capex_below_record. v3.4: the own beta is a daily winsorized beta with a one-year decay (beta v3, coe v4); the rate band is the beta's measured error times the premium. v3.3: the own-beta weight is Vasicek (beta v2, coe v3). v3.2: depreciation follows the read's capex (inputs.plant_rule), the cost of equity from the company's own beta (coe v2, beta.py), the value at +-1 point of the rate, the EBITDA-margin flag
 # v3.1 2026-11-20 WO_NC10a: a checked read figure above the XBRL one is used (the XBRL concept is narrower);
 # where the XBRL is there, a read figure that fails its check is dropped and stamped, not a repair turn or a no call; a cover page with one
 # count per class of stock keeps the base share count (the read's figure is not used); so does a count only the read gives that moves more
@@ -94,7 +95,7 @@ SITUATION_FLAGS = ("tax_rate_representative", "debt_level_representative")      
 SURFACED_STAMPS = (inputs.E0_DEFERRED, "shares_unreconciled_no_eps", "working_capital_unclassified_balance_sheet", "pretax_derived_from_net_income_nci_tax", "nci_income_includes_redeemable_nci",
                    "debt_from_senior_notes_tags_parts_reconciled", "oi_interest_from_cash_interest_paid", "shares_from_partnership_units_reconciled_with_per_unit_eps")
 SURFACED_PREFIXES = (inputs.SCALE_GAP_PREFIX, "oi_record_years_from_cash_interest_paid:", "preferred_dividends_taken_as_0_eps_times_shares_reconciles:", "preferred_balance_not_filed_taken_as_0:",
-                     "ix_read:", "interest_ifrs_expense_for_finance_costs:", "shares_from_ix_class_members:", "shares_reconciled_with_class_eps")     # WO_UV3: figures read from the filing's inline XBRL
+                     "ix_read:", "interest_ifrs_expense_for_finance_costs:", "shares_from_ix_class_members:", "shares_reconciled_with_class_eps", "shares_without_partners_units:")     # WO_UV3: figures read from the filing's inline XBRL
 FADE_YEARS = (1, 25)                      # the range the prompt states for fade_years (the reference test's own)
 
 SYSTEM = ("You are an equity analyst setting the inputs of a discounted cash flow valuation for one company, from its filings. Decide each "
@@ -830,18 +831,21 @@ def net_cash(b, r):
 
 
 TAX_NO = "tax_rate_from_current_year"
+UNDER_ZERO, DISPUTED_FLAG = "value_under_zero_shown_as_0", 0.02
 
 
 def tax_adjusted(f, b, market_cap, obj, code_ev):
     """(the base, the record or None): where the read says the base year's tax rate is not one the company can keep, the base at the current year's filed
     rate (the newest interim's, year to date), held between the base year's rate and the statutory one: from below, never above the filed statutory rate
-    plus STATUTORY_UPLIFT (state tax); from above, never under the statutory rate. The filed base stays where either is not filed."""
+    plus STATUTORY_UPLIFT (state tax; US filers); from above, never under the statutory rate. Where the year to date shows no usable rate (a loss before tax, a rate above
+    tracked.TAX_MAX_FITTED, or no report of this year yet: v4.9), the statutory rate with that uplift. The filed base stays where no statutory rate is filed."""
     y1, fy0 = (code_ev or {}).get("tax"), b["fy0"]
     stat = inputs.statutory_rate(f, fy0)
-    if obj["situation"]["tax_rate_representative"]["answer"] != "no" or b.get("tax_fallback") or not y1 or stat is None:
+    if obj["situation"]["tax_rate_representative"]["answer"] != "no" or b.get("tax_fallback") or not code_ev or stat is None:
         return b, None
-    lo, hi = min(b["tau"], stat[0]), max(b["tau"], stat[0] + inputs.STATUTORY_UPLIFT)
-    tau = min(max(y1["rate"], lo), hi)
+    top = stat[0] + (inputs.STATUTORY_UPLIFT if abs(stat[0] - US_STATUTORY) < 1e-9 else 0.0)
+    usable = y1 is not None and y1["rate"] <= tracked.TAX_MAX_FITTED
+    tau = min(max(y1["rate"], min(b["tau"], stat[0])), max(b["tau"], top)) if usable else top
     if abs(tau - b["tau"]) < 0.01:
         return b, None
     try:
@@ -849,7 +853,31 @@ def tax_adjusted(f, b, market_cap, obj, code_ev):
     except desk.DeskRefusal:
         return b, None
     a.update({k: b[k] for k in ("nonop", "nonop_profile", "capital", "range_key", "convertibles") if k in b})
-    return a, {"from": b["tau"], "to": tau, "current_year_rate": y1["rate"], "statutory": stat[0]}
+    return a, {"from": b["tau"], "to": tau, "current_year_rate": y1["rate"] if y1 else None, "statutory": stat[0], "basis": "current_year" if usable else "statutory"}
+
+
+US_STATUTORY = 0.21
+# A tax the company disputes is a debt of uncertain size: of what left the unrecognized tax benefits of 198 names since 2015, 35% was settled with the authorities,
+# the rest lapsed or was written back (check60_disputed_tax_paid.py). Large ones, and those booked and not paid, were settled no more often (check65_unpaid_tax_later.py).
+# It is owed whole only where the tax of the business itself goes unpaid: under half of the tax booked was paid in EVERY one of the last three years (two at least), that
+# makes up half of the amount or more, and interest runs. One deduction claimed in one year is a dispute like any other
+DISPUTED_PAID, DISPUTED_UNPAID, DISPUTED_INTEREST = 0.35, 0.5, 0.03
+
+
+def disputed_tax_charge(got):
+    """What of the disputed tax (facts.disputed_tax) is taken off the value: {"amount", "share", "charge", "basis", "end"} or None. The balance-sheet liability where
+    filed; the gross unrecognized benefits, much of which is no debt, only where they are owed whole."""
+    if not got:
+        return None
+    on = got["liability"] or got["gross"]
+    amount, years = on["value"], sorted(set(got["booked"]) & set(got["paid"]))
+    unpaid = sum(got["booked"][e] - got["paid"][e] for e in years) if len(years) >= 2 else 0.0
+    never = len(years) >= 2 and all(got["booked"][e] > 0 and got["paid"][e] <= DISPUTED_UNPAID * got["booked"][e] for e in years)      # the yearly tax itself goes unpaid, not one deduction
+    whole = amount > 0 and never and unpaid >= DISPUTED_UNPAID * amount and got["interest"] >= DISPUTED_INTEREST * amount
+    if not amount > 0 or not (whole or got["liability"]):
+        return None
+    share = 1.0 if whole else DISPUTED_PAID
+    return {"amount": amount, "share": share, "charge": share * amount, "basis": "liability" if got["liability"] else "unrecognized_benefits", "end": on["end"], "booked_not_paid": unpaid, "interest": got["interest"]}
 
 
 def adjust_base(b, cash, nonop_d=0.0, events=None):
@@ -878,6 +906,9 @@ def adjust_base(b, cash, nonop_d=0.0, events=None):
              w=b["w"] + n / b["R0"])
     a["m0"] = a["x0"] / b["R0"]
     ce = apply_events(b, a, events) if events is not None else None
+    disputed = (b.get("capital") or {}).get("disputed_tax")                # v4.9: a claim on the value, at face or in part (disputed_tax_charge)
+    if disputed:
+        a["excess_cash"] -= disputed["charge"]
     held = capital_position(b, a, events)
     # a base year that lost money and was not refused for it (vrun.prepare(defer_e0=True)) is not refused here either: value_inputs takes the read's long-run
     # return from year 1. A base year with a filed pretax profit, whose X_0 is not positive only by the interest on cash code takes out, still is: the read's
@@ -890,7 +921,7 @@ def adjust_base(b, cash, nonop_d=0.0, events=None):
     return a, {"cash_not_free": cash, "nonop_taken_out": nonop_d, "excess_cash_before": b["excess_cash"], "excess_cash_after": a["excess_cash"],
                "k0_before": b["k0"], "k0_after": a["k0"], "k0_interest": b["k0_interest"], "x0_before": b["x0"], "x0_after": a["x0"],
                "w_before": b["w"], "w_after": a["w"],
-               "cash_interest_returned": back, "capital_events": ce, "stamps": stamps, **({"capital_position": held} if held else {})}
+               "cash_interest_returned": back, "capital_events": ce, "stamps": stamps, **({"capital_position": held} if held else {}), **({"disputed_tax": disputed} if disputed else {})}
 
 
 SHARE_JUMP = 0.40          # operator's reviewer 2026-12-26: a count that moved by more than this needs a split, a sale of shares or a company paid for in shares
@@ -1174,7 +1205,7 @@ def code_capital_events(cik, T, fy0, root=None):
         cf, subs, _ = facts.fetch(cik, T, online=False, root=root)
     except sec_store.StoreError as e:
         return {"fy0": fy0, "found": False, "absent": f"companyfacts_not_stored: {type(e).__name__}"}
-    return facts.capital_events(cf, T, fy0, subs)
+    return dict(facts.capital_events(cf, T, fy0, subs), disputed_tax=facts.disputed_tax(cf, T, subs))
 
 
 def read_events(obj, b, texts, interim, xbrl=False):
@@ -1326,7 +1357,7 @@ def desk_value(b, r, inp):
     d = {"revenue": rev, "op_margin": [float(m) for m in inp["op_margin"]], "op_margin_long": float(inp["long_run_op_margin"]),
          "capex": [float(inp["capex_to_revenue"]) * R for R in rev[1:]], "d_ratio": max(0.0, b["d_ratio"]), "ppe": b.get("ppe"), "short_lived": b.get("short_lived"), "w": b["w"], "p_ratio": b["p_ratio"], "rou_ratio": b["rou_ratio"],
          "amort_schedule": b["amort_schedule"], "amort_thereafter": b["amort_thereafter"], "other": b["k0"] - interest - nci, "nci": nci / b["R0"], "interest0": interest,
-         "kd": b["kd"], "delta": b["delta"], "tau": b["tau"], "tau_long": b.get("tau_long", b["tau"]), "rf": cap.get("rf"), "country_debt": cap.get("country_debt", 0.0), "em_borrower": cap.get("em_borrower", False), "market_cap": cap.get("market_cap"),
+         "kd": b["kd"], "delta": b["delta"], "tau": b["tau"], "tau_long": b.get("tau_long", b["tau"]), "rf": cap.get("rf"), "country_debt": cap.get("country_debt", 0.0), "em_borrower": cap.get("em_borrower", False), "treasury_sold": cap.get("treasury_sold"), "baa": cap.get("baa"),
          "r": float(r), "g_T": float(inp["terminal_growth"]), "F": int(inp["fade_years"]),
          "ronic0": ron if inputs.E0_DEFERRED in b["stamps"] else b["ronic0"],      # no base-year return to start from: the read's long-run return throughout
          "ronic_T": ron, "shares": b["shares"], "excess_cash": b["excess_cash"], "stub_days": b["stub_days"], "real_estate": bool(b.get("real_estate")), "mid_year": bool(b.get("mid_year"))}
@@ -1363,6 +1394,8 @@ def range_values(value_of, names, b, r, inp, rng):
         base, v = value_of(b, r, inp)
     except (desk.DeskRefusal, ArithmeticError) as e:
         return {}, [f"the desk could not value the base inputs: {e}"], None
+    if base < 0:                                                         # v4.9: a share is never worth less than nothing; the similar cases stop at 0 as well
+        base, v = 0.0, dict(v, value_before_floor=base)
 
     def one(j):
         try:
@@ -1521,7 +1554,10 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     div, why_div = distributions.paid_since(packet["ticker"], b["fy0"], T_, online=online)
     b = dict(b, capital={"market_cap": market_cap, "price": price, "rf": prov.get("rf"), "erp": prov.get("closure_erp"), "dividends": div,
                          **({"country": prov["country"]["points"], "country_debt": prov["country"]["debt_points"], "em_borrower": prov["country"].get("em_borrower", False)} if prov.get("country") else {}),
-                         "dividends_absent": why_div, "balance": (code_ev or {}).get("balance")})
+                         "dividends_absent": why_div, "balance": (code_ev or {}).get("balance"),
+                         "treasury_sold": rs2_data.bill_rate_mean(str(date.fromisoformat(b["fy0"]) - timedelta(days=1826)), b["fy0"], "DGS10")[0] if family != "financial" else None,
+                         "baa": rs2_data.bill_rate_mean(str(T_.date() - timedelta(days=91)), str(T_.date()), "BAA10Y")[0] if family != "financial" else None,
+                         "disputed_tax": disputed_tax_charge((code_ev or {}).get("disputed_tax")) if family != "financial" else None})     # book equity is net of it already
     b = dict(b, range_key=range_key(f, b, family), **({"convertibles": conv} if (conv := convertible_terms(f, b)) else {}))
     result["base"] = b
     f_all = facts.build(cik, runner._parse_t(packet["decision_time_utc"]), online=False, root=root, years=ALL_YEARS, substitute_revenue=True, substitute_items=True)
@@ -1606,7 +1642,12 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
         flags.append("non_free_cash_near_restricted")
     if taxed:
         adj["tax_rate"] = taxed
-        flags.append(f"{TAX_NO}: {taxed['from']:.1%} to {taxed['to']:.1%} (this year to date {taxed['current_year_rate']:.1%}, statutory {taxed['statutory']:.1%})")
+        flags.append(f"{TAX_NO}: {taxed['from']:.1%} to {taxed['to']:.1%} (this year to date {'no usable rate' if taxed['basis'] == 'statutory' else format(taxed['current_year_rate'], '.1%')}, statutory {taxed['statutory']:.1%})")
+    if adj.get("disputed_tax") and adj["disputed_tax"]["charge"] >= DISPUTED_FLAG * market_cap:
+        q = adj["disputed_tax"]
+        flags.append(f"disputed_tax_taken_off: {q['share']:.0%} of {q['amount']:,.0f} the company holds for taxes it disputes ({q['end']}), {q['charge'] / market_cap:.0%} of the market value")
+    if base_v.get("value_before_floor") is not None:
+        flags.append(f"{UNDER_ZERO}: the read's own case gives {base_v['value_before_floor']:.2f} a share; the debt is worth more than the business")
     if (adj.get("capital_position") or {}).get("disposal_held_to_interim"):
         flags.append(f"disposal_proceeds_held_to_interim_balance: {adj['capital_position']['disposal_held_to_interim']['taken_off']:,.0f} of the sale proceeds had left the company by the interim")
     if why_div:

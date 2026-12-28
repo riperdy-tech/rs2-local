@@ -275,7 +275,7 @@ def _bill_rate_is_deterministic_in_tests(monkeypatch):
     stamped, no-cash-term reading); a test that wants the cash term passes its own rate by re-applying
     `monkeypatch.setattr(rs2_data, "bill_rate_mean", ...)` in its own body."""
     import rs2_data
-    monkeypatch.setattr(rs2_data, "bill_rate_mean", lambda start, end: (None, "stubbed in tests: no MRI store"))
+    monkeypatch.setattr(rs2_data, "bill_rate_mean", lambda start, end, series="DTB3": (None, "stubbed in tests: no MRI store"))
 
 
 @pytest.fixture(autouse=True)

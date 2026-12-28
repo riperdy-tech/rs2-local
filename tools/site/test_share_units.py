@@ -30,6 +30,12 @@ def test_a_split_since_the_filing_moves_the_values_and_is_said():
     assert same["value_base"] == 50.0 and same["share_unit_note"] is None
 
 
+def test_an_equity_value_of_zero_is_a_value():
+    row = {"equity_value": 0.0, "filed_shares": 100.0, "value_per_filed_share": {"bear": 0.0, "base": 0.0, "bull": 0.0}}
+    qwen_site.quote_units({"AAA": (row, {})}, {"AAA": {"price": 20.0, "marketCap": 20.0 * 100}})
+    assert (row["value_base"], row["value_bear"], row["value_bull"], row["upside"]) == (0.0, 0.0, 0.0, -1.0)
+
+
 @pytest.mark.dividends
 def test_the_splits_are_read_newest_first_and_a_spin_off_is_none(tmp_path):
     rows = [("2025-03-01", 3.0), ("2026-02-01", 1.067), ("2026-09-01", 1.5), ("2026-10-01", 0.2)]

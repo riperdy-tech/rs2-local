@@ -2,6 +2,8 @@
 disposals, and the cover-page share count). Synthetic companyfacts; the function is called by nothing in the menu path."""
 from datetime import datetime, timezone
 
+import pytest
+
 from qwen_c.value import facts
 from qwen_c.tests.test_value_ytd import FILINGS, K24, Q1, Q2, Q3, T, fact, subs
 
@@ -96,3 +98,50 @@ def test_without_submissions_the_filed_date_decides_what_was_effective():
     c = cf(base_rows({("us-gaap", "PaymentsForRepurchaseOfCommonStock"): [fact(S, E3, 5.0, Q3)]}))
     ce = facts.capital_events(c, T, FY0)
     assert ce["found"] and ce["events"]["buybacks_paid"]["stamp"] == "acceptance_by_filed_date"
+
+
+# ---- disputed taxes (facts.disputed_tax) ----
+
+def inst(end, val):
+    return {"end": end, "val": val, "filed": "2025-11-01"}
+
+
+def span(start, end, val):
+    return {"start": start, "end": end, "val": val, "filed": "2025-11-01"}
+
+
+def disputed(**tags):
+    return facts.disputed_tax({"facts": {"us-gaap": {t: {"units": {"USD": rows}} for t, rows in tags.items()}}}, T)
+
+
+NONCURRENT, CURRENT = "LiabilityForUncertainTaxPositionsNoncurrent", "LiabilityForUncertainTaxPositionsCurrent"
+
+
+def test_both_parts_of_the_disputed_tax_liability_are_added_at_the_newest_date():
+    got = disputed(**{NONCURRENT: [inst("2024-12-31", 50.0), inst(E3, 70.0)], CURRENT: [inst(E3, 5.0)]})
+    assert got["liability"] == {"value": 75.0, "end": E3} and got["gross"] is None
+    got = disputed(**{NONCURRENT: [inst(E3, 70.0)], CURRENT: [inst("2024-12-31", 5.0)]})                        # an older part is not added
+    assert got["liability"] == {"value": 70.0, "end": E3}
+
+
+def test_the_combined_liability_tag_is_preferred_to_the_parts():
+    got = disputed(**{"LiabilityForUncertainTaxPositionsCurrentAndNoncurrent": [inst(E3, 80.0)], NONCURRENT: [inst(E3, 70.0)], "UnrecognizedTaxBenefits": [inst(E3, 200.0)]})
+    assert got["liability"]["value"] == 80.0 and got["gross"]["value"] == 200.0
+
+
+def test_a_disputed_tax_balance_older_than_460_days_is_ignored():
+    assert disputed(**{NONCURRENT: [inst("2023-12-31", 70.0)]}) is None
+    got = disputed(**{NONCURRENT: [inst("2023-12-31", 70.0)], "UnrecognizedTaxBenefits": [inst(E3, 200.0)]})
+    assert got["liability"] is None and got["gross"]["value"] == 200.0
+
+
+def test_the_disputed_tax_interest_is_the_newest_period_as_a_yearly_rate_beside_three_years_booked_and_paid():
+    years = [span(f"{y}-01-01", f"{y}-12-31", float(y - 2000)) for y in (2021, 2022, 2023, 2024)]
+    got = disputed(**{"UnrecognizedTaxBenefits": [inst(E3, 200.0)], "CurrentIncomeTaxExpenseBenefit": years, "IncomeTaxesPaidNet": years[-2:],
+                      "UnrecognizedTaxBenefitsInterestOnIncomeTaxesExpense": [span("2024-01-01", "2024-12-31", 40.0), span("2025-07-01", E3, 9.1)]})
+    assert got["booked"] == {"2022-12-31": 22.0, "2023-12-31": 23.0, "2024-12-31": 24.0} and got["paid"] == {"2023-12-31": 23.0, "2024-12-31": 24.0}
+    assert got["interest"] == pytest.approx(9.1 * 365 / 91)
+
+
+def test_no_disputed_tax_filed_is_none():
+    assert disputed() is None and disputed(**{"CurrentIncomeTaxExpenseBenefit": [span("2024-01-01", "2024-12-31", 9.0)]}) is None

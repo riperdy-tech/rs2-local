@@ -12,7 +12,7 @@ def d(**over):
     rev = [R0 * (1 + G) ** t for t in range(6)]
     x = {"revenue": rev, "op_margin": [0.15] * 5, "op_margin_long": 0.14, "capex": [0.06 * v for v in rev[1:]], "d_ratio": 0.04, "ppe": None, "w": 0.10, "p_ratio": 0.0, "rou_ratio": 0.0,
          "amort_schedule": [2.0, 1.0], "amort_thereafter": 0.0, "other": 0.0, "nci": 0.0, "interest0": 2.0, "kd": 0.04, "delta": 0.3, "tau": 0.25, "tau_long": 0.21, "rf": 0.045,
-         "market_cap": 1e9, "r": 0.09, "g_T": 0.03, "F": 8, "ronic0": 0.20, "ronic_T": 0.13, "shares": 10.0, "excess_cash": 5.0, "stub_days": 100, "real_estate": False, "mid_year": True}
+         "r": 0.09, "g_T": 0.03, "F": 8, "ronic0": 0.20, "ronic_T": 0.13, "shares": 10.0, "excess_cash": 5.0, "stub_days": 100, "real_estate": False, "mid_year": True}
     return dict(x, **over)
 
 
@@ -43,22 +43,60 @@ def test_a_release_of_capital_repays_debt_and_debt_never_goes_under_zero():
 
 def test_the_new_rate_comes_from_the_coverage_at_that_rate_so_a_cheap_old_coupon_cannot_make_a_deep_debt_look_safe():
     safe, deep = run(), run(interest0=9.0, kd=0.02)                     # 450 of debt on about 17 of operating profit
-    assert safe["kd_to"] == pytest.approx(0.045 + T.spread(safe["coverage"], 1e9)) and safe["coverage"] > 5
-    assert deep["kd_to"] == pytest.approx(0.045 + T.SPREAD_MAX) and deep["coverage"] < 1
+    assert safe["kd_to"] == pytest.approx(0.045 + T.spread(safe["coverage"], -0.005, R0)) and safe["coverage"] > 5
+    # own spread .02 - .045 = -.025; sales of 100 are held at 2.5e8: .0176 - .260*.025 + .372*.0509 - .0025*ln(1/8) - .0036 of level = .0316334
+    assert deep["kd_to"] == pytest.approx(0.045 + 0.0316334, abs=1e-7) and deep["coverage"] < 1
 
 
 def test_a_debt_dear_for_its_countries_is_not_refinanced_without_them_and_a_cheap_one_is_not_made_dearer():
     dear = dict(kd=0.16, interest0=8.0)
     plain, abroad, capped = run(**dear), run(country_debt=0.03, **dear), run(country_debt=0.30, **dear)
-    assert abroad["kd_to"] == pytest.approx(0.045 + T.spread(abroad["coverage"], 1e9) + 0.03) and abroad["value_per_share"] < plain["value_per_share"]
+    assert abroad["kd_to"] == pytest.approx(0.045 + T.spread(abroad["coverage"], 0.16 - 0.045, R0) + 0.03) and abroad["value_per_share"] < plain["value_per_share"]
     assert capped["kd_to"] == pytest.approx(0.16)                        # never above the filed rate
     assert run(country_debt=0.03) == run() == run(country_debt=0.0)      # filed at 4%: its lenders ask nothing for the countries
     em = run(country_debt=0.03, em_borrower=True)                        # a company of such countries with old cheap bonds: refinanced at what they cost now
-    assert em["kd_to"] == pytest.approx(0.045 + T.spread(em["coverage"], 1e9) + 0.03) and em["value_per_share"] < run()["value_per_share"]
+    assert em["kd_to"] == pytest.approx(0.045 + T.spread(em["coverage"], 0.04 - 0.045 - 0.03, R0) + 0.03) and em["value_per_share"] < run()["value_per_share"]
 
 
-def test_a_small_company_pays_more_for_the_same_coverage():
-    assert T.spread(3.2, 6e9) == .0089 and T.spread(3.2, 4e9) == .0184   # a small company pays more for the same coverage
+def test_the_spread_by_hand():
+    assert T.spread(1.0, 0.02, 2e9) == pytest.approx(0.0381348)                     # -.0036 + .0176 + .260*.02 + .372*.0509
+    assert T.spread(6.0, 0.01, 2e10) == pytest.approx(0.0139497, abs=1e-7)          # -.0036 + .0176 + .260*.01 + .372*.00835 - .0025*ln 10
+    assert T.spread(3.0, 0.02, 2e9, True) == pytest.approx(0.02120435)             # real estate: -.0036 + .0091 + .449*.02 + .293*.02295
+
+
+def test_the_level_moves_one_for_one_with_the_markets_own_spread():
+    assert T.spread(1.0, 0.02, 2e9, baa=0.0152) == pytest.approx(0.0381348 - 0.0064) and T.spread(3.0, 0.02, 2e9, True, baa=0.0316) == pytest.approx(0.02120435 + 0.0100)
+    assert T.spread(1.0, 0.02, 2e9, baa=0.0216) == pytest.approx(T.spread(1.0, 0.02, 2e9))
+    assert run(baa=0.0316, kd=0.09, interest0=100.0)["kd_to"] - run(kd=0.09, interest0=100.0)["kd_to"] == pytest.approx(0.01)
+
+
+def test_the_spread_falls_as_coverage_rises_and_never_jumps():
+    for re in (False, True):
+        s = [T.spread(i / 100, 0.02, 2e9, re) for i in range(-100, 2001)]
+        assert all(0 <= a - b < 0.0002 for a, b in zip(s, s[1:])) and s[0] > s[-1]
+
+
+def test_the_spread_rises_with_the_own_spread_and_falls_with_sales_inside_what_was_fitted():
+    assert T.spread(3.0, 0.04, 2e9) > T.spread(3.0, 0.02, 2e9) and T.spread(3.0, 0.02, 2e10) < T.spread(3.0, 0.02, 2e9)
+    assert T.spread(1.0, 0.5, 2e9) == T.spread(1.0, 0.10, 2e9) and T.spread(1.0, -0.5, 2e9) == T.spread(1.0, -0.03, 2e9)
+    assert T.spread(1.0, 0.02, 1e6) == T.spread(1.0, 0.02, 2.5e8) and T.spread(1.0, 0.02, 1e13) == T.spread(1.0, 0.02, 1e11)
+
+
+def test_the_spread_is_never_under_its_floor_and_real_estate_has_a_line_of_its_own_without_sales():
+    assert T.spread(100.0, -0.03, 1e11) == T.SPREAD_MIN == 0.0040
+    assert T.spread(3.0, 0.02, 1e9, True) == T.spread(3.0, 0.02, 9e10, True) != T.spread(3.0, 0.02, 2e9)
+
+
+def test_an_emerging_borrowers_country_part_is_taken_out_of_its_own_spread_and_added_once():
+    v = run(kd=0.09, interest0=100.0, country_debt=0.03, em_borrower=True, treasury_sold=0.035)
+    # own .09 - .035 - .03 = .025; coverage under 1.5; .0176 + .260*.025 + .372*.0509 - .0025*ln(1/8) - .0036 = .0446334, then + rf .045 + country .03
+    assert v["coverage"] < 1.5 and v["kd_to"] == pytest.approx(0.1196334, abs=1e-7)
+
+
+def test_without_the_treasury_of_the_years_the_debt_was_sold_in_todays_stands_in():
+    deep = dict(kd=0.09, interest0=100.0)
+    assert run(treasury_sold=None, **deep) == run(treasury_sold=0.045, **deep) == run(**deep)
+    assert run(treasury_sold=0.0, **deep)["kd_to"] - run(**deep)["kd_to"] == pytest.approx(0.260 * 0.045)        # a filed 0.0 is a rate
 
 
 def test_no_debt_and_no_growth_of_it_is_the_menus_own_arithmetic():

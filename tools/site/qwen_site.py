@@ -165,7 +165,7 @@ def quote_units(rows, stocks, splits=lambda t: ()):
     for t, (row, rep) in rows.items():
         q = stocks.get(t) or {}
         price, mcap = q.get("price"), q.get("marketCap")
-        if not row.get("equity_value") or not price or not mcap or not row.get("filed_shares"):
+        if row.get("equity_value") is None or not price or not mcap or not row.get("filed_shares"):
             continue
         quoted = mcap / price
         ratio = quoted / row["filed_shares"]

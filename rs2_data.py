@@ -1274,8 +1274,8 @@ def _mri_query(sql, params=None, *, _sleep=None):
     return []  # unreachable: the loop returns or raises
 
 
-def bill_rate_mean(start, end):
-    """(rate, source) - the mean 3-month Treasury bill rate (FRED DTB3) over the observations dated after `start` and on or
+def bill_rate_mean(start, end, series="DTB3"):
+    """(rate, source) - the mean 3-month Treasury bill rate (FRED DTB3; `series` DGS10: the 10-year Treasury yield) over the observations dated after `start` and on or
     before `end`, as a FRACTION (0.0397), or (None, reason). `start` and `end` are ISO dates or dates; the reference's cash
     term (revision 18, brief 1.3) passes the 12 months to the base fiscal year's end.
 
@@ -1295,14 +1295,14 @@ def bill_rate_mean(start, end):
     con = duckdb.connect()
     try:
         n, total = con.execute(
-            "SELECT count(*), sum(value) FROM read_parquet(?) WHERE series_id = 'DTB3' AND value IS NOT NULL "
+            "SELECT count(*), sum(value) FROM read_parquet(?) WHERE series_id = ? AND value IS NOT NULL "
             "AND CAST(date AS DATE) > CAST(? AS DATE) AND CAST(date AS DATE) <= CAST(? AS DATE)",
-            [str(p), lo, hi]).fetchone()
+            [str(p), series, lo, hi]).fetchone()
     finally:
         con.close()
     if not n:
-        return None, f"no_DTB3_observations({lo},{hi}]"
-    return float(total) / n / 100.0, f"DTB3_mean({n} observations in ({lo},{hi}])"
+        return None, f"no_{series}_observations({lo},{hi}]"
+    return float(total) / n / 100.0, f"{series}_mean({n} observations in ({lo},{hi}])"
 
 
 REFERENCE_CLOSURE_FILE = HERE / "cache" / "reference_closure.json"

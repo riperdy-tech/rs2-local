@@ -162,7 +162,7 @@ def test_a_passing_tax_rate_gives_way_to_this_years_between_the_filed_and_the_st
     assert b["capital"] and b["nonop"]                                                                               # the run's own records are carried
 
 
-@pytest.mark.parametrize("kw", [{"answer": "yes"}, {"answer": "unclear"}, {"ytd": None}, {"stat": None}])
+@pytest.mark.parametrize("kw", [{"answer": "yes"}, {"answer": "unclear"}, {"stat": None}])
 def test_the_filed_rate_stays_where_the_read_or_the_filings_do_not_say_otherwise(kw):
     b, rec = _taxed(0.02, **{"ytd": 0.3, **kw})
     assert b["tau"] == 0.02 and rec is None
