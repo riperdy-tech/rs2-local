@@ -1492,6 +1492,25 @@ def test_builder_v13_newest_results_of_a_foreign_filer(monkeypatch):
     assert packet._newest_results("1", rows, None, datetime(2026, 8, 20, tzinfo=timezone.utc), None)[1] == "2026-06-30"      # as of August
 
 
+def test_builder_v13_the_fullest_report_of_a_period_is_the_interim_one(monkeypatch):
+    """2026-12-29: at two of 8 foreign filers with several 6-Ks for one quarter the last was a letter or a notice, and the report itself was not read."""
+    def row(acc, day, period=None):
+        at = datetime(2026, *day, 12, 0, tzinfo=timezone.utc)
+        return {"accession": acc, "form": "6-K", "accepted": at, "effective": at, "earliest": at, "accepted_raw": at.isoformat(), "report_date": period or at.date().isoformat(), "items": ""}
+    texts = {"letter": "Dear holders, a good quarter.", "report": "Balance sheet. Cash flow statement. Statement of income. " * 9, "release": "Balance sheet. Sales rose. " * 40,
+             "june": "Balance sheet. Cash flow statement. Statement of income. " * 99, "own day": _quarter(), "next": _quarter("fourth", "December 31, 2026")}
+    monkeypatch.setattr(packet, "_six_k", lambda cik, r, fetch, notes, kind, cap, flag=False: [{"text": texts[r["accession"]]}])
+    q = "2026-09-30"
+    rows = [row("letter", (11, 9), q), row("report", (11, 6), q), row("release", (11, 5), q), row("june", (8, 6), "2026-06-30")]
+    find = lambda rows, T_=datetime(2027, 3, 1, tzinfo=timezone.utc): packet.interim_row("1", rows, datetime(2026, 3, 1, tzinfo=timezone.utc), T_, None, [], [])         # noqa: E731
+    assert find(rows)["accession"] == "report" and find(rows[:1] + rows[3:])["accession"] == "letter"
+    assert find([row("own day", (11, 12))] + rows)["accession"] == "report"           # results of the same quarter dated their own day do not take its place
+    at = datetime(2027, 2, 11, 12, 0, tzinfo=timezone.utc)
+    later = dict(row("next", (2, 11)), accepted=at, effective=at, earliest=at, report_date="2027-02-11")
+    assert (find([later] + rows)["accession"], find([later] + rows)["report_date"]) == ("next", "2026-12-31")
+    assert find([]) is None and find(rows, datetime(2026, 8, 7, tzinfo=timezone.utc))["accession"] == "june"
+
+
 def build_s(w, ticker="TEST", T=T, s0_row=None, cik=CIK, **kw):
     row = s0_row if s0_row is not None else {"symbol": ticker, "name": "Test Corp", "sector": "Technology", "industry": "Software",
                                                "country": "US", "price": 12.5, "marketCap": 1.25e9, "Last_Updated": "2026-10-28"}

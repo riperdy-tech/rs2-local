@@ -952,9 +952,14 @@ def results_period(text, accepted):
     return max(ends).isoformat() if ends else None
 
 
+def six_k_text(cik, row, fetch):
+    """The text of a 6-K, up to RESULTS_READ of each document."""
+    return "\n".join(e["text"] for e in _six_k(cik, row, fetch, [], "six_k_interim", RESULTS_READ))
+
+
 def six_k_results_text(cik, row, fetch):
     """v13: the text of a 6-K that holds results (is_results), else None."""
-    text = "\n".join(e["text"] for e in _six_k(cik, row, fetch, [], "six_k_interim", RESULTS_READ))
+    text = six_k_text(cik, row, fetch)
     return text if is_results(text) else None
 
 
@@ -974,6 +979,21 @@ def _newest_results(cik, rows, since, T, fetch):
             if best is None or rank > best[0]:
                 best = (rank, r, own)
     return best and (best[1], best[2] or end)
+
+
+def interim_row(cik, rows, after, T, fetch, excluded, notes):
+    """The 6-K that stands for a foreign filer's interim report, or None: the newest eligible one after `after` with the period-of-report gap; of several for that
+    period (v13: a letter or a notice may follow the report) the one with the most kinds of statement, then the longest; or results of a later period dated their
+    own filing day (_newest_results), with that period as its report_date."""
+    found = _pick(rows, lambda r: r["form"] in SIX_K_FORMS and (r["accepted"] is None or r["accepted"] > after) and _six_k_periodic(r), "six_k_interim", T, excluded, notes, limit=SIX_K_LOOK)
+    same = [r for r in found if r["report_date"] == found[0]["report_date"]]
+    if len(same) > 1:
+        texts = {r["accession"]: six_k_text(cik, r, fetch) for r in same}
+        same = [max(same, key=lambda r: (_statement_kinds(texts[r["accession"]]), len(texts[r["accession"]])))]
+    newer = _newest_results(cik, rows, same[0]["accepted"] if same else after, T, fetch)
+    if newer and not (same and newer[1] and newer[1] <= same[0]["report_date"]):
+        return dict(newer[0], report_date=newer[1] or newer[0]["report_date"])
+    return same[0] if same else None
 
 
 def _item_head(items):
@@ -1326,15 +1346,12 @@ def _core(ticker, T, commit_full, repo, fetch, verified, regime=REGIME_VERIFIED,
     items += _open_deal(cik, rows, {r["accession"] for r in others}, after, T, fetch, notes)
     if annual and annual[0]["form"] in ("20-F", "40-F"):                   # v8: a foreign private issuer's interim filings
         later = lambda r: r["form"] in SIX_K_FORMS and (r["accepted"] is None or r["accepted"] > after)
-        interim = _pick(rows, lambda r: later(r) and _six_k_periodic(r), "six_k_interim", T, excluded, notes)
-        newer = _newest_results(cik, rows, interim[0]["accepted"] if interim else after, T, fetch)
-        if newer:                                                          # v13: its period is the month end it reports, not its filing day
-            interim = [dict(newer[0], report_date=newer[1] or newer[0]["report_date"])]
+        interim = interim_row(cik, rows, after, T, fetch, excluded, notes)
         if interim:
-            items += _six_k(cik, interim[0], fetch, notes, "six_k_interim", release_cap, flag_cut)
+            items += _six_k(cik, interim, fetch, notes, "six_k_interim", release_cap, flag_cut)
         else:
             notes.append("no_eligible_filing: six_k_interim (a 6-K interim report after the 20-F/40-F annual report)")
-        skip = {interim[0]["accession"]} if interim else set()
+        skip = {interim["accession"]} if interim else set()
         six = _pick(rows, lambda r: later(r) and r["accession"] not in skip and (r["accepted"] is None or r["accepted"] >= since),
                     "six_k", T, excluded, notes, limit=MAX_SIX_K)
         for r in six:

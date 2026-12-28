@@ -53,7 +53,8 @@ TONNAGE_SIC = (4400, 4412)                       # shipping: taxed by the ship's
 
 
 def spread(coverage, own, sales, real_estate=False, baa=None):
-    """The spread over the Treasury a debt is refinanced at. own: the rate paid now less the mean 10-year Treasury of the five years the debt was sold in. baa: the market's
+    """The spread over the Treasury a debt is refinanced at. own: the rate paid now less the mean 10-year Treasury of the five years the debt was sold in; None: it says nothing, and the
+    one the other terms lead to stands in, before the level is moved to today's. baa: the market's
     Baa spread of the last three months (None: as in the years of the fit)."""
     table, above = SPREAD_AT[0][1], [i for i, (c, _) in enumerate(SPREAD_AT) if coverage > c]
     if above:
@@ -61,7 +62,8 @@ def spread(coverage, own, sales, real_estate=False, baa=None):
         table = s0 + (s1 - s0) * (coverage - c0) / (c1 - c0) if c1 > c0 else s0
     a, b, c, d = SPREAD_LATER_RE if real_estate else SPREAD_LATER
     held = lambda x, lo, hi: min(max(x, lo), hi)                                                        # noqa: E731
-    return max(SPREAD_MIN, LEVEL_GAP + ((baa - BAA_THEN) if baa is not None else 0.0) + a + b * held(own, *OWN_SPREAD) + c * table + d * math.log(held(sales, *SALES_FITTED) / 2e9))
+    rest = a + c * table + d * math.log(held(sales, *SALES_FITTED) / 2e9)
+    return max(SPREAD_MIN, LEVEL_GAP + ((baa - BAA_THEN) if baa is not None else 0.0) + (rest / (1 - b) if own is None else rest + b * held(own, *OWN_SPREAD)))
 
 
 def tax_long(tau, revenue, pretax, tax, fy0, *, own_law=False):
@@ -142,10 +144,9 @@ def value(d):
     if rf is not None and d["interest0"] > 0 and owed > 0:
         sold = d.get("treasury_sold")
         own = kd0 - (rf if sold is None else sold) - (d.get("country_debt", 0.0) if d.get("em_borrower") else 0.0)       # what its countries add is put on top below
-        kd1, s, known = rf, 0.0, OWN_RATE[0] <= kd0 <= OWN_RATE[1]
+        kd1, own = rf, own if OWN_RATE[0] <= kd0 <= OWN_RATE[1] else None
         for _ in range(30):
-            s = spread(profit / (kd1 * owed), own if known else s, R[0], re, d.get("baa"))
-            kd1 = rf + s
+            kd1 = rf + spread(profit / (kd1 * owed), own, R[0], re, d.get("baa"))
             kd1 += d.get("country_debt", 0.0) if d.get("em_borrower") else min(d.get("country_debt", 0.0), max(0.0, kd0 - kd1))
     kd_t = lambda t: kd0 + (kd1 - kd0) * min(1.0, t / REFI_YEARS)                                       # noqa: E731
     # years 1 to 5

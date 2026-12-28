@@ -1605,11 +1605,11 @@ def triggering_filing(subs, since, now, results=lambda row: False):
 RESULTS_SEEN = "2026-12-28T20:00:00Z"        # packet builder v13 is live: a reading made since then had a foreign filer's newest results before it
 
 
-def missed_results(rep, subs, now, results):
-    """("6-K", accession) of the results a foreign filer had out before its last reading, dated the day they were filed, which that reading did not have as its
-    interim report; else None. Before v13 such a report was cut to 4,000 characters or left out, and it is older than the reading, so triggering_filing does not
-    see it (check70_foreign_results_missed.py, 2026-12-29: 21 of 55 foreign filers). The reading's own packet says what it had: a valuation repeated on an old
-    reading names the newest packet's filings."""
+def missed_results(rep, subs, now, get):
+    """("6-K", accession) of the interim report (P.interim_row) a foreign filer's last reading did not have, else None: it had none, one of an earlier period, or
+    a letter with no statements where the report has them. Before v13 a report dated its own filing day was cut to 4,000 characters or left out, and it is older
+    than the reading, so triggering_filing does not see it (check70_foreign_results_missed.py, 2026-12-29). The reading's own packet says what it had: a
+    valuation repeated on an old reading names the newest packet's filings."""
     d = reading_dir(rep)
     if d is None or ((rep.get("reading") or {}).get("date") or rep["date"]) >= RESULTS_SEEN:
         return None
@@ -1617,11 +1617,16 @@ def missed_results(rep, subs, now, results):
         old = json.loads((d / "packet.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    had = based_on(old)["accepted_utc"]
-    if had is None or not any(e.get("form") in ("20-F", "40-F") for e in old["evidence"]):
+    annual = next((e for e in old["evidence"] if e.get("form") in ("20-F", "40-F") and e.get("accepted_raw")), None)
+    row = annual and P.interim_row(old.get("cik"), P._filing_rows(json.loads(subs)), P.accepted_at(annual["accepted_raw"]), now, get, [], [])
+    if not row:
         return None
-    hit = triggering_filing(subs, _dt(had), now, results)
-    return hit if hit and hit[0] == "6-K" else None
+    had = [e for e in old["evidence"] if e.get("kind") == "six_k_interim"]
+    if had and (had[0].get("period") or "") >= row["report_date"]:
+        kinds = P._statement_kinds("\n".join(e.get("text") or "" for e in had))
+        if kinds >= 2 or P._statement_kinds(P.six_k_text(old["cik"], row, get)) < 2:
+            return None
+    return row["form"], row["accession"]
 
 
 def enqueue_filing(t, form, accession):
@@ -1679,8 +1684,9 @@ def check_filings(get=None, now=None, names=None, ciks=None):
         try:
             if not ciks.get(t):
                 raise ValueError("no CIK in cik_map.json")
-            filings, results = get(f"https://data.sec.gov/submissions/CIK{ciks[t]}.json"), lambda r, cik=ciks[t]: P.six_k_results_text(cik, r, get) is not None
-            hit = triggering_filing(filings, _dt(decision_time(reps[t])), now, results=results) or missed_results(reps[t], filings, now, results)
+            filings = get(f"https://data.sec.gov/submissions/CIK{ciks[t]}.json")
+            hit = triggering_filing(filings, _dt(decision_time(reps[t])), now,
+                                    results=lambda r, cik=ciks[t]: P.six_k_results_text(cik, r, get) is not None) or missed_results(reps[t], filings, now, get)
             out["checked"] += 1
         except Exception as e:  # noqa: BLE001
             out["errors"].append(t)

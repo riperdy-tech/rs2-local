@@ -195,24 +195,31 @@ def test_check_filings_opens_a_foreign_filers_new_reports(site):
 def test_results_a_foreign_filers_last_reading_missed_are_read_once(site, monkeypatch):
     """The report is newer than the results, and a valuation repeated on the old reading names today's packet: only the reading's own packet shows the gap."""
     monkeypatch.setattr(G, "ROOT", site)
-    text = "<p>Test Co reports third quarter 2026 results</p>" + "<p>Revenue for the third quarter of 2026 was $1,234,567 against $1,111,222 in the third quarter of 2025.</p>" * 30
+    text = "<p>Test Co reports third quarter 2026 results</p>" + "<p>Revenue for the third quarter of 2026 was $1,234,567 against $1,111,222 in the third quarter of 2025.</p>" * 30 + "<p>At September 30, 2026 cash was $5; at September 30, 2026 debt was $6.</p>"
     doc = f"<DOCUMENT>\n<TYPE>EX-99.1\n<SEQUENCE>1\n<FILENAME>e.htm\n<TEXT>\n{text}\n</TEXT>\n</DOCUMENT>\n".encode()
     filings = subs(("0000000001-26-000006", "6-K", "2026-11-05T14:00:00.000Z", "2026-11-05", ""), ("0000000001-26-000002", "20-F", "2026-03-02T14:00:00.000Z", "2025-12-31", ""))
     get = lambda url: filings if "submissions" in url else doc                                               # noqa: E731
 
-    def read(form, day, accepted="2026-03-02T14:00:00.000Z"):
+    def read(form, day, had=None):
         d = site / "cache" / "m3m" / "runs" / "A_x"
         d.mkdir(parents=True, exist_ok=True)
         (d / "analysis.json").write_text("{}", encoding="utf-8")
-        (d / "packet.json").write_text(json.dumps({"decision_time_utc": day, "evidence": [
-            {"kind": "annual", "form": form, "accepted_raw": accepted, "period": "2025-12-31", "source": {"accession": "0000000001-26-000002"}}]}), encoding="utf-8")
+        ev = [{"kind": "annual", "form": form, "accepted_raw": "2026-03-02T14:00:00.000Z", "period": "2025-12-31", "source": {"accession": "0000000001-26-000002"}}]
+        ev += [{"kind": "six_k_interim", "form": "6-K", "period": had[0], "text": had[1]}] if had else []
+        (d / "packet.json").write_text(json.dumps({"cik": "0000000001", "decision_time_utc": day, "evidence": ev}), encoding="utf-8")
         report(site, "A", "2026-11-18T20:00:00Z", {"decision_time": "2026-11-18T20:00:00Z"}, reading={"run_dir": "cache/m3m/runs/A_x", "date": day})
         G.filing_queue_file().unlink(missing_ok=True)
         return G.check_filings(get=get, now=NOW, ciks={"A": "0000000001"})["queued"]
-    assert read("20-F", "2026-11-10T20:00:00Z") == ["A"] and G.Q._jsonl(G.filing_queue_file())[0]["reason"] == "new_filing:6-K:0000000001-26-000006"
+    before, full = "2026-11-10T20:00:00Z", "The balance sheets and the cash flow statement"
+    assert read("20-F", before) == ["A"] and G.Q._jsonl(G.filing_queue_file())[0]["reason"] == "new_filing:6-K:0000000001-26-000006"
+    assert read("20-F", before, had=("2026-06-30", full)) == ["A"]               # it had the quarter before
+    assert read("20-F", before, had=("2026-09-30", full)) == []                  # it had this quarter
+    assert read("20-F", before, had=("2026-09-30", "A letter to holders")) == []                            # a letter, but the report found names no statements either
+    text += "<p>Condensed consolidated balance sheets</p><p>Statements of cash flows</p>"
+    doc = f"<DOCUMENT>\n<TYPE>EX-99.1\n<SEQUENCE>1\n<FILENAME>e.htm\n<TEXT>\n{text}\n</TEXT>\n</DOCUMENT>\n".encode()
+    assert read("20-F", before, had=("2026-09-30", "A letter to holders")) == ["A"]
     assert read("20-F", G.RESULTS_SEEN) == []                                    # read since: its packet has them
-    assert read("10-K", "2026-11-10T20:00:00Z") == []                            # a domestic filer
-    assert read("20-F", "2026-11-10T20:00:00Z", accepted="2026-11-06T14:00:00.000Z") == []                   # it had a newer report than that
+    assert read("10-K", before) == []                                            # a domestic filer
 
 
 def test_a_name_without_a_cik_is_an_error_not_a_stop(site):
