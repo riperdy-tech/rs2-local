@@ -1602,6 +1602,28 @@ def triggering_filing(subs, since, now, results=lambda row: False):
     return DEAL_DONE if deal else best["form"], best["accession"]
 
 
+RESULTS_SEEN = "2026-12-28T20:00:00Z"        # packet builder v13 is live: a reading made since then had a foreign filer's newest results before it
+
+
+def missed_results(rep, subs, now, results):
+    """("6-K", accession) of the results a foreign filer had out before its last reading, dated the day they were filed, which that reading did not have as its
+    interim report; else None. Before v13 such a report was cut to 4,000 characters or left out, and it is older than the reading, so triggering_filing does not
+    see it (check70_foreign_results_missed.py, 2026-12-29: 21 of 55 foreign filers). The reading's own packet says what it had: a valuation repeated on an old
+    reading names the newest packet's filings."""
+    d = reading_dir(rep)
+    if d is None or ((rep.get("reading") or {}).get("date") or rep["date"]) >= RESULTS_SEEN:
+        return None
+    try:
+        old = json.loads((d / "packet.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    had = based_on(old)["accepted_utc"]
+    if had is None or not any(e.get("form") in ("20-F", "40-F") for e in old["evidence"]):
+        return None
+    hit = triggering_filing(subs, _dt(had), now, results)
+    return hit if hit and hit[0] == "6-K" else None
+
+
 def enqueue_filing(t, form, accession):
     """Queues t for re-valuation (one entry per name, none where an operator request already waits); True when added."""
     f = filing_queue_file()
@@ -1641,7 +1663,7 @@ def _ciks(names):
 
 def check_filings(get=None, now=None, names=None, ciks=None):
     """Reads the SEC submissions list of every name of read_names that has a report (valued or refused) and queues each name with a filing newer
-    than its report (triggering_filing). `get(url)` defaults to sec_store online. Returns {checked, stale, queued, errors}; a name whose
+    than its report (triggering_filing) or with results its last reading missed (missed_results). `get(url)` defaults to sec_store online. Returns {checked, stale, queued, errors}; a name whose
     list cannot be read is an error, logged, never a reason to stop."""
     get = get or (lambda url: sec_store.get(url, online=True))
     now = now or datetime.now(timezone.utc)
@@ -1657,8 +1679,8 @@ def check_filings(get=None, now=None, names=None, ciks=None):
         try:
             if not ciks.get(t):
                 raise ValueError("no CIK in cik_map.json")
-            hit = triggering_filing(get(f"https://data.sec.gov/submissions/CIK{ciks[t]}.json"), _dt(decision_time(reps[t])), now,
-                                    results=lambda r, cik=ciks[t]: P.six_k_results_text(cik, r, get) is not None)
+            filings, results = get(f"https://data.sec.gov/submissions/CIK{ciks[t]}.json"), lambda r, cik=ciks[t]: P.six_k_results_text(cik, r, get) is not None
+            hit = triggering_filing(filings, _dt(decision_time(reps[t])), now, results=results) or missed_results(reps[t], filings, now, results)
             out["checked"] += 1
         except Exception as e:  # noqa: BLE001
             out["errors"].append(t)
