@@ -66,7 +66,8 @@ DAY = timedelta(hours=24)
 STATE = G.SITE / "daily_report.json"
 CHECK_LINE = re.compile(r" check: (\d+) stock-days checked, (\d+) warnings \((\d+) serious\)")
 GATHER_LINE = re.compile(r" gather (\d{4}-\d\d-\d\d):")
-KINDS = (("new filing", "filing"), ("news warning", "news"), ("screener list refresh", "refresh"))
+REPRICED = "repriced"          # the worker's own round after a change of method: the stored reading is valued again, nobody asked for it and as a rule nothing is read
+KINDS = (("new filing", "filing"), ("news warning", "news"), ("screener list refresh", "refresh"), ("on request (method_changed)", REPRICED))
 
 
 # ---------------------------------------------------------------- systems
@@ -232,9 +233,12 @@ def reread_lines(now, ov_now, ov_before, waiting, prices=None):
         return ["\U0001F501 Re-reads: the site's overlay could not be read"]
     since = _utc(now - DAY)
     done = collections.Counter(_kind(v.get("source")) for v in ov_now.values() if isinstance(v, dict) and str(v.get("date") or "") >= since)
+    repriced = done.pop(REPRICED, 0)
     n = sum(done.values())
     out = [f"\U0001F501 Re-reads (24 h): {n} done" + (": " + " · ".join(f"{done[k]} {k}" for _, k in KINDS + (("", "request"),) if done[k])
                                                     if n else "")]
+    if repriced:
+        out.append(f"   Priced again after a change of method, as a rule without a new read: {repriced}")
     wait = collections.Counter({"news": "news", "new_filing": "filing", "event": "set for a later day"}.get(q.get("source"), "request") for q in waiting)
     out.append(f"   Waiting: {len(waiting)}" + (" (" + " · ".join(f"{wait[k]} {k}" for k in ("filing", "news", "request", "set for a later day") if wait[k]) + ")"
                                                  if waiting else ""))

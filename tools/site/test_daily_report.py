@@ -130,6 +130,7 @@ def test_re_reads_count_the_day_by_why_the_queues_and_the_label_changes():
               "BBB": {"date": "2026-11-27T20:00:00Z", "source": "screener list refresh", "verdict": "BUY", "valued": True, "value_base": 150.0},
               "CCC": {"date": "2026-11-27T04:00:00Z", "source": "new filing (x)", "verdict": "AVOID", "valued": True, "value_base": 85.0},
               "DDD": {"date": "2026-11-28T02:00:00Z", "source": "on request (telegram)", "verdict": "BUY"}}
+    method = {"EEE": {"date": "2026-11-28T02:00:00Z", "source": "on request (method_changed)", "verdict": "BUY"}}
     old = lambda v, x: {"verdict": v, "valued": True, "value_base": x}  # noqa: E731
     before = {"AAA": old("BUY", 140.0), "BBB": old("BUY", 150.0), "CCC": old("AVOID", 60.0)}
     prices = {t: [100.0, None] for t in now_ov}
@@ -137,6 +138,8 @@ def test_re_reads_count_the_day_by_why_the_queues_and_the_label_changes():
     assert R.reread_lines(NOW, now_ov, before, waiting, prices) == ["\U0001F501 Re-reads (24 h): 3 done: 1 news · 1 refresh · 1 request",
                                                             "   Waiting: 4 (1 filing · 2 news · 1 request)", "   Label changes: AAA Significantly undervalued → Undervalued, "
                                                             "CCC Overvalued → Fairly valued"]
+    assert R.reread_lines(NOW, {**now_ov, **method}, before, [], prices)[:2] == ["\U0001F501 Re-reads (24 h): 3 done: 1 news · 1 refresh · 1 request",          # not a request
+                                                                                 "   Priced again after a change of method, as a rule without a new read: 1"]
     assert R.reread_lines(NOW, now_ov, None, [])[1:] == ["   Waiting: 0", "   Label changes: the overlay of 24 hours ago could not be read"]
     assert R.reread_lines(NOW, None, None, []) == ["\U0001F501 Re-reads: the site's overlay could not be read"]
 
