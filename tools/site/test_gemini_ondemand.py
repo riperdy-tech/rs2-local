@@ -178,6 +178,7 @@ def test_a_claude_arm_reads_its_floors_before_every_call_and_gemini_does_not(tmp
         G.set_arm("gemini")
         assert G.gemini_call({"messages": [{"role": "user", "content": "x"}]}, None, 10)[0] == "reply" and waited == ["sonnet"]
         assert G.ARMS["sonnet"]["floors"]["claude-5h"] == 0.10          # the ten per cent the operator keeps
+        assert G.ARMS["sonnet"]["floors"]["claude-weekly"] == 0.40      # the reader shares the operator's subscription (2026-12-29)
     finally:
         G.set_arm(cur)
 
