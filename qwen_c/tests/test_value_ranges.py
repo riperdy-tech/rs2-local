@@ -14,7 +14,7 @@ def key(group="ordinary", swing=0.02, unfiled=1.0):
 
 def test_the_table_names_nobody_and_holds_what_the_code_reads():
     t = G.table()
-    assert set(t["groups"]) == set(G.CASES) and all(len(g["windows"]) >= G.CASES[k] and {len(w) for w in g["windows"]} == {6} for k, g in t["groups"].items())
+    assert set(t["groups"]) == set(G.CASES) and all(len(g["windows"]) >= G.CASES[k] and {len(w) for w in g["windows"]} == {7 if k == "ordinary" else 6} for k, g in t["groups"].items())
     assert t["groups"]["financial"]["widen"] == {"mid": 1.5, "long": 1.3} and "reader_over_cases" not in t["groups"]["real_estate"]
 
 

@@ -21,7 +21,7 @@ import json
 import math
 from pathlib import Path
 
-VERSION = "m3q.ranges.v2"      # v2 2026-12-25 the rank of the own swing counts the windows of unknown swing too (a third of them; left out, the most volatile company stood at rank 0.65 and got calm cases); the cases of a company whose own margins swung more than twice as far as theirs are moved apart (apart); reader_over_cases measured again on the right cases (check37). v1 2026-12-24
+VERSION = "m3q.ranges.v3"      # v3 2026-12-29 ordinary companies: the cases are also near in size (sales), SIZE_WEIGHT. v2 2026-12-25 the rank of the own swing counts the windows of unknown swing too (a third of them; left out, the most volatile company stood at rank 0.65 and got calm cases); the cases of a company whose own margins swung more than twice as far as theirs are moved apart (apart); reader_over_cases measured again on the right cases (check37). v1 2026-12-24
 TABLE = Path(__file__).with_name("range_table.json")
 CASES = {"ordinary": 400, "commodity": 150, "financial": 300, "real_estate": 120}
 PATH = (.6, .8, .9, 1.0, 1.0)  # the margin's surprise in years 1 to 5 as a share of that of years 4 to 6
@@ -30,6 +30,9 @@ LATER = 1.5                    # the later growth of a case moves at most this m
 GROWTH_CAP, GROWTH_ROOM = .045, .02
 GROUP = {"operating": "ordinary", "commodity": "commodity", "financial": "financial", "real_estate": "real_estate"}
 APART_FROM, APART_FLOOR = 2.0, .025     # the ratio of swings the cases bear as they are; the least swing they are taken to have
+SIZE_WEIGHT = 2.0              # of the distance in the rank of sales, against 1 for margin and swing: large companies are surprised less than small ones. On 5,006 past windows the ranges
+                               # of the largest third get 9% narrower and those of the smallest third 11% wider; of the smallest fifth 46 outcomes in 100 fall inside the quarter
+                               # points, not 42 (check71). Ordinary companies only: at banks it is the other way round, the other groups are too few
 GRID = 100                     # the values are stored as this many equal steps of their distribution
 
 
@@ -60,10 +63,11 @@ def apart(swing, near):
 
 
 @functools.lru_cache(maxsize=512)
-def cases(group, margin, swing):
+def cases(group, margin, swing, size=None):
     """The shocks [(growth, margin years 4 to 6, long-run margin, later growth in units of its half range)] of the CASES[group] windows nearest in rank to this
-    margin and this swing (the standard deviation of the last five yearly margins; None: by margin alone), each less the middle of those windows."""
-    w = table()["groups"][group]["windows"]                    # [margin, swing or null, growth, margin 4-6, long-run margin, later growth]
+    margin and this swing (the standard deviation of the last five yearly margins; None: by margin alone), each less the middle of those windows.
+    `size`: the sales in million dollars, where the group's windows carry theirs."""
+    w = table()["groups"][group]["windows"]                    # [margin, swing or null, growth, margin 4-6, long-run margin, later growth(, sales)]
     n = len(w)
     ms = [x[0] for x in w]
     known = sorted(x[1] for x in w if x[1] is not None)
@@ -85,6 +89,9 @@ def cases(group, margin, swing):
     if swing is not None:
         at = sum(x < swing for x in sd) / n                   # on the footing of ranks(sd): a window of unknown swing stands at the middle one
         d = [a + (b - at) ** 2 for a, b in zip(d, ranks(sd))]
+    if size is not None and len(w[0]) > 6:
+        of, at = [x[6] for x in w], sum(x[6] < size for x in w) / n
+        d = [a + SIZE_WEIGHT * (b - at) ** 2 for a, b in zip(d, ranks(of))]
     pick = sorted(range(n), key=lambda i: (d[i], i))[:CASES[group]]
     near, k = [w[i] for i in pick], apart(swing, [sd[i] for i in pick])
     cols = [[x[k] for x in near] for k in (2, 3, 4, 5)]
@@ -101,18 +108,20 @@ def scale(group, reader_half, case_half, key):
     return min(SCALE[1], max(SCALE[0], math.sqrt(reader_half / case_half / mid)))
 
 
-def key_of(family, margins, filed_quarters):
-    """What cases() needs of a company, stored on its base: the group, the swing of the last five filed yearly margins, the part of year 1 not filed yet."""
+def key_of(family, margins, filed_quarters, sales=None):
+    """What cases() needs of a company, stored on its base: the group, the swing of the last five filed yearly margins, the part of year 1 not filed yet, the
+    base year's sales in million dollars."""
     xs = [min(1.0, max(-1.0, x)) for x in margins[-5:]]
     mean = sum(xs) / len(xs) if xs else 0.0
     sd = math.sqrt(sum((x - mean) ** 2 for x in xs) / (len(xs) - 1)) if len(xs) >= 4 else None
-    return {"version": VERSION, "table": table()["version"], "group": GROUP[family], "swing": sd, "unfiled": 1 - (filed_quarters or 0) / 4}
+    return {"version": VERSION, "table": table()["version"], "group": GROUP[family], "swing": sd, "unfiled": 1 - (filed_quarters or 0) / 4,
+            **({"size": sales / 1e6} if sales is not None else {})}
 
 
 def shocked(inp, rng, key, names, r):
     """[the inputs of every similar case], the two factors. names: (yearly growth, yearly margin, long-run margin, the range of growth) as the route calls them."""
     gk, mk, lk, gy = names
-    cs = cases(key["group"], round(float(inp[mk][0]), 6), key["swing"])
+    cs = cases(key["group"], round(float(inp[mk][0]), 6), key["swing"], key.get("size"))
     grp = table()["groups"][key["group"]]
     w5, wl = grp.get("widen", {}).get("mid", 1.0), grp.get("widen", {}).get("long", 1.0)
     sg = scale(key["group"], (rng[gy][1] - rng[gy][0]) / 2, half([c[0] for c in cs]), "growth")

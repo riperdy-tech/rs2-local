@@ -35,7 +35,7 @@ from itertools import combinations
 from qwen_c import packet, sec_store
 from qwen_c.value import ixbrl
 
-IX_FIGURES_VERSION = "m3q.ix_figures.v4"   # v4 2026-12-26 convertible_notes; medium-term notes are debt lines. v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
+IX_FIGURES_VERSION = "m3q.ix_figures.v5"   # v5 2026-12-29 fill_preferred. v4 2026-12-26 convertible_notes; medium-term notes are debt lines. v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
 STAMP = "ix_read"
 SHARES_STAMP = "shares_from_ix_class_members"
 ANNUAL_DAYS = (350, 380)         # facts.py: a fiscal year
@@ -270,6 +270,21 @@ def _replace(out, absent, concept, vals, keep, years):
     """WO_UV5: the series of `concept` becomes `vals` (read from the filing) plus the feed's own values `keep` (the same concept), the latest `years`."""
     out[concept] = {"tags": [], "values": []}
     _add(out, absent, concept, list(vals) + list(keep), years)
+
+
+def fill_preferred(out, absent, src, years):
+    """The balance of the preferred stock from the statement of changes in equity (StockholdersEquity of the member PreferredStockMember, no other dimension),
+    for a company that files it only by series, which companyfacts leaves out (2026-12-29: its whole equity was then taken for the common holders'). Every year
+    end the statement shows; an amount shown twice must be the same."""
+    got = {}
+    for f in src.doc.facts:
+        if (f.name == "us-gaap:StockholdersEquity" and f.start is None and f.unit == "USD" and f.value is not None and len(f.dims) == 1
+                and [x.split(":")[-1] for x in f.dims[0]] == ["StatementEquityComponentsAxis", "PreferredStockMember"]):
+            got.setdefault(f.end, []).append(f)
+    vals = [_value(src, "preferred_equity", e, None, v, "StockholdersEquity", "StockholdersEquity[PreferredStockMember]") for e, fs in sorted(got.items()) for v in [_unique(fs)] if v is not None]
+    if vals:
+        _add(out, absent, "preferred_equity", vals, years)
+    return [v["end"] for v in vals]
 
 
 def _same_tag_as(concept, tag, names):

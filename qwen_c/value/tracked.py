@@ -23,7 +23,7 @@ import math
 
 from qwen_c.value import desk
 
-VERSION = "m3q.tracked.v4"     # v4 2026-12-29 a filed rate outside OWN_RATE says nothing about what the market will ask. v3 2026-12-28 the refinanced spread as companies later paid it: part own spread, part coverage, part size. v2 2026-12-26 short_lived: software and contract costs written off over five years. v1 2026-12-24
+VERSION = "m3q.tracked.v5"     # v5 2026-12-29 assets that run off within a short life, and amortization without a schedule, are written off no further than their balance. v4 2026-12-29 a filed rate outside OWN_RATE says nothing about what the market will ask. v3 2026-12-28 the refinanced spread as companies later paid it: part own spread, part coverage, part size. v2 2026-12-26 short_lived: software and contract costs written off over five years. v1 2026-12-24
 DeskRefusal = desk.DeskRefusal
 REFI_YEARS = 10                # how long until the whole debt has been refinanced
 TAX_YEARS = 5
@@ -85,13 +85,15 @@ def _fit(da0, gross, net, prior):
     return desk.vintages_fit({"da_org_0": da0, "gross": gross, "net": net, "gross_prior": prior})
 
 
+RUN_OFF_YEARS = 3            # inputs.PLANT_LIFE[0]: new spending where the assets there are live less than that
 SHORT_YEARS = 5              # operator's reviewer 2026-12-26: software and contract costs are written off over five years
 
 
 def _da_path(rev, capex, d_ratio, ppe, short=None):
     """desk.da_org_path for years 1 to 5, the fit of the vintages kept between calls (one company is valued some hundred times).
     `short` (inputs.short_lived): of each year's spending above `from` x revenue, up to `cap` x revenue (None: all of it), the part written off over
-    SHORT_YEARS from the year after, like the rest over the plant's life."""
+    SHORT_YEARS from the year after, like the rest over the plant's life. `ppe` with a "life" (inputs.whole_rule, "assets_run_off"): the assets there are, written
+    off within that life as if bought evenly over it, never more than their balance, and new spending over the least plant life."""
     if short:
         new = [max(0.0, c - short["from"] * R) for c, R in zip(capex, rev[1:])]
         new = new if short["cap"] is None else [min(x, short["cap"] * R) for x, R in zip(new, rev[1:])]
@@ -99,9 +101,17 @@ def _da_path(rev, capex, d_ratio, ppe, short=None):
         return [p + sum(new[j - 1] for j in range(1, t) if t - j <= SHORT_YEARS) / SHORT_YEARS for t, p in enumerate(path, 1)], rule
     if not ppe or not (ppe["da_org_0"] > 0 and ppe["gross"] > 0 and ppe["gross_prior"] > 0):
         return desk.da_org_path(5, rev, capex, d_ratio, ppe)
+    if ppe.get("life"):
+        left, out = ppe["net"], []
+        for t in range(1, 6):
+            old = min(left, ppe["da_org_0"] * max(0.0, ppe["life"] - t + 1) / ppe["life"])
+            left -= old
+            out.append(old + sum(capex[j - 1] for j in range(1, t) if t - j <= RUN_OFF_YEARS) / RUN_OFF_YEARS)
+        return out, ppe["rule"]
     life, _, vint = _fit(ppe["da_org_0"], ppe["gross"], ppe["net"], ppe["gross_prior"])
-    flat = ppe.get("amort_flat", 0.0)
-    return [sum(c / life for a, c in enumerate(vint) if a + t <= life) + sum(capex[j - 1] / life for j in range(1, t) if 0 < t - j <= life) + flat
+    flat, left = ppe.get("amort_flat", 0.0), ppe.get("amort_left")
+    flat = [flat if left is None else min(flat, max(0.0, left - flat * (t - 1))) for t in range(1, 6)]      # ends with the balance it is written off from
+    return [sum(c / life for a, c in enumerate(vint) if a + t <= life) + sum(capex[j - 1] / life for j in range(1, t) if 0 < t - j <= life) + flat[t - 1]
             for t in range(1, 6)], ppe.get("rule") or "vintages"
 
 

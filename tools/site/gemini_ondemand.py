@@ -1060,6 +1060,17 @@ def share_jump(row, rep, units=(), before=None):
             "its value a share may be wrong.")
 
 
+def tell_defect(t):
+    """A name left without a value by a fault of our own code (its last checks refused the result, or the pipeline broke) is told on Telegram, and its end
+    is (2026-12-29: one stood in its report alone for a day)."""
+    p = ONDEMAND / f"{t}.json"
+    d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    why = str(d.get("no_value_reason") or "")
+    broken = not d.get("valued") and why.startswith((qwen_site.NO_VALUE["engine_defect"], "engine_defect", "pipeline error"))
+    alerts.flag(f"defect:{t}", f"{t} has no value because of a fault in our own calculation ({why[:120]}). It needs a fix, not a new read." if broken else None,
+                every=timedelta(days=7))
+
+
 SHARES_SLACK = 0.10        # of the earlier count: awards and what lies between a weighted and an outstanding count
 
 
@@ -1359,6 +1370,7 @@ FIXED_REFUSALS = {
     qwen_site.NO_VALUE["decision_invalid"]: "2026-12-28T19:10:00Z",                              # decided_value.cash_left_out; 2026-11-26: the request no longer loses its task (decided_value.fitted)
     "no valuation route yet for " + qwen_site.NOT_BUILT_KIND["reit_or_real_estate"]: "2026-11-20T00:00:00Z",     # WO_NC9c: the real-estate route
     qwen_site.NO_VALUE["kd_out_of_band"]: "2026-12-28T19:10:00Z",                                # inputs.rate_kept
+    "engine_defect": "2026-12-29T13:30:00Z",                                                     # interest_basis: a net interest line under 0 made the debt under 0
 }
 
 
@@ -1795,6 +1807,7 @@ def work(max_names, do_publish):
                 ask_again(drop=t)
             done += 1
             log(f"{t} {st}")
+            tell_defect(t)
             if st == "ok":
                 alerts.flag("sec_fetch", None)
                 status = json.loads((ONDEMAND / f"{t}.json").read_text(encoding="utf-8")).get("analysis")
