@@ -180,3 +180,21 @@ def test_what_was_bought_for_shares_saves_no_tax():
     a = own(amort_no_saving=0.0)
     bought.apply(a, events(paid=60.0, intangibles=(40.0, 90.0)))
     assert a["amort_no_saving"] == 0.0
+
+
+# ---- a schedule whose rest is not tagged (v40) ----------------------------------------------------------------------------------------
+def test_what_the_schedule_leaves_of_the_balance_is_written_off_after_it():
+    none = {"amort_after_5": series([])}                                                         # five years filed: 1, 1, 0.8, 0.5, 0.5 = 3.8
+    b = decided(**none, intangibles_finite=series([6.0]))
+    assert b["amort_schedule"] == [1.0, 1.0, 0.8, 0.5, 0.5] and b["amort_thereafter"] == pytest.approx(2.2) and "amortization_after_year5_not_filed:from_the_balance" in b["stamps"]
+    assert decided(**none, intangibles_gross=series([16.0]), intangibles_written_off=series([10.0]))["amort_thereafter"] == pytest.approx(2.2)
+    for over in ({}, {"intangibles_finite": series([3.9])}, {"intangibles_finite": series([3.0])}, {"intangibles": series([9.0])}):      # none, a hair, less, names kept for ever among them
+        b = decided(**none, **over)
+        assert b["amort_thereafter"] == 0.0 and "amortization_after_year5_not_filed" in b["stamps"]
+    assert decided(intangibles_finite=series([6.0]))["amort_thereafter"] == 2.0                  # filed: as filed
+    assert base(facts(**none, intangibles_finite=series([6.0])))["amort_thereafter"] == 0.0      # the older methods stay as they were
+
+
+def test_a_schedule_of_under_half_of_the_charge_leaves_the_other_part_to_go_on_beside_it():
+    b = decided(amort_after_5=series([]), amortization=series([2.5, 2.5, 2.5, 2.5, 2.5]), da=series([6, 6, 6, 6, 6]), intangibles_finite=series([8.0]))
+    assert b["amort_schedule"] == pytest.approx([2.5, 2.5, 2.0, 0.5, 0.5]) and b["amort_thereafter"] == pytest.approx(0.0)      # 1.5 a year beside it, 4.2 in all
