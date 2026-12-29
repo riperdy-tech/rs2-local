@@ -190,6 +190,33 @@ def test_a_banks_record_starts_with_the_first_filed_balance_of_a_preferred_that_
     assert len(issued["book_hist"]) == len(inputs.base_financial(bank_facts(), decided=True)["book_hist"]) and before["R1"] == issued["R1"]
 
 
+# ---- the share count of a company whose filed profit per share is after its preferred dividends ----
+def test_a_share_count_is_proven_after_the_filed_preferred_dividends():
+    sh = C.facts()["diluted_shares"]["values"][-1]["value"] / M
+    co = lambda eps, pdiv, **k: _base(eps_diluted=_s(*[eps / M] * 5), preferred_dividends=_s(*[pdiv * sh] * 5), **k)          # noqa: E731   net income per share is 1.00
+    b = co(0.5, 0.5)
+    assert b["shares_weighted"] == sh * M and "shares_proven_after_preferred_dividends" in b["stamps"]
+    assert b["preferred"]["charge_pretax"] > 0.5 * sh * M                                                               # the same dividends are charged, once
+    assert "shares_proven_after_preferred_dividends" not in co(0.98, 0.02)["stamps"]                                    # proven on net income: nothing more is asked
+    for eps, pdiv in ((0.5, 0.2), (0.5, None), (0.01, 0.99), (1.7, 0.7)):                                               # it does not meet; none filed; an EPS too small to prove a count; the wrong way
+        with pytest.raises(inputs.DeskRefusal) as e:
+            co(eps, pdiv) if pdiv else _base(eps_diluted=_s(*[eps / M] * 5), ni_common=_s(*[0.5 * sh] * 5))
+        assert e.value.code == "shares_scale_unverified"
+    with pytest.raises(inputs.DeskRefusal):
+        co(0.5, 0.5, decided=False)
+
+
+# ---- a figure printed twice ----
+def test_a_figure_repeated_in_coarser_rounding_is_one_figure():
+    F = lambda v, dec: ixbrl.Fact("us-gaap:CashAndCashEquivalentsAtCarryingValue", None, E0, (), "USD", dec, v, 0, 0, False)          # noqa: E731
+    table, text = F(19_655_000.0, -3), F(19_700_000.0, -5)
+    assert ix_figures._agreed([text, table]) == (19_655_000.0, -3) and ix_figures._unique([table, text]) == 19_655_000.0
+    assert ix_figures._agreed([table, F(19_655_000.0, -5)]) == (19_655_000.0, -5)                                       # the same value in both: as before
+    assert ix_figures._unique([table, F(19_800_000.0, -5)]) is None                                                     # not that value rounded: two figures
+    assert ix_figures._unique([table, F(19_656_000.0, -3)]) is None and ix_figures._unique([]) is None
+    assert ix_figures._agreed([table, F(19_655_100.0, None)])[0] == 19_655_100.0                                        # the exact one
+
+
 # ---- a fault of our own ----
 def test_a_fault_of_our_own_is_told_and_its_end_too(tmp_path, monkeypatch):
     sent = []

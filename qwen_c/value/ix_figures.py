@@ -28,6 +28,7 @@ figures by n/2 units (the rule inputs.senior_debt already uses). No other thresh
 A cell the filer left untagged is blank, never 0 (a tagged "-" is a filed 0). Every value read is stamped
 `ix_read:<concept>:<accession>:<tag>` and a share count `shares_from_ix_class_members:...` in inputs.
 """
+import math
 import re
 from dataclasses import dataclass
 from itertools import combinations
@@ -35,7 +36,7 @@ from itertools import combinations
 from qwen_c import packet, sec_store
 from qwen_c.value import ixbrl
 
-IX_FIGURES_VERSION = "m3q.ix_figures.v5"   # v5 2026-12-29 fill_preferred. v4 2026-12-26 convertible_notes; medium-term notes are debt lines. v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
+IX_FIGURES_VERSION = "m3q.ix_figures.v6"   # v6 2026-12-29 a figure repeated in the text in coarser rounding is one figure (_agreed). v5 2026-12-29 fill_preferred. v4 2026-12-26 convertible_notes; medium-term notes are debt lines. v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
 STAMP = "ix_read"
 SHARES_STAMP = "shares_from_ix_class_members"
 ANNUAL_DAYS = (350, 380)         # facts.py: a fiscal year
@@ -242,8 +243,22 @@ def _coarsest(facts):
 
 def _unique(facts):
     """The one value the facts agree on, or None when they differ (a figure stated twice with the same value is one figure)."""
-    vals = {f.value for f in facts}
-    return next(iter(vals)) if len(vals) == 1 else None
+    return _agreed(facts)[0]
+
+
+def _agreed(facts):
+    """(value, decimals) of a figure printed once or more, or (None, None) where the printings differ. 2026-12-29: a statement in thousands beside a text in millions
+    is one figure: the finest printing is taken where every coarser one is that value rounded to its own unit."""
+    if not facts:
+        return None, None
+    if len({f.value for f in facts}) == 1:
+        return facts[0].value, _coarsest(facts)
+    fine = max((math.inf if f.decimals is None else f.decimals) for f in facts)
+    best = {f.value for f in facts if (math.inf if f.decimals is None else f.decimals) == fine}
+    if len(best) != 1:
+        return None, None
+    v = best.pop()
+    return (v, None if fine == math.inf else fine) if all(abs(f.value - v) <= _half_unit(f.decimals) for f in facts) else (None, None)
 
 
 def _prior_end(target, ends):
@@ -318,9 +333,9 @@ def fill_new_year(out, absent, src, cf_value, concepts, max_concepts, years):
             prior = _prior_end(target, {f.end for f in fs})
             if not cur or prior is None:
                 continue
-            v, p = _unique(cur), _unique([f for f in fs if f.end == prior])
+            v, (p, dec) = _unique(cur), _agreed([f for f in fs if f.end == prior])
             ref = cf_value(tax, tag, unit, kind, prior)
-            if v is None or p is None or ref is None or abs(p - ref) > _half_unit(_coarsest([f for f in fs if f.end == prior])):
+            if v is None or p is None or ref is None or abs(p - ref) > _half_unit(dec):
                 continue
             verified.append((pri, v, cur[0], tax, tag))
         if verified:
