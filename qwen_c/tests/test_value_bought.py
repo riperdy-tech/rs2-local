@@ -198,3 +198,39 @@ def test_what_the_schedule_leaves_of_the_balance_is_written_off_after_it():
 def test_a_schedule_of_under_half_of_the_charge_leaves_the_other_part_to_go_on_beside_it():
     b = decided(amort_after_5=series([]), amortization=series([2.5, 2.5, 2.5, 2.5, 2.5]), da=series([6, 6, 6, 6, 6]), intangibles_finite=series([8.0]))
     assert b["amort_schedule"] == pytest.approx([2.5, 2.5, 2.0, 0.5, 0.5]) and b["amort_thereafter"] == pytest.approx(0.0)      # 1.5 a year beside it, 4.2 in all
+
+
+# ---- a business sold after the newest interim report (2026-12-30) -------------------------------------------------------------------------
+def told(row, later, g, **over):
+    """The proceeds `row` in the statement and `later` in a sentence, with the revenue `g` that went."""
+    e = events(sold=row + later, **over)
+    e["figures"]["disposals_received"]["parts"] = [{"amount": row, "id": "a", "row": True}, {"amount": later, "id": "b", "row": False}]
+    return dict(e, growth_from_deals=g)
+
+
+def test_what_was_sold_after_the_interim_report_leaves_with_its_share_of_the_revenue():
+    a, b = own(), own()
+    rec = bought.apply(a, told(5.0, 60.0, [-0.8, 0.0]), 0.0)
+    assert rec["sold_after"] == {"kept": pytest.approx(0.2), "later": 60.0}
+    assert all(a["ppe"][n] == pytest.approx(0.2 * b["ppe"][n]) for n in ("gross_prior", "gross", "net", "da_org_0"))
+    assert a["amort_schedule"] == pytest.approx([0.2 * x for x in b["amort_schedule"]]) and a["amort_thereafter"] == pytest.approx(0.2 * b["amort_thereafter"])
+    a = own()                                                                                    # half in year 1, a quarter of what is left in year 2
+    assert bought.apply(a, told(5.0, 60.0, [-0.5, -0.25]), 0.0)["sold_after"]["kept"] == pytest.approx(0.375)
+
+
+def test_a_sale_the_balances_show_or_do_not_need_to_show_changes_nothing_more():
+    a = own()                                                                                    # its proceeds are in the statement: no fall of the plant means none went
+    assert bought.apply(a, told(60.0, 5.0, [-0.3, 0.0]), 0.0) is None and a == own()
+    for e in (told(5.0, 60.0, [0.4, 0.0]), told(5.0, 60.0, [-0.02, 0.0]), dict(told(5.0, 60.0, [-0.8, 0.0]), growth_from_deals=None), told(0.1, 0.2, [-0.8, 0.0])):      # bought more than sold, a small one, not told, no proceeds
+        a = own()
+        assert bought.apply(a, e, 0.0) is None and a == own()
+    a = own()                                                                                    # the balance fell: it tells what left, once
+    rec = bought.apply(a, told(5.0, 60.0, [-0.8, 0.0], plant=(100.0, 40.0)), 0.0)
+    assert rec["plant"]["came"] < 0 and "sold_after" not in rec
+
+
+def test_most_of_the_revenue_gone_from_unchanged_balances_is_a_sale_after_them():
+    a = own()
+    e = dict(events(sold=60.0), growth_from_deals=[-0.8, 0.0])                                   # one amount, from a sentence or a row: not known which
+    assert bought.apply(a, e, 0.0)["sold_after"]["kept"] == pytest.approx(0.2)
+    assert bought.apply(own(), dict(e, growth_from_deals=[-0.3, 0.0]), 0.0) is None

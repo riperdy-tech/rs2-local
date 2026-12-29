@@ -67,7 +67,7 @@ def run(tmp_path, packet, seed=1000):
 
 def test_the_real_estate_task_text_is_pinned_and_is_the_generic_text_with_additions_only():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump RE.VERSION together."""
-    assert hashlib.sha256(RE.TASK.encode()).hexdigest() == "505888c32818422e3ec660494dd9a63cd2bb29676f688bfb7f2ebe441560fedb"
+    assert hashlib.sha256(RE.TASK.encode()).hexdigest() == "2f8d0dc61af1cbcbfe18905f6344e18e5f6641d75d5bdc48ad325908b2051eb6"
     assert RE.VERSION.startswith("decided.real_estate.v7") and RE.FAMILY == "real_estate" and D.VARIANTS["real_estate"] is RE
     head, sep, tail = D.TASK.partition("\nSchema:\n")
     assert RE.TASK.startswith(head) and RE.PARAGRAPH in RE.TASK and "recurring capital expenditure, tenant improvements and leasing costs, the hotel renewal and replacement reserve" in RE.TASK

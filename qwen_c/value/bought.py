@@ -13,6 +13,7 @@ MATERIAL = 0.05              # of the market value: a purchase at least this lar
 PLANT_LEAST = 0.05           # of the old plant: under this the change may be currency, leases or accruals
 GROSS_UP = 1.35              # assets bought can stand above the price by the deferred tax and other debts that came with them
 DROP = 0.20                  # of the old intangibles: a fall this large without a sale is a write-down, and the later charge is lower too
+SOLD_LEAST = 0.05            # of the revenue: a smaller business sold after the interim report is left alone
 YEARS_LEFT = 5.5             # balance / yearly charge where the interim files no pace: the median of the companies that do (4 to 10)
 LIFE_LEAST = 3.0             # years: the shortest life bought plant is given
 LIFE_SHARE = 0.65            # bought plant is written off over what is left of its life, not a new one's: its share of the company's plant life where the newest quarter does not tell
@@ -90,12 +91,35 @@ def plant(a, s, mc, price, sold):
     return dict(rec, counted=came, life=life, life_from=how, first=first)
 
 
-def apply(a, events, debt=0.0):
-    """All of it, in place on the adjusted base `a`; the record {"intangibles", "plant", "set_aside"} or None. `debt`: what the bought business owed (debt_taken_over). Real estate
-    keeps its pooled ratio, which grows with the revenue bought."""
-    s, mc = events.get("assets"), events.get("market_cap")
-    if not s or not mc or a.get("real_estate"):
+def sold_after(a, events, mc):
+    """A business sold after the newest interim report: that report's balances still hold its plant and its intangibles, so what left is taken as its share of the revenue (the
+    read's growth_from_deals), in place on `a`; the record or None. Known by proceeds told beside the statement's own row, or by half of the revenue gone and no fall in the balances."""
+    g, sale = events.get("growth_from_deals") or (0.0, 0.0), events["figures"]["disposals_received"]
+    gone, parts = min(1.0, -(g[0] + g[1] * (1 + g[0]))), sale.get("parts") or []
+    later = sum(p["amount"] for p in parts if not p["row"]) if any(p["row"] for p in parts) else 0.0
+    if sale["amount"] < LEAST * mc or gone < SOLD_LEAST or not (later > sale["amount"] / 2 or gone >= 0.5):
         return None
+    left, ppe = 1 - gone, a.get("ppe")
+    if ppe:
+        a["ppe"] = dict(ppe, **{n: ppe[n] * left for n in ("gross_prior", "gross", "net", "da_org_0", "amort_flat", "amort_left") if ppe.get(n) is not None})
+    a["amort_schedule"], a["amort_thereafter"] = [x * left for x in a["amort_schedule"]], a["amort_thereafter"] * left
+    return {"kept": left, "later": later}
+
+
+def apply(a, events, debt=0.0):
+    """All of it, in place on the adjusted base `a`; the record {"intangibles", "plant", "set_aside", "sold_after"} or None. `debt`: what the bought business owed
+    (debt_taken_over). Real estate keeps its pooled ratio, which grows with the revenue bought."""
+    s, mc = events.get("assets"), events.get("market_cap")
+    if not mc or a.get("real_estate"):
+        return None
+    rec = (_from_the_interim(a, events, s, mc, debt) if s else None) or {}
+    if not any((rec.get(k) or {}).get("came", 0.0) < 0 for k in ("intangibles", "plant")):                # a fall in the balances: they tell what left
+        gone = sold_after(a, events, mc)
+        rec = dict(rec, sold_after=gone) if gone else rec
+    return rec if any(rec.values()) else None
+
+
+def _from_the_interim(a, events, s, mc, debt):
     amount = {k: v["amount"] for k, v in events["figures"].items()}
     paid, sold = amount["acquisitions_paid"] + (events.get("stock_for_companies") or 0.0), amount["disposals_received"]
     price = GROSS_UP * (paid + debt) if paid >= LEAST * mc else 0.0
@@ -109,4 +133,4 @@ def apply(a, events, debt=0.0):
     if paid >= MATERIAL * mc and held >= LEAST * mc and a["w"] * a["R0"] > held:       # money set aside for the purchase is no working capital of the business
         a["w"] -= held / a["R0"]
         rec["set_aside"] = held
-    return rec if any(rec.values()) else None
+    return rec
