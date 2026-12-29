@@ -107,7 +107,7 @@ def run(tmp_path, packet, seed=1000, family="operating", **k):
 
 def test_the_prompt_text_is_pinned():
     """Changing what the model is told is a versioned decision (non-negotiable 7): re-pin this hash and bump DECIDED_VERSION together."""
-    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "c3a752a753c11fe16bfd0ec9480299d0cfe4ed6aa2ca06838d59cec18d3fb6ab"
+    assert hashlib.sha256((D.SYSTEM + "\n" + D.BASE_RATES + "\n" + D.TASK).encode()).hexdigest() == "97cccdf8a94382fdd71b2e553dc3deda7dc023a8e423ae77e1c36434a5ca2a3b"
     assert "1 in 4 chance of being undershot" in D.TASK and "1 in 4 chance of being overshot" in D.TASK and "Do not quote the PRIOR READ" in D.TASK
     assert D.METHOD == "decided.v1" and D.DECIDED_VERSION.startswith("decided.v5")        # WO_NC10a: the label stays, the prompt version moves
     assert "cash_not_free" in D.TASK and "non_operating_recurring" in D.TASK and "tax_rate_representative" in D.TASK and "debt_level_representative" in D.TASK
@@ -1284,7 +1284,7 @@ def test_decided_changes_nothing_for_a_company_that_files_everything():
     def strip(x):
         x = {k: v for k, v in x.items() if k not in ("k0_nci", "preferred", "shares_weighted", "cash_detail", "nonop", "dilution0", "short_lived")}
         return dict(x, ppe=None, da_rule=None, stamps=[s for s in x["stamps"] if not s.startswith(("da_", "shares_year_end_", "nonop_history_", "spending_beyond_plant"))])
-    assert dec.pop("options") == {"decided": True} and strip(dec) == strip(plain)
+    assert dec.pop("options") == {"decided": True} and dec.pop("amort_no_saving") == inputs.NO_SAVING_USUAL and plain.pop("amort_no_saving") == 0.0 and strip(dec) == strip(plain)      # v39
 
 
 def test_a_stale_operating_income_tag_is_refused_unless_decided_which_derives_it_for_every_year():

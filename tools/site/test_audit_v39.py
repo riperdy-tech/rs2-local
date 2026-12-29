@@ -140,7 +140,7 @@ def test_the_interims_balance_and_tax_come_from_the_filing():
     for tag, v in (("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", 50.0), ("IncomeTaxExpenseBenefit", 12.0)):
         g[tag] = {"units": {"USD": [Y.fact(CE.S, CE.E3, v, CE.Q3)]}}
     ev = facts.capital_events(c, Y.T, CE.FY0, Y.subs())
-    assert ev["balance"] == {"cash": 30.0, "st": 0.0, "debt": 10.0, "end": CE.E3} and ev["tax"]["rate"] == pytest.approx(0.24)
+    assert ev["balance"] == {"cash": 30.0, "st": 0.0, "debt": 10.0, "end": CE.E3, "debt_then": None, "financing": None, "free_cash": None} and ev["tax"]["rate"] == pytest.approx(0.24)
     del g["LongTermDebtNoncurrent"], g["LongTermDebtCurrent"]
     g["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"]["units"]["USD"][0]["val"] = -5.0
     ev = facts.capital_events(c, Y.T, CE.FY0, Y.subs())

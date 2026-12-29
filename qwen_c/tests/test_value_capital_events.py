@@ -145,3 +145,27 @@ def test_the_disputed_tax_interest_is_the_newest_period_as_a_yearly_rate_beside_
 
 def test_no_disputed_tax_filed_is_none():
     assert disputed() is None and disputed(**{"CurrentIncomeTaxExpenseBenefit": [span("2024-01-01", "2024-12-31", 9.0)]}) is None
+
+
+def test_the_interims_balances_and_what_moved_them_since_the_base_year():
+    at = lambda end, val, accn=Q3: {**fact(None, end, val, accn), "start": None}      # noqa: E731
+    P = "FiniteLivedIntangibleAssetsAmortizationExpense"
+    c = cf(base_rows({("us-gaap", "PropertyPlantAndEquipmentNet"): [at(FY0, 100.0), at(E3, 180.0)], ("us-gaap", "FiniteLivedIntangibleAssetsNet"): [at(FY0, 40.0), at(E3, 90.0)],
+                      ("us-gaap", "PaymentsToAcquirePropertyPlantAndEquipment"): [fact(S, E3, 7.0, Q3)],
+                      ("us-gaap", "DepreciationDepletionAndAmortization"): [fact(S, E3, 17.0, Q3), fact(S, "2025-06-30", 9.0, Q2)],
+                      ("us-gaap", "AmortizationOfIntangibleAssets"): [fact(S, E3, 6.0, Q3), fact("2025-07-01", E3, 3.0, Q3)],
+                      ("us-gaap", P + "RemainderOfFiscalYear"): [at(E3, 5.0)], ("us-gaap", P + "NextTwelveMonths"): [at(E3, 20.0)], ("us-gaap", P + "YearTwo"): [at(E3, 18.0)],
+                      ("us-gaap", "CashAndCashEquivalentsAtCarryingValue"): [at(FY0, 9.0), at(E3, 4.0)], ("us-gaap", "SeniorNotes"): [at(FY0, 20.0), at(E3, 70.0)],
+                      ("us-gaap", "SeniorLongTermNotes"): [at(FY0, 20.0), at(E3, 70.0)], ("us-gaap", "NetCashProvidedByUsedInFinancingActivities"): [fact(S, E3, -15.0, Q3)],
+                      ("us-gaap", "NetCashProvidedByUsedInOperatingActivities"): [fact(S, E3, 12.0, Q3)]}))
+    ce = facts.capital_events(c, T, FY0, subs())
+    a = ce["assets"]
+    assert a["plant"] == (100.0, 180.0) and a["intangibles"] == (40.0, 90.0) and a["finite"] and (a["capex"], a["da"], a["amort"]) == (7.0, 17.0, 6.0)
+    assert a["da_year"] == pytest.approx(8.0 * 365 / 92) and a["amort_year"] == pytest.approx(3.0 * 365 / 91) and a["elapsed"] == pytest.approx(273 / 365)
+    assert a["schedule"] == {"rest": 5.0, "years": [20.0, 18.0, None, None, None], "after": None}
+    assert ce["balance"] == {"cash": 4.0, "st": 0.0, "debt": 70.0, "end": E3, "debt_then": 20.0, "financing": -15.0, "free_cash": 5.0}
+
+
+def test_a_figure_the_interim_does_not_give_is_none():
+    a = facts.capital_events(cf(base_rows()), T, FY0, subs())["assets"]
+    assert a["plant"] is a["intangibles"] is a["capex"] is a["da"] is a["da_year"] is a["amort_year"] is None and not a["finite"] and a["schedule"]["years"] == [None] * 5

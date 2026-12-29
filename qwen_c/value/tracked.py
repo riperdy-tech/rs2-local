@@ -23,7 +23,7 @@ import math
 
 from qwen_c.value import desk
 
-VERSION = "m3q.tracked.v5"     # v5 2026-12-29 assets that run off within a short life, and amortization without a schedule, are written off no further than their balance. v4 2026-12-29 a filed rate outside OWN_RATE says nothing about what the market will ask. v3 2026-12-28 the refinanced spread as companies later paid it: part own spread, part coverage, part size. v2 2026-12-26 short_lived: software and contract costs written off over five years. v1 2026-12-24
+VERSION = "m3q.tracked.v6"     # v6 2026-12-30 plant of a business bought since the base year (bought_path), no working capital on the revenue it brought, no tax saving on amortization that has none. v5 2026-12-29 assets that run off within a short life, and amortization without a schedule, are written off no further than their balance. v4 2026-12-29 a filed rate outside OWN_RATE says nothing about what the market will ask. v3 2026-12-28 the refinanced spread as companies later paid it: part own spread, part coverage, part size. v2 2026-12-26 short_lived: software and contract costs written off over five years. v1 2026-12-24
 DeskRefusal = desk.DeskRefusal
 REFI_YEARS = 10                # how long until the whole debt has been refinanced
 TAX_YEARS = 5
@@ -109,10 +109,25 @@ def _da_path(rev, capex, d_ratio, ppe, short=None):
             out.append(old + sum(capex[j - 1] for j in range(1, t) if t - j <= RUN_OFF_YEARS) / RUN_OFF_YEARS)
         return out, ppe["rule"]
     life, _, vint = _fit(ppe["da_org_0"], ppe["gross"], ppe["net"], ppe["gross_prior"])
-    flat, left = ppe.get("amort_flat", 0.0), ppe.get("amort_left")
-    flat = [flat if left is None else min(flat, max(0.0, left - flat * (t - 1))) for t in range(1, 6)]      # ends with the balance it is written off from
+    flat = _flat_path(ppe)                                     # ends with the balance it is written off from
     return [sum(c / life for a, c in enumerate(vint) if a + t <= life) + sum(capex[j - 1] / life for j in range(1, t) if 0 < t - j <= life) + flat[t - 1]
             for t in range(1, 6)], ppe.get("rule") or "vintages"
+
+
+def _flat_path(ppe):
+    """The amortization inside the depreciation line that _da_path holds flat (no schedule filed), years 1 to 5."""
+    flat, left = (ppe or {}).get("amort_flat", 0.0), (ppe or {}).get("amort_left")
+    return [flat if left is None else min(flat, max(0.0, left - flat * (t - 1))) for t in range(1, 6)]
+
+
+def bought_path(ppe):
+    """The depreciation of the plant that came with a business bought since the base year (bought.plant), year by year until it is written off."""
+    new = (ppe or {}).get("bought")
+    left, out = new["amount"] if new else 0.0, []
+    while left > 1e-9 * (new or {}).get("amount", 1.0):
+        out.append(min(left, new["amount"] / new["life"] if out else new["first"]))
+        left -= out[-1]
+    return out
 
 
 def value(d):
@@ -136,14 +151,20 @@ def value(d):
         raise DeskRefusal("shares_unavailable", "a positive share count is required")
     if not 0 <= d["stub_days"] <= 800:
         raise DeskRefusal("input_invalid", "stub_days (fiscal-year end to T) must be in [0, 800]")
+    bought, saved = d.get("bought_revenue") or [0.0] * 5, 1.0 - d.get("amort_no_saving", 0.0)
     n, re, other, nci, w = 5 + F, bool(d.get("real_estate")), float(d["other"]), float(d["nci"]), float(d["w"])
     A, left = desk.amortization_path(d["amort_schedule"], d["amort_thereafter"], n)
-    da, da_rule = _da_path(R, cx, float(d["d_ratio"]), d.get("ppe"), d.get("short_lived"))
+    own, da_rule = _da_path(R, cx, float(d["d_ratio"]), d.get("ppe"), d.get("short_lived"))
+    came = bought_path(d.get("ppe"))
+    came += [0.0] * (n - len(came))
+    da = [x + y for x, y in zip(own, came)]
     lease = float(d["p_ratio"]) - float(d["rou_ratio"])
     tau_t = lambda t: tau + (tau_l - tau) * min(1.0, t / TAX_YEARS)                                     # noqa: E731
     pre = [m[t - 1] * R[t] + A[t - 1] - other - nci * R[t] for t in range(1, 6)]                        # operating profit before interest and tax, amortization added back
     keep = [max(0.0, da[t] - cx[t]) if re else 0.0 for t in range(5)]                                   # real estate: depreciation above upkeep
-    net = [cx[t - 1] - da[t - 1] + w * (R[t] - R[t - 1]) for t in range(1, 6)]
+    net = [cx[t - 1] - da[t - 1] + w * (R[t] - R[t - 1] - bought[t - 1]) for t in range(1, 6)]         # the price of a business bought holds its working capital
+    flat = _flat_path(d.get("ppe"))
+    shield = lambda t: tau_t(t) * (saved * A[t - 1] - (1 - saved) * (flat[t - 1] if t < 6 else 0.0))    # noqa: E731    the tax the amortization saves; `pre` is taxed with it added back, the flat part is not
     inv = [x + k for x, k in zip(net, keep)]                                                            # what debt helps to pay for
     # the debt and its price
     kd0 = float(d["kd"]) if d.get("kd") and d["kd"] > 0 else (r if rf is None else rf + NO_DEBT_RATE)
@@ -161,20 +182,20 @@ def value(d):
     kd_t = lambda t: kd0 + (kd1 - kd0) * min(1.0, t / REFI_YEARS)                                       # noqa: E731
     # years 1 to 5
     P = [pre[t - 1] * (1 - tau_t(t)) for t in range(1, 6)]
-    flows = [P[t - 1] - net[t - 1] + debt[t] - debt[t - 1] - kd_t(t) * (1 - tau_t(t)) * (debt[t - 1] + debt[t]) / 2 - lease * R[t] + tau_t(t) * A[t - 1] for t in range(1, 6)]
+    flows = [P[t - 1] - net[t - 1] + debt[t] - debt[t - 1] - kd_t(t) * (1 - tau_t(t)) * (debt[t - 1] + debt[t]) / 2 - lease * R[t] + shield(t) for t in range(1, 6)]
     # the fade: growth, margin and return move to their long-run figures; the year-5 gap between the investment above and g P / RONIC fades out
     g5 = R[5] / R[4] - 1
     g = lambda t: gT if t > n else g5 + (gT - g5) * (t - 5) / F                                         # noqa: E731
-    gap = (inv[4] - g(6) * P[4] / desk.ronic_at(d["ronic0"], d["ronic_T"], 0.0)) / R[5]
+    gap = (inv[4] + came[4] - g(6) * P[4] / desk.ronic_at(d["ronic0"], d["ronic_T"], 0.0)) / R[5]
     k5, m5, mL = keep[4] / R[5], m[4] + A[4] / R[5], float(d["op_margin_long"])
     rt, dt = R[5], debt[5]
     for t in range(6, n + 1):
         s = (t - 5) / F
         rt *= 1 + g(t)
         p = (rt * (m5 + (mL - m5) * s - nci) - other) * (1 - tau_t(t))
-        i = g(t + 1) * p / desk.ronic_at(d["ronic0"], d["ronic_T"], s) + gap * (1 - s) * rt
+        i = g(t + 1) * p / desk.ronic_at(d["ronic0"], d["ronic_T"], s) + gap * (1 - s) * rt - came[t - 1]              # bought plant: until it is written off, no fade
         new = max(0.0, dt + delta * i)
-        flows.append(p - i + k5 * rt + new - dt - kd_t(t) * (1 - tau_t(t)) * (dt + new) / 2 - lease * (1 - s) * rt + tau_t(t) * A[t - 1])
+        flows.append(p - i + k5 * rt + new - dt - kd_t(t) * (1 - tau_t(t)) * (dt + new) / 2 - lease * (1 - s) * rt + shield(t))
         P.append(p)
         dt = new
         debt.append(new)
@@ -185,9 +206,9 @@ def value(d):
     tv = grows / (r - gT) - other * (1 - tau_l) / r
     disc = [(1 + r) ** -t for t in range(1, n + 1)]
     pv5, pvf, tv_pv = sum(f * q for f, q in zip(flows[:5], disc)), sum(f * q for f, q in zip(flows[5:], disc[5:])), tv * disc[-1]
-    shield = desk.shield_after(left, A[-1] if A else 0.0, tau_l, r, n)
-    equity, factor = pv5 + pvf + tv_pv + shield, (1 + r) ** desk.roll_years(d)
-    return {"route": "operating", "desk": VERSION, "da_rule": da_rule, "pv_levels": pv5, "pv_flows": pvf, "tv": tv, "tv_pv": tv_pv, "shield_after_n_pv": shield, "equity_value": equity,
+    after = saved * desk.shield_after(left, A[-1] if A else 0.0, tau_l, r, n) + sum(x / (1 + r) ** t for t, x in enumerate(came[n:], n + 1))
+    equity, factor = pv5 + pvf + tv_pv + after, (1 + r) ** desk.roll_years(d)
+    return {"route": "operating", "desk": VERSION, "da_rule": da_rule, "pv_levels": pv5, "pv_flows": pvf, "tv": tv, "tv_pv": tv_pv, "shield_after_n_pv": after, "amort_flat_path": flat, "equity_value": equity,
             "rollforward_factor": factor, "flows_all": flows, "x_all": P, "da_path": da, "amort_path": A, "depreciation_kept": keep, "depreciation_kept_rate": k5, "wedge_rate_5": gap,
             "seam_ratio": flows[5] / flows[4] if flows[4] else None, "n_years": n, "levels_years": 5, "debt": debt, "kd_from": kd0, "kd_to": kd1,
             "coverage": profit / (kd1 * owed) if owed > 0 and kd1 > 0 else None, "tau_from": tau, "tau_to": tau_l,
@@ -206,10 +227,11 @@ def recompute(d, v):
     ok = lambda a, c: abs(a - c) <= 1e-9 * max(1.0, abs(a), abs(c))                                       # noqa: E731
     for t in range(1, 6):                                                                                 # the unlevered flow of each of the first five years from the inputs
         a, da, cx = v["amort_path"][t - 1], v["da_path"][t - 1], d["capex"][t - 1]
-        u = (d["op_margin"][t - 1] * R0[t] - d["other"] - d["nci"] * R0[t]) * (1 - tau_t(t)) + a - (cx - da) - d["w"] * (R0[t] - R0[t - 1]) - (d["p_ratio"] - d["rou_ratio"]) * R0[t]
+        wc = d["w"] * (R0[t] - R0[t - 1] - (d.get("bought_revenue") or [0.0] * 5)[t - 1])
+        u = (d["op_margin"][t - 1] * R0[t] - d["other"] - d["nci"] * R0[t]) * (1 - tau_t(t)) + a - d.get("amort_no_saving", 0.0) * tau_t(t) * (a + v["amort_flat_path"][t - 1]) - (cx - da) - wc - (d["p_ratio"] - d["rou_ratio"]) * R0[t]
         if not ok(u, v["flows_all"][t - 1] + lenders[t - 1]):
             raise AssertionError(f"V1: the year-{t} flow before debt {v['flows_all'][t - 1] + lenders[t - 1]} != {u} recomputed")
-        want = max(0.0, debt[t - 1] + d["delta"] * (cx - da + d["w"] * (R0[t] - R0[t - 1]) + (max(0.0, da - cx) if d.get("real_estate") else 0.0)))
+        want = max(0.0, debt[t - 1] + d["delta"] * (cx - da + wc + (max(0.0, da - cx) if d.get("real_estate") else 0.0)))
         if not ok(want, debt[t]):
             raise AssertionError(f"V1: the year-{t} debt {debt[t]} != {want} recomputed")
     if min(debt) < 0 or not ok(out, v["value_per_share"]):
