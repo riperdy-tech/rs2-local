@@ -18,7 +18,7 @@ SOURCE = "wider search"
 # stops more than one in five: of the stocks read with a code share from 0.4 to 0.6 over half were AVOID, from 0.8 one in eight. Above UNSURE a stock is read straight away. One in five of the
 # checked is read in full whatever the check says (`sample`): they show what the stop costs.
 UNSURE, STOP_UNDER = 0.60, 1.0
-WEEKLY_FLOOR = 0.45          # of the Claude week: new stocks stop here, 5 points above the reader's own floor, so that new filings of the stocks we follow still find room
+WEEKLY_FLOOR = 0.25          # of the Claude week: new stocks stop here, 5 points above the reader's own floor, so that new filings of the stocks we follow still find room
 LIST_DAYS = 21               # an older list gives no stock
 
 

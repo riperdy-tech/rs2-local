@@ -84,8 +84,9 @@ ARMS = {"gemini": {"model": "gemini-4-hydrogen-high", "floors": {"gemini-5h": 0.
         # at less quota). The everyday reader. Operator 2026-12-25, "Lock Sonnet 5.6 medium as the standard reader": Sonnet 5.5 at high
         # effort put values 10% above GLM's, 5.6 at medium effort within 1% (same instructions). The week down to its last 1% since operator
         # 2026-12-29 ("unless you explicitly need gemini helium analysis, run with sonnet"): it was 5% while Helium took over below it.
-        # Two fifths of the week since later that day: the reader now shares the operator's own subscription, and the rest is kept for their work
-        "sonnet": {"model": "claude-sonnet-5-6", "effort": "medium", "floors": {"claude-5h": 0.10, "claude-weekly": 0.40}},
+        # A fifth of the week is kept for the operator's own work, since the reader shares their subscription. It was two fifths from later that day
+        # until operator 2026-12-30, "why not use claude?": what is left when the week resets is lost, and new stocks were waiting for it
+        "sonnet": {"model": "claude-sonnet-5-6", "effort": "medium", "floors": {"claude-5h": 0.10, "claude-weekly": 0.20}},
         # sonnet_medium: operator 2026-12-24, "Use sonnet 5.6 medium effort ... For the 25": the names of ask_again() only, with its own lock and runs
         "sonnet_medium": {"model": "claude-sonnet-5-6", "effort": "medium", "floors": {"claude-5h": 0.10, "claude-weekly": 0.05}},
         # haiku: operator 2026-12-18, the rest of the v3.6 re-review on Claude Haiku (same messages, same effort, its own lock and runs)

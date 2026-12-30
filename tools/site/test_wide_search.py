@@ -52,7 +52,7 @@ def test_new_stocks_come_last_and_only_to_the_everyday_worker_with_room(site, mo
     monkeypatch.setattr(G, "take_lock", lambda: True), monkeypatch.setattr(G, "swap", lambda: None), monkeypatch.setattr(G.watch, "hourly", lambda: None)
     monkeypatch.setattr(G, "maybe_check_filings", lambda: None), monkeypatch.setattr(G, "choose_arm", lambda home: home), monkeypatch.setattr(G, "handed_over", lambda home: False)
     monkeypatch.setattr(G, "formation_hold", lambda: False), monkeypatch.setattr(G, "VALUE_METHOD", "decided"), monkeypatch.setattr(G, "LOCK", site / "none.lock")
-    left, due, taken = {"claude-weekly": (0.44, None), "claude-5h": (0.9, None)}, [("LISTED", "list", False)], []
+    left, due, taken = {"claude-weekly": (0.24, None), "claude-5h": (0.9, None)}, [("LISTED", "list", False)], []
     monkeypatch.setattr(G, "wait_for_quota", lambda *a: left)
     monkeypatch.setattr(G, "next_name", lambda: due.pop() if due else None)
 
@@ -63,8 +63,8 @@ def test_new_stocks_come_last_and_only_to_the_everyday_worker_with_room(site, mo
     monkeypatch.setattr(G, "analyze", analyze)
     monkeypatch.setattr(G, "DAILY", True)
     G.work(None, False)
-    assert taken == [("LISTED", "list")]                    # 44% of the week left: kept for the stocks we follow
-    left["claude-weekly"] = (0.46, None)
+    assert taken == [("LISTED", "list")]                    # 24% of the week left: kept for the stocks we follow
+    left["claude-weekly"] = (0.26, None)
     monkeypatch.setattr(G, "DAILY", False)
     G.work(None, False)
     assert len(taken) == 1
