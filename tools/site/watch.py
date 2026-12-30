@@ -135,6 +135,17 @@ def door4_list(now, f=None):
     return None if old < DOOR4_LATE else f"The candidate list of the screener's fourth door is {old.days} days old: its weekly run has not finished."
 
 
+def wide_list(now, f=None):
+    """The week's stocks of the wider search (stocks-workspace scripts/second_list.py wide)."""
+    import wide_search
+    f = f or wide_search.LIST
+    d = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    if not d.get("asof"):
+        return "The wider search has no list: no new stock is looked at."
+    old = _age(d["asof"], now)
+    return None if old < DOOR4_LATE else f"The list of the wider search is {old.days} days old: its weekly run has not finished."
+
+
 def mri(now, outputs):
     """(problem of the run itself or None, {mri:<code>:<subject>: (severity, problem)})."""
     f = outputs / "health_watch.json"
@@ -163,6 +174,7 @@ def look(now=None, main=None, outputs=None, gh=None, notify=None):
                           ("control_agent", lambda: control_agent(now, main), {}),
                           ("telegram_bot", lambda: telegram_bot(now, main), {}),
                           ("door4_list", lambda: door4_list(now), {"every": timedelta(days=7)}),
+                          ("wide_list", lambda: wide_list(now), {"every": timedelta(days=7)}),
                           ("closure", lambda: closure(now, main), {"every": timedelta(days=7)}),
                           ("market_premium", lambda: market_premium(now, main), {"every": timedelta(days=7)}),
                           ("country_premium", lambda: country_premium(now, main), {"every": timedelta(days=7)})):

@@ -69,6 +69,7 @@ import qwen_site  # noqa: E402
 import why_losses  # noqa: E402
 import interest_from_filing  # noqa: E402
 import countries  # noqa: E402
+import wide_search  # noqa: E402
 from qwen_c import packet as P, runner, sec_store  # noqa: E402
 from qwen_c.value import desk, distributions, facts as vfacts, inputs as vinputs, ranges, run as vrun  # noqa: E402
 
@@ -596,15 +597,6 @@ def analyze(t, source):
         read_packet, news_read = news_watch.packet_with_news(t, packet)
         log(f"{t} news re-read: {news_read or 'no press report added'}")
     pkj = json.loads(Path(packet).read_text(encoding="utf-8"))
-    q1, why_read = reusable_reading(t, pkj) if source == "method_changed" else (None, None)
-    q1_reused = bool(q1)
-    if q1:
-        log(f"{t} reading of {q1['date']} reused: only the valuation method changed and no filing is new")
-    else:
-        if why_read:
-            log(f"{t} read again: {why_read}")
-        q1 = runner.run(read_packet, seed=1000)
-        log(f"{t} Q1 {q1.get('status')} {round(time.time() - t0)} s")
     cik = pkj.get("cik")
     row = FV.stocks_rows(commit).get(t) or {}
     fam = FV.name_family(cik, datetime.fromisoformat(T.replace("Z", "+00:00"))) if cik else {"family": None}
@@ -618,14 +610,36 @@ def analyze(t, source):
     if thin:
         n["family"] = thin[0]
     out_root = vrun.RUNS if ARM == "gemini" else ROOT / "cache" / f"m3q_{ARM}" / "runs"
+
+    def ask_countries():                          # B4: where the sales are made, asked once per annual report; the required return reads the answer
+        STATE["label"] = f"{t}:countries"
+        countries.ensure(pkj, out_root / f"{pkj['ticker']}_{runner.t_compact(pkj['decision_time_utc'])}_{runner.sha256_bytes(Path(packet).read_bytes())[:12]}_countries", log=log)
+    new = wide_search.entry(t) if source == wide_search.SOURCE else {}
+    if decided() and wide_search.unsure(new) and n["family"] in decided_value.FAMILIES:            # new to us, and the code check is not sure of it: the short check first, which can only stop it
+        ask_countries()
+        STATE["label"] = f"{t}:short1000"
+        c = wide_search.short_check(new, packet, cik, n, row, splits)
+        log(f"{t} short check: {'no value (' + str(c['why']) + ')' if c['value_to_price'] is None else format(c['value_to_price'], '.0%') + ' of its price'}{', stopped' if c['stopped'] else ''}")
+        if c["stopped"]:
+            return "stopped"
+        new = dict(new, short_check=c["value_to_price"])
+        STATE["label"] = f"{t}:q1"
+    q1, why_read = reusable_reading(t, pkj) if source == "method_changed" else (None, None)
+    q1_reused = bool(q1)
+    if q1:
+        log(f"{t} reading of {q1['date']} reused: only the valuation method changed and no filing is new")
+    else:
+        if why_read:
+            log(f"{t} read again: {why_read}")
+        q1 = runner.run(read_packet, seed=1000)
+        log(f"{t} Q1 {q1.get('status')} {round(time.time() - t0)} s")
     why, why_reason = None, None                  # WO_NC5: why a thin profit record is thin, asked once, before the two seeds (a base with a statutory tax fallback only)
     ifl, override = None, None                    # WO_NC8: the interest on borrowings from the filing text, asked once, only where the tagged interest gives a cost of debt outside the band
     prep = lambda **k: vrun.prepare(pkj, str(cik), str(n["sector"]), float(n["market_cap"] or 0), online=True, family=str(n["family"]), **({"real_estate": True} if n["family"] == decided_real_estate.FAMILY else {}),
                                       **({"defer_e0": True, "decided": True} if decided() and (n["family"] in decided_value.FAMILIES or n["family"] in decided_value.VARIANTS) else {}),
                                       **({"decided": True} if decided() and n["family"] in decided_financial.FAMILIES else {}), **k)[:2]  # noqa: E731
-    if decided() and (n["family"] in decided_value.FAMILIES + decided_financial.FAMILIES or n["family"] in decided_value.VARIANTS):      # B4: where the sales are made, asked once per annual report; the required return reads the answer
-        STATE["label"] = f"{t}:countries"
-        countries.ensure(pkj, out_root / f"{pkj['ticker']}_{runner.t_compact(pkj['decision_time_utc'])}_{runner.sha256_bytes(Path(packet).read_bytes())[:12]}_countries", log=log)
+    if decided() and (n["family"] in decided_value.FAMILIES + decided_financial.FAMILIES or n["family"] in decided_value.VARIANTS):
+        ask_countries()
     if decided() and n["family"] in decided_financial.FAMILIES:     # FB1: a company whose filed record shows its book is not its capital takes the operating route
         try:
             why_operating = decided_financial.book_not_capital(prep()[1], fam)
@@ -689,6 +703,8 @@ def analyze(t, source):
     rep["release_truncated"] = [a.split()[1] for a in pkj.get("annotations") or [] if a.startswith("release_truncated:")]
     if source.startswith("new_filing:"):
         rep["source"] = f"new filing ({source})"
+    elif source == wide_search.SOURCE:
+        rep.update(source=source, wider_search=new)                        # why code picked it, and what the short check said
     elif source.startswith("news:"):                                       # news_watch: a serious news warning
         rep["source"] = f"news warning ({source})"
         rep["news_read"] = news_read
@@ -728,7 +744,7 @@ def refusal(t, source, T, why):
             alerts.flag("sec_fetch", f"Site worker: SEC filings cannot be fetched ({why[:120]}); stocks keep their earlier reports meanwhile.",
                         after=timedelta(hours=1))
         return "kept"
-    _write_report({"ticker": t, "date": T, "source": "screener list refresh" if source == "list" else f"new filing ({source})" if source.startswith("new_filing:") else f"news warning ({source})" if source.startswith("news:") else f"on request ({source})",
+    _write_report({"ticker": t, "date": T, "source": "screener list refresh" if source == "list" else source if source == wide_search.SOURCE else f"new filing ({source})" if source.startswith("new_filing:") else f"news warning ({source})" if source.startswith("news:") else f"on request ({source})",
                    "based_on": None, "release_truncated": [],
                    "model": GEM_MODEL, "analysis": "not run", "claims": None, "claims_supported": None, "in_code_book": False,
                    "qwen_book": None, "flags": [], "valued": False, "no_value_reason": why, "family": None, "tasks": {},
@@ -1551,9 +1567,15 @@ def read_names():
     return [t for t in names if t not in out] + sorted(published_buys() - set(names) - set(Q.book_paths.operator_excluded()))
 
 
+# no value for a reason that can end without a new filing: SEC's own data comes later, the reader answers anew, our own code or files are put right
+MAY_PASS_AGAIN = ("base_year_not_latest_annual", "decision_invalid", "engine_defect", "request_too_long", "coe_unavailable")
+
+
 def avoids_waiting(names):
-    """The AVOIDs among `names` (read more than REFRESH_DAYS ago) whose refresh waits until AVOID_DAYS. Not one whose price is at or under the middle of our
-    value: the rating was made at a higher price, so it is due as before. Nor one whose last read failed and is to be tried again. What cannot be read waits for nothing."""
+    """The names among `names` (read more than REFRESH_DAYS ago) whose refresh waits until AVOID_DAYS. An AVOID, but not one whose price is at or under the middle
+    of our value: the rating was made at a higher price, so it is due as before. And a name without a value (2026-12-30: 40 of the 58 on the list had a reason in
+    the filed figures, which a new read of the same filings cannot change), but for MAY_PASS_AGAIN. Not one whose last read failed and is to be tried again. What
+    cannot be read waits for nothing."""
     if not names or not OVERLAY.exists():
         return set()
     try:
@@ -1564,7 +1586,9 @@ def avoids_waiting(names):
     out = set()
     for t in names:
         r, price = rows.get(t) or {}, prices.get(t)
-        if r.get("verdict") == "AVOID" and price is not None and r.get("value_base") is not None and price > r["value_base"]:
+        dear = r.get("verdict") == "AVOID" and price is not None and r.get("value_base") is not None and price > r["value_base"]
+        why = str(r.get("no_value_reason") or "")
+        if dear or r.get("verdict") == "NO_CALL" and r.get("analysis") == "complete" and why and not why.startswith(tuple(qwen_site.NO_VALUE[k] for k in MAY_PASS_AGAIN)):
             if not json.loads((ONDEMAND / f"{t}.json").read_text(encoding="utf-8")).get("retry"):
                 out.add(t)
     return out
@@ -1622,6 +1646,17 @@ def next_name():
             if claim(t):
                 return t, "list", False
     return None
+
+
+def set_aside():
+    """The stocks the wider search read in full and did not find worth more than their price (AVOID, or no value). Their news is not watched: about 30 stocks a week join, the morning's
+    gather and check already take three hours for 412, and nobody waits for news on them. One that the screener lists later is read as a listed stock, and is watched."""
+    return {t for t, r in _last_published().items() if r.get("source") == wide_search.SOURCE and r.get("verdict") in ("AVOID", "NO_CALL")}
+
+
+def wide_name():
+    """(ticker, source, from_queue) of the next stock of this week's wider search, claimed, or None."""
+    return next(((x["ticker"], wide_search.SOURCE, False) for x in wide_search.progress(ONDEMAND)["to_come"] if claim(x["ticker"])), None)
 
 
 def list_refreshes_today(now=None):
@@ -1844,7 +1879,7 @@ def work(max_names, do_publish):
                 log(f"the everyday work goes to {daily_arm()} from today")
                 break
             swap()                                  # the arm chosen for this name reads it and is named in its records
-            nxt = next_name()
+            nxt = next_name() or (wide_name() if DAILY and wide_search.room(before, ARM in API_ARMS) else None)      # stocks new to us, once those we follow are up to date
             if nxt is None:
                 log("nothing to analyse")
                 break
@@ -1878,7 +1913,7 @@ def work(max_names, do_publish):
                 alerts.flag("reader_calls", None if status == "complete" else
                             f"Site worker: the {ARM} reader's calls fail ({t}: analysis {status}); reports are published without the reading.",
                             after=timedelta(hours=2))
-            if do_publish:
+            if do_publish and st != "stopped":
                 (SITE / "publish_due").touch()
                 publish_when_due(at_once=queued is True)
         for name in faults if len(faults) < OWN_FAULTS else ():

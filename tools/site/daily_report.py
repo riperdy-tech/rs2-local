@@ -67,7 +67,7 @@ STATE = G.SITE / "daily_report.json"
 CHECK_LINE = re.compile(r" check: (\d+) stock-days checked, (\d+) warnings \((\d+) serious\)")
 GATHER_LINE = re.compile(r" gather (\d{4}-\d\d-\d\d):")
 REPRICED = "repriced"          # the worker's own round after a change of method: the stored reading is valued again, nobody asked for it and as a rule nothing is read
-KINDS = (("new filing", "filing"), ("news warning", "news"), ("screener list refresh", "refresh"), ("on request (method_changed)", REPRICED))
+KINDS = (("new filing", "filing"), ("news warning", "news"), ("screener list refresh", "refresh"), ("wider search", "new stock"), ("on request (method_changed)", REPRICED))
 
 
 # ---------------------------------------------------------------- systems
@@ -132,7 +132,7 @@ def runner_lines(tasks, now, env, waiting=0):
     cloud = env.get("NEWS_CLOUD", "").strip().lower()
     news = "Qwen (local)" + {"off": "", "sonnet": ", then Sonnet", "gemini": ", then Gemini"}.get(cloud, ", then Gemini or Sonnet")
     macro = {"sonnet": "Sonnet", "off": NO_RUNNERS}.get(env.get("MRI_DAILY_READ", "").strip().lower(), "Gemini or Sonnet")
-    rows = (("Stock updates (new filings, news, 30-day refresh (AVOID 90), requests)", ", ".join(daily)),
+    rows = (("Stock updates (new filings, news, 30-day refresh (AVOID 90), requests, new stocks)", ", ".join(daily)),
             ("Re-review after a method change", ", ".join(stale) or ("with the stock updates" if shared else f"{NO_RUNNERS} ({waiting} waiting for GLM)" if waiting else "")),
             ("Morning news check", news if "RS2-News-Watch" in on else ""),
             ("Macro daily read", macro if "MRI-Local-Daily" in on else ""))
@@ -251,6 +251,13 @@ def reread_lines(now, ov_now, ov_before, waiting, prices=None):
     out.append("   Label changes: " + (", ".join(changes[:CHANGES_SHOWN]) + (f" and {len(changes) - CHANGES_SHOWN} more"
                                                                                     if len(changes) > CHANGES_SHOWN else "") if changes else "none"))
     return out
+
+
+def wide_lines(ondemand=None):
+    """How far the week's stocks of the wider search are (wide_search); [] where there is no list."""
+    p = {k: len(v) for k, v in G.wide_search.progress(ondemand or G.ONDEMAND).items()}
+    n = sum(p.values())
+    return [f"   New stocks this week: {n} · {p['read']} read in full · {p['stopped']} dropped at a short check · {p['to_come']} to come" + (f" · {p['failed']} failed" if p["failed"] else "")] if n else []
 
 
 def waiting_rows():
@@ -463,7 +470,7 @@ def main(send):
     parts, session = compose(now, tasks, ledgers, state.get("session"), news=news,
                              rereads=reread_lines(now, (ov_now or {}).get("tickers") if ov_now else None,
                                                   (ov_before or {}).get("tickers") if ov_before else None, waiting,
-                                                  (read_publish(PRICES) or {}).get("prices")),
+                                                  (read_publish(PRICES) or {}).get("prices")) + wide_lines(),
                              runners=runner_lines(tasks, now, os.environ, stale),
                              quota=quota_lines(meters, why), more_problems=[f"{n} quota meter not read, {n} is out of use: {w}" for n, w in why.items()]
                              + [f"{p} (since {s[5:16].replace('T', ' ')} UTC)" for s, p in alerts.open_problems(skip=("meter:",))]
