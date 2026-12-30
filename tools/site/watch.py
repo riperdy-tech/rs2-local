@@ -184,7 +184,7 @@ def look(now=None, main=None, outputs=None, gh=None, notify=None):
 
 
 def hourly(now=None):
-    """look(), at most once an hour; never raises (the worker goes on)."""
+    """look(), at most once an hour, True when it looked; never raises (the worker goes on)."""
     now = now or datetime.now(timezone.utc)
     try:
         if STATE.exists() and _age(json.loads(STATE.read_text(encoding="utf-8"))["at"], now) < EVERY:
@@ -192,6 +192,7 @@ def hourly(now=None):
         STATE.parent.mkdir(parents=True, exist_ok=True)
         STATE.write_text(json.dumps({"at": now.isoformat(timespec="seconds")}), encoding="utf-8")
         look(now)
+        return True
     except Exception as e:  # noqa: BLE001  the look is an addition: its own failure is printed and the worker goes on
         print(f"watch failed: {type(e).__name__}: {str(e)[:160]}", flush=True)
 

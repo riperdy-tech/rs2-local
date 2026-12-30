@@ -1316,8 +1316,9 @@ def on_hold(now=None):
     return until if until and _dt(until) > (now or datetime.now(timezone.utc)) else None
 
 
-def publish():
-    """The two site files to stock-screener main through the dedicated publish clone, under the shared publish lock."""
+def publish(again=False):
+    """The two site files to stock-screener main through the dedicated publish clone, under the shared publish lock. `again`: a commit even where nothing changed, for a site whose
+    host refused the last updates (a refused one is never built later by itself)."""
     if ov := build():
         tell_share_jumps(ov)
     if until := on_hold():
@@ -1352,10 +1353,10 @@ def publish():
             sys.exit(f"ABORT: git add failed: {(a.stderr or a.stdout).strip()[:300]}")
         if g("diff", "--cached", "--check").returncode:
             sys.exit("ABORT: conflict markers in staged content")
-        if g("diff", "--cached", "--quiet").returncode == 0:
+        if g("diff", "--cached", "--quiet").returncode == 0 and not again:
             print("gemini site files unchanged: nothing to push", flush=True)
             return
-        if g("-c", "commit.gpgsign=false", "commit", "-m", "gemini analysis: site update").returncode:
+        if g("-c", "commit.gpgsign=false", "commit", *(["--allow-empty"] if again else []), "-m", "gemini analysis: site update").returncode:
             sys.exit("ABORT: commit failed")
         for _ in range(5):
             g("fetch", "origin", "main")
@@ -1378,16 +1379,18 @@ def publish():
 PUBLISH_GAP = timedelta(minutes=30)
 
 
-def publish_when_due(at_once=False):
+def publish_when_due(at_once=False, again=False):
     """The worker's publish: what is marked due (SITE/publish_due), at most every PUBLISH_GAP. The site's host builds 100 updates a day; on 2026-12-30 one after every stock made 178, and
     those over the limit were refused, the day's prices among them. What is still due goes with the next stock or the next pass of the task (15 minutes). `at_once`: a stock the operator
-    asked for, or before a long wait."""
+    asked for, or before a long wait. `again`: see publish()."""
     due, sent = SITE / "publish_due", SITE / "published_at"
+    if again:
+        due.touch()
     if not due.exists() or (not at_once and sent.exists() and time.time() - sent.stat().st_mtime < PUBLISH_GAP.total_seconds()):
         return
     due.unlink()                                # before the build: a stock finished meanwhile marks it again
     try:
-        publish()
+        publish(again)
         alerts.flag("publish", None)
         if on_hold():
             due.touch()
@@ -1826,9 +1829,9 @@ def work(max_names, do_publish):
     home, lock = ARM, LOCK                      # the scheduled arm and its lock (a name may go to the FALLBACK arm; the lock stays this one)
     try:
         swap()
-        watch.hourly()                          # the other jobs' failures that their exit codes do not show (operator 2026-12-07)
+        looked = watch.hourly()                 # the other jobs' failures that their exit codes do not show (operator 2026-12-07)
         if do_publish and not formation_hold():
-            publish_when_due()                  # what the last pass left
+            publish_when_due(again=bool(looked and alerts.open_keys("site_build")))      # what the last pass left, and an update the host refused
         done, faults = 0, []
         while max_names is None or done < max_names:
             if formation_hold():

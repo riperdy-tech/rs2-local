@@ -206,10 +206,10 @@ def test_the_worker_publishes_in_batches(tmp_path, monkeypatch):
     monkeypatch.setattr(G, "log", lambda *a: None)
     monkeypatch.setattr(G.alerts, "flag", lambda *a, **k: None)
 
-    def publish(fail=False):
+    def publish(again=False, fail=False):
         if fail:
             raise SystemExit("ABORT: push failed")
-        sent.append(1)
+        sent.append(again)
         (tmp_path / "published_at").touch()
     monkeypatch.setattr(G, "publish", publish)
     due = tmp_path / "publish_due"
@@ -224,8 +224,10 @@ def test_the_worker_publishes_in_batches(tmp_path, monkeypatch):
     old = time.time() - G.PUBLISH_GAP.total_seconds() - 1
     due.touch(), os.utime(tmp_path / "published_at", (old, old)), G.publish_when_due()
     assert len(sent) == 3
+    os.utime(tmp_path / "published_at", (old, old)), G.publish_when_due(again=True)
+    assert sent == [False, False, False, True] and not due.exists()              # nothing is due, but the host refused the last one
     due.touch(), os.utime(tmp_path / "published_at", (old, old))
-    monkeypatch.setattr(G, "publish", lambda: publish(fail=True))
+    monkeypatch.setattr(G, "publish", lambda again: publish(fail=True))
     G.publish_when_due()
     assert due.exists()                                                          # a failed one stays due
     monkeypatch.setattr(G, "publish", publish)
