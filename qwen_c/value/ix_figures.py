@@ -460,6 +460,14 @@ def fill_da(out, absent, src, excludes, keep, note=None):
 
 
 # ---------------------------------------------------------------------------------------------------------------- 4. class-of-stock share counts
+def insurers_capital(cik, subs, T, end, *, online=False, root=None):
+    """The largest regulator's capital the newest annual document prints for its insurers at `end`, or None: a company may file it only for a group of them (a dimension), which
+    companyfacts leaves out."""
+    src = load(cik, subs, T, online=online, root=root)
+    return max((f.value for f in src.doc.facts if f.name == "us-gaap:StatutoryAccountingPracticesStatutoryCapitalAndSurplusBalance" and f.end == end and f.start is None
+                and f.unit == "USD"), default=None) if src else None
+
+
 def share_candidates(doc, end):
     """The ways the diluted weighted-average share count of the fiscal year `end` can be read from the class-of-stock members, each with the EPS
     it is to be proven against: [{"members": [...], "shares": n, "eps": x}]. A single member with both its shares and its diluted EPS; and the sum

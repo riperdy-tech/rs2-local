@@ -125,3 +125,34 @@ def test_a_claim_is_taken_off_after_the_net_cash_was_held_against_the_filed_one(
     (a0, r0), (a1, r1) = D.adjust_base(plain, None, 0.0, sold), D.adjust_base(owed, None, 0.0, sold)
     assert r0["capital_position"]["disposal_held_to_interim"] == r1["capital_position"]["disposal_held_to_interim"] and r1["pension"]["charge"] == 8 * M and "pension" not in r0
     assert a1["excess_cash"] == pytest.approx(a0["excess_cash"] - 9 * M)
+
+
+# ---- what the insurers inside a company must hold (v5.7) ----
+def _hold(claims=170e6, policies=50e6, capital=230e6, required=90e6, invested=120e6, receivable=0.0, reserves=0.0):
+    return {"claims": claims, "policies": policies, "reserves": reserves, "capital": capital, "required": required, "receivable": receivable, "invested": invested, "end": "2025-12-31"}
+
+
+def test_the_cash_behind_the_claims_and_the_capital_of_its_insurers_is_not_free():
+    two = lambda excess=354e6, mc=900e6, **k: (lambda q: q and (q["cash"], q["grows"]))(D.insurers_cash(_hold(**k), excess, mc))          # noqa: E731
+    assert two() == (330e6, 450e6) and D.insurers_cash(_hold(), 354e6, None)["needed"] == 450e6                    # the long-term investments back it first
+    assert two(200e6) == (200e6, 320e6) and two(invested=900e6) == (0.0, 450e6)                                      # never more than there is; all of it in investments
+    assert two(receivable=100e6, reserves=10e6) == (340e6, 350e6)                                                    # premiums receivable carry part of the capital already
+    assert D.insurers_cash(_hold(capital=None), 354e6, 900e6)["capital"] == pytest.approx(1.86 * 90e6) and D.insurers_cash(None, 354e6, 900e6) is None
+
+
+def test_claims_owed_without_an_insurer_count_where_they_are_material():
+    owed = lambda mc: D.insurers_cash(_hold(capital=None, required=None, policies=0.0, invested=0.0), 354e6, mc)          # noqa: E731
+    assert (owed(900e6)["cash"], owed(900e6)["grows"], owed(900e6)["capital"]) == (170e6, 170e6, 0.0) and owed(9000e6) is None and owed(None) is None
+
+
+def test_its_insurers_cash_leaves_the_free_cash_and_grows_with_the_revenue():
+    base = {"R0": 2000e6, "excess_cash": 354e6, "k0": 30e6, "x0": 60e6, "tau": 0.25, "w": -0.06, "bill_rate": 0.04, "cash_interest_pretax": 14.16e6, "k0_interest": 0.0, "stamps": [], "debt0": 0.0}
+    ins = D.insurers_cash(_hold(), 354e6, 900e6)
+    a, adj = D.adjust_base(dict(base, capital={"insurers": ins}), None)
+    assert a["excess_cash"] == pytest.approx(24e6) and a["w"] == pytest.approx(-0.06 + 450 / 2000)
+    assert a["k0"] == pytest.approx(30e6 - 330e6 * 0.04) and a["x0"] == pytest.approx(60e6 + 330e6 * 0.04 * 0.75) and adj["insurers"]["charge"] == 330e6
+    named = {"amount": 100e6, "what": "customers' cash", "quotes": []}                                              # part of it named by the read: taken out once
+    b, adj2 = D.adjust_base(dict(base, capital={"insurers": ins}), named)
+    assert (b["excess_cash"], b["w"], b["x0"]) == pytest.approx((a["excess_cash"], a["w"], a["x0"])) and adj2["insurers"]["charge"] == 230e6
+    c, _ = D.adjust_base(dict(base, capital={"insurers": None}), None)
+    assert (c["excess_cash"], c["w"], c["k0"]) == (354e6, -0.06, 30e6)

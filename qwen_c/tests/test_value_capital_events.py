@@ -184,3 +184,20 @@ def test_the_plans_deficit_is_the_newest_balance_total_or_parts():
     assert _pension(total={"2026-09-30": 554}, pension={"2026-09-30": 129}, retiree={"2026-09-30": 10})["value"] == 554.0          # the total holds the parts
     assert _pension(total={"2026-09-30": 545}, insurance={"2026-09-30": 306}, securities={"2026-09-30": 235})["set_aside"] == 541.0
     assert _pension(total={"2024-12-31": 545}) is None and _pension(total={"2026-09-30": 0}) is None and _pension(insurance={"2026-09-30": 306}) is None      # old, nothing owed, no plan
+
+
+# ---- what the insurers inside a company must hold (v33) ----
+def _insurers(printed=None, **tags):
+    names = {"claims": "LiabilityForClaimsAndClaimsAdjustmentExpense", "net": "LiabilityForUnpaidClaimsAndClaimsAdjustmentExpenseNet", "funds": "OtherPolicyholderFunds", "premiums": "UnearnedPremiums", "due": "PremiumsReceivableAtCarryingValue", "future": "LiabilityForFuturePolicyBenefits",
+             "capital": "StatutoryAccountingPracticesStatutoryCapitalAndSurplusBalance", "required": "StatutoryAccountingPracticesStatutoryCapitalAndSurplusRequired",
+             "invested": "LongTermInvestments", "bonds": "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent", "other": "OtherLongTermInvestments"}
+    row = lambda end, v: {"val": v, "end": end, "filed": "2026-02-10", "accn": end, "form": "10-K"}      # noqa: E731
+    gaap = {names[k]: {"units": {"USD": [row("2025-12-31", v), row("2024-12-31", 1)]}} for k, v in tags.items()}
+    return facts.insurers_hold({"facts": {"us-gaap": gaap}}, datetime(2026, 12, 30, tzinfo=timezone.utc), "2025-12-31", None, lambda: printed)
+
+
+def test_what_its_insurers_hold_is_read_at_the_base_years_end():
+    got = _insurers(claims=170, net=168, funds=36, premiums=15, required=91, bonds=11, other=108, printed=226, due=101, future=2)
+    assert got == {"claims": 170.0, "policies": 51.0, "reserves": 2.0, "capital": 226, "required": 91.0, "receivable": 101.0, "invested": 119.0, "end": "2025-12-31"}      # the claims once, the capital as the document prints it
+    assert _insurers(net=153, required=117, invested=327)["capital"] is None and _insurers(net=153, capital=235, printed=900)["capital"] == 235.0      # the filed figure comes first
+    assert _insurers(net=153, printed=900)["capital"] is None and _insurers(capital=235) is None                  # claims without a regulated insurer; capital without claims
