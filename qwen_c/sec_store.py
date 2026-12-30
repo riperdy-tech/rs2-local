@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -110,6 +111,33 @@ def _write_atomic(path, data):
         raise
 
 
+@contextmanager
+def _one_writer(root):
+    """One process at a time appends to the receipts. Windows appends in two steps, seek to the end and write: two workers at once wrote over each other and left half a line, and
+    every read of the store failed (2026-12-30)."""
+    with open(root / "receipts.lock", "ab") as fh:
+        try:
+            import msvcrt
+        except ImportError:                     # not Windows
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            yield
+            return
+        for n in range(6):                      # each try waits up to ten seconds
+            fh.seek(0)
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                break
+            except OSError:
+                if n == 5:
+                    raise
+        try:
+            yield
+        finally:
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def _store(root, url, data, status, user_agent):
     root.mkdir(parents=True, exist_ok=True)
     sha = hashlib.sha256(data).hexdigest()
@@ -121,7 +149,7 @@ def _store(root, url, data, status, user_agent):
     receipt = {"url": url, "sha256": sha, "bytes": len(data), "status": status,
                "fetched_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "user_agent": user_agent}
     line = (json.dumps(receipt, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
-    with open(root / RECEIPTS, "ab") as fh:
+    with _one_writer(root), open(root / RECEIPTS, "ab") as fh:
         fh.write(line)
         fh.flush()
         os.fsync(fh.fileno())

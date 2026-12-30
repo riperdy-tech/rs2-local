@@ -1,4 +1,5 @@
 """decided.v5.3 (2026-12-30): a capital event since the base year given as the exact sum of amounts printed in its quotes counts, and its parts are kept."""
+import json
 from decimal import Decimal
 
 import pytest
@@ -156,3 +157,40 @@ def test_its_insurers_cash_leaves_the_free_cash_and_grows_with_the_revenue():
     assert (b["excess_cash"], b["w"], b["x0"]) == pytest.approx((a["excess_cash"], a["w"], a["x0"])) and adj2["insurers"]["charge"] == 230e6
     c, _ = D.adjust_base(dict(base, capital={"insurers": None}), None)
     assert (c["excess_cash"], c["w"], c["k0"]) == (354e6, -0.06, 30e6)
+
+
+# ---- one-off items against the price (v5.8) ----
+def test_a_one_off_gain_is_seen_beside_a_boom_years_value(monkeypatch):
+    b = {"k0": -520.0, "nonop": {"history": {"2023": 50.0, "2024": -12.0, "2025": 10.0, "2026": -520.0}, "k_other0": -520.0}}
+    monkeypatch.setattr(D.checks, "_neutral_op", lambda b, bar, r: (1500.0 - b["k0"] * 0.05,))            # the boom year's margin for ever: seventeen times the price
+    assert D.nonop_profile(b, {}, 0.09, 88.0)["spike"] and not D.nonop_profile(b, {}, 0.09, 1500.0)["spike"]       # a quarter of the price; 2% of a price that agrees with the value
+    assert D.nonop_profile(b, {}, 0.09, None)["impact_median_prior"] == pytest.approx(530 * 0.05 / 1526)           # no price: against the value, as before
+    vf = lambda k: 1500.0 + (0.0 if k is None else k)          # noqa: E731
+    assert D.nonop_impact(vf, 100.0, 50.0, 0.0) == pytest.approx(50 / 1500) and D.nonop_impact(vf, 100.0, 50.0, 0.0, by_price=True) == 0.5       # after the read: the larger of the two, as before
+
+
+# ---- a fault of our own takes no report away (2026-12-30) ----
+CORRUPT = "packet refused: qwen_c.sec_store.StoreCorrupt: receipts.jsonl line 7 is not a receipt (a torn append?)"
+
+
+def test_a_fault_of_our_own_leaves_the_earlier_report_and_stops_the_worker(tmp_path, monkeypatch):
+    import gemini_ondemand as G
+    told = {}
+    monkeypatch.setattr(G, "ONDEMAND", tmp_path)
+    monkeypatch.setattr(G, "log", lambda *a: None)
+    monkeypatch.setattr(G.alerts, "flag", lambda key, text, **k: told.__setitem__(key, text))
+    good = lambda t: G._write_report({"ticker": t, "date": "2026-12-20T00:00:00Z", "analysis": "complete", "valued": True, "value": 5.0})          # noqa: E731
+    read = lambda t: json.loads((tmp_path / f"{t}.json").read_text(encoding="utf-8"))                                                       # noqa: E731
+    assert G.own_fault(CORRUPT) and G.own_fault("pipeline error: KeyError: 'x'") and not G.own_fault("packet refused: qwen_c.packet.PacketRefused: [no_cik] none") and not G.own_fault(None)
+    faults = []
+    for n, t in enumerate(("AAA", "BBB", "CCC")):
+        good(t)
+        st = G.refusal(t, "list", "2026-12-30T00:00:00Z", CORRUPT)
+        assert st == "kept" and read(t)["value"] == 5.0 and read(t)["valued"] and G.faulted(t, st, faults) is (n == 2)
+    assert told["own_fault"].startswith("Site worker: it stopped") and "defect:AAA" not in told                           # one message, not one a stock
+    faults = ["AAA"]
+    good("DDD")
+    assert G.faulted("DDD", "ok", faults) is False and faults == [] and told["own_fault"] is None                          # the next name went through: the fault is that stock's
+    assert "keeps its earlier report" in told["defect:AAA"] and told["defect:DDD"] is None
+    assert G.refusal("EEE", "list", "2026-12-30T00:00:00Z", CORRUPT) == "refused" and read("EEE")["valued"] is False         # no earlier report: the refusal is written
+    assert G.refusal("DDD", "list", "2026-12-30T00:00:00Z", "packet refused: qwen_c.packet.PacketRefused: [no_cik] none") == "refused"

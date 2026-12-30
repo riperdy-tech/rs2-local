@@ -2,7 +2,10 @@
 import hashlib
 import io
 import json
+import subprocess
+import sys
 import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -172,3 +175,23 @@ def test_an_existing_sha_is_never_rewritten(tmp_path, net):
     served[SUBS] = b"same bytes"                         # a new fetch of the same bytes meets a corrupt copy: an error, never a repair
     with pytest.raises(sec_store.StoreCorrupt):
         sec_store.get(SUBS, online=True, root=tmp_path)
+
+
+_WRITER = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from qwen_c import sec_store
+root, me = Path(sys.argv[2]), sys.argv[3]
+for n in range(60):
+    sec_store._store(root, f"https://www.sec.gov/{me}/" + "x" * (n % 40), f"{me} {n}".encode(), 200, "test " + "y" * (n % 7))
+"""
+
+
+def test_two_processes_never_write_over_each_others_receipts(tmp_path):
+    """2026-12-30: two workers appended at the same moment, half a line was left, and every read of the store failed."""
+    repo = str(Path(sec_store.__file__).resolve().parents[1])
+    procs = [subprocess.Popen([sys.executable, "-c", _WRITER, repo, str(tmp_path), str(k)]) for k in range(3)]
+    assert [p.wait(timeout=120) for p in procs] == [0, 0, 0]
+    rows = sec_store._receipts(tmp_path)
+    assert len(rows) == 180 and len({r["sha256"] for r in rows}) == 180

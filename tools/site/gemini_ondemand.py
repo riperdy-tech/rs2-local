@@ -703,13 +703,23 @@ def analyze(t, source):
     return "ok"
 
 
+OWN_FAULTS = 3               # stocks in a row stopped by a fault of our own: the worker stands down, the rest are not tried
+
+
+def own_fault(why):
+    """Whether a refusal says our own code or files failed, not that the company's filings give no value: a broken pipeline, or a packet that ended on another error than its own refusal."""
+    why = str(why or "")
+    return why.startswith("pipeline error") or (why.startswith("packet refused") and "PacketRefused" not in why)
+
+
 def refusal(t, source, T, why):
-    """Writes the stock's refusal, except that an error of the network or SEC (TRANSIENT) or a missing market value leaves a report that was read
+    """Writes the stock's refusal, except that an error of the network or SEC (TRANSIENT), a fault of our own (own_fault; 2026-12-30: one broken line in a shared file took the reports of
+    167 stocks) or a missing market value leaves a report that was read
     in place: it gets `retry` {at, why} and is tried again in RETRY_REFUSED_HOURS (last_analysed, resting), and an hour of network errors is told (alerts)."""
     prev = ONDEMAND / f"{t}.json"
     old = json.loads(prev.read_text(encoding="utf-8")) if prev.exists() else None
     network = TRANSIENT.search(why)
-    if (network or why == NO_MARKET_VALUE) and old and old.get("analysis") != "not run":
+    if (network or own_fault(why) or why == NO_MARKET_VALUE) and old and old.get("analysis") != "not run":
         _write_report({**old, "retry": {"at": T, "why": why}})
         log(f"{t} not read now ({why}); its report of {old['date']} is kept and tried again in {RETRY_REFUSED_HOURS} hours")
         if network:
@@ -1066,9 +1076,30 @@ def tell_defect(t):
     p = ONDEMAND / f"{t}.json"
     d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     why = str(d.get("no_value_reason") or "")
-    broken = not d.get("valued") and why.startswith((qwen_site.NO_VALUE["engine_defect"], "engine_defect", "pipeline error"))
-    alerts.flag(f"defect:{t}", f"{t} has no value because of a fault in our own calculation ({why[:120]}). It needs a fix, not a new read." if broken else None,
-                every=timedelta(days=7))
+    kept = str((d.get("retry") or {}).get("why") or "")
+    broken = not d.get("valued") and (why.startswith((qwen_site.NO_VALUE["engine_defect"], "engine_defect")) or own_fault(why))
+    text = f"{t} has no value because of a fault in our own calculation ({why[:120]}). It needs a fix, not a new read." if broken else \
+        f"{t} keeps its earlier report because of a fault in our own calculation ({kept[:120]}). It needs a fix." if own_fault(kept) and not TRANSIENT.search(kept) else None
+    alerts.flag(f"defect:{t}", text, every=timedelta(days=7))
+
+
+def faulted(t, st, faults):
+    """After each name: `faults`, the names in a row a fault of our own stopped. True where there are OWN_FAULTS of them: the fault is not the names', one Telegram says so and the worker
+    stands down. Fewer, and then a name that went through: each is told on its own (tell_defect)."""
+    d = json.loads((ONDEMAND / f"{t}.json").read_text(encoding="utf-8")) if (ONDEMAND / f"{t}.json").exists() else {}
+    why = (d.get("retry") or {}).get("why") if st == "kept" else d.get("no_value_reason") if st == "refused" else None
+    if own_fault(why) and not TRANSIENT.search(why):
+        faults.append(t)
+        if len(faults) < OWN_FAULTS:
+            return False
+        alerts.flag("own_fault", f"Site worker: it stopped, {OWN_FAULTS} stocks in a row failed by a fault of our own ({why[:160]}). Stocks keep their earlier reports. It needs a fix.")
+        return True
+    if st == "ok":
+        alerts.flag("own_fault", None)
+    for name in [*faults, t]:
+        tell_defect(name)
+    faults.clear()
+    return False
 
 
 SHARES_SLACK = 0.10        # of the earlier count: awards and what lies between a weighted and an outstanding count
@@ -1770,7 +1801,7 @@ def work(max_names, do_publish):
     try:
         swap()
         watch.hourly()                          # the other jobs' failures that their exit codes do not show (operator 2026-12-07)
-        done = 0
+        done, faults = 0, []
         while max_names is None or done < max_names:
             if formation_hold():
                 log("standing aside for the formation read")
@@ -1807,7 +1838,9 @@ def work(max_names, do_publish):
                 ask_again(drop=t)
             done += 1
             log(f"{t} {st}")
-            tell_defect(t)
+            if faulted(t, st, faults):
+                log(f"stopped: {OWN_FAULTS} names in a row failed by a fault of our own")
+                break
             if st == "ok":
                 alerts.flag("sec_fetch", None)
                 status = json.loads((ONDEMAND / f"{t}.json").read_text(encoding="utf-8")).get("analysis")
@@ -1822,6 +1855,8 @@ def work(max_names, do_publish):
                     log(f"publish failed: {e}")
                     alerts.flag("publish", f"Website publishing fails ({str(e)[:120]}); the site shows older reports until it works.",
                                 after=timedelta(hours=1))
+        for name in faults if len(faults) < OWN_FAULTS else ():
+            tell_defect(name)
         return 0
     finally:
         if lock.exists() and lock.read_text().strip() == str(os.getpid()):
