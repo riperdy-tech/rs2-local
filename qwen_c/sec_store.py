@@ -111,11 +111,16 @@ def _write_atomic(path, data):
         raise
 
 
-@contextmanager
 def _one_writer(root):
     """One process at a time appends to the receipts. Windows appends in two steps, seek to the end and write: two workers at once wrote over each other and left half a line, and
     every read of the store failed (2026-12-30)."""
-    with open(root / "receipts.lock", "ab") as fh:
+    return one_at_a_time(root / "receipts.lock", 6)
+
+
+@contextmanager
+def one_at_a_time(path, tries):
+    """The block under this lock runs in one process at a time; the lock goes with a process that dies. TimeoutError where another holds it through `tries` waits of ten seconds."""
+    with open(path, "ab") as fh:
         try:
             import msvcrt
         except ImportError:                     # not Windows
@@ -123,14 +128,14 @@ def _one_writer(root):
             fcntl.flock(fh, fcntl.LOCK_EX)
             yield
             return
-        for n in range(6):                      # each try waits up to ten seconds
+        for n in range(tries):                  # each try waits up to ten seconds
             fh.seek(0)
             try:
                 msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
                 break
             except OSError:
-                if n == 5:
-                    raise
+                if n == tries - 1:
+                    raise TimeoutError(f"{path.name} is held by another program")
         try:
             yield
         finally:

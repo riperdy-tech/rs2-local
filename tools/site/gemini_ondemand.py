@@ -50,6 +50,7 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1294,11 +1295,12 @@ def build():
         review = review or expected_event(rep["ticker"], events)
         rep.update(news=news, under_review=review)
         row.update(news_count=len(news), under_review=review)
-    if REPORTS.exists():
-        shutil.rmtree(REPORTS)
-    REPORTS.mkdir(parents=True)
+    REPORTS.mkdir(parents=True, exist_ok=True)
     for t, (_, rep) in rows.items():
         (REPORTS / f"{site_stem(t)}.json").write_text(json.dumps(rep, indent=1, sort_keys=True), encoding="utf-8")
+    for p in REPORTS.glob("*.json"):            # written over, then the leftovers dropped: a reader never finds the folder empty
+        if p.name not in {f"{site_stem(t)}.json" for t in rows}:
+            p.unlink()
     counts = {k: sum(r["verdict"] == k for r, _ in rows.values()) for k in ("BUY", "WATCH", "AVOID", "NO_CALL")}
     listed, covered = fill_state(set(rows))
     ov = {"schema": SCHEMA, "generated_at": Q.now_z(), "model": GEM_MODEL, "effort": EFFORT, "count": len(rows),
@@ -1333,9 +1335,36 @@ def on_hold(now=None):
     return until if until and _dt(until) > (now or datetime.now(timezone.utc)) else None
 
 
+_publishing = False
+
+
+@contextmanager
+def one_publisher():
+    """One process at a time, from the building of the site files to the push: on 2026-12-31 three workers built them at the same minute, one emptied the folder the others were writing,
+    and two of them died; a copy taken at that moment would have put a site without some of its reports online."""
+    global _publishing
+    if _publishing:                             # publish_when_due holds it already
+        yield
+        return
+    try:
+        with sec_store.one_at_a_time(SITE / "publishing.lock", 30):
+            _publishing = True
+            try:
+                yield
+            finally:
+                _publishing = False
+    except TimeoutError as e:
+        sys.exit(f"ABORT: {e}")
+
+
 def publish(again=False):
     """The two site files to stock-screener main through the dedicated publish clone, under the shared publish lock. `again`: a commit even where nothing changed, for a site whose
     host refused the last updates (a refused one is never built later by itself)."""
+    with one_publisher():
+        _publish(again)
+
+
+def _publish(again):
     if ov := build():
         tell_share_jumps(ov)
     if until := on_hold():
@@ -1403,11 +1432,15 @@ def publish_when_due(at_once=False, again=False):
     due, sent = SITE / "publish_due", SITE / "published_at"
     if again:
         due.touch()
-    if not due.exists() or (not at_once and sent.exists() and time.time() - sent.stat().st_mtime < PUBLISH_GAP.total_seconds()):
+    nothing_to_send = lambda: not due.exists() or (not at_once and sent.exists() and time.time() - sent.stat().st_mtime < PUBLISH_GAP.total_seconds())      # noqa: E731
+    if nothing_to_send():
         return
-    due.unlink()                                # before the build: a stock finished meanwhile marks it again
     try:
-        publish(again)
+        with one_publisher():
+            if nothing_to_send():               # another worker sent it while this one waited
+                return
+            due.unlink()                        # before the build: a stock finished meanwhile marks it again
+            publish(again)
         alerts.flag("publish", None)
         if on_hold():
             due.touch()
@@ -1947,7 +1980,8 @@ if __name__ == "__main__":
         STALE_ONLY, NO_CALLS = a.stale_only, a.stale_only and a.no_calls
         sys.exit(work(a.max_names, not a.no_publish))
     elif a.cmd == "build":
-        build()
+        with one_publisher():
+            build()
     elif a.cmd == "publish":
         publish()
     elif a.cmd == "check-filings":

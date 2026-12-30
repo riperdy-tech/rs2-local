@@ -1,6 +1,7 @@
 """decided.v5.3 (2026-12-30): a capital event since the base year given as the exact sum of amounts printed in its quotes counts, and its parts are kept."""
 import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -194,6 +195,35 @@ def test_a_fault_of_our_own_leaves_the_earlier_report_and_stops_the_worker(tmp_p
     assert "keeps its earlier report" in told["defect:AAA"] and told["defect:DDD"] is None
     assert G.refusal("EEE", "list", "2026-12-30T00:00:00Z", CORRUPT) == "refused" and read("EEE")["valued"] is False         # no earlier report: the refusal is written
     assert G.refusal("DDD", "list", "2026-12-30T00:00:00Z", "packet refused: qwen_c.packet.PacketRefused: [no_cik] none") == "refused"
+
+
+def test_one_worker_at_a_time_builds_and_publishes(tmp_path, monkeypatch):
+    """Three workers built the site files in the same minute; one emptied the folder under the others and two died (2026-12-31)."""
+    import subprocess
+    import sys
+    import gemini_ondemand as G
+    from qwen_c import sec_store
+    sent, told, one = [], [], sec_store.one_at_a_time
+    monkeypatch.setattr(G, "SITE", tmp_path)
+    monkeypatch.setattr(G, "log", told.append)
+    monkeypatch.setattr(G.alerts, "flag", lambda *a, **k: None)
+    monkeypatch.setattr(G, "_publish", sent.append)
+    monkeypatch.setattr(G.sec_store, "one_at_a_time", lambda path, tries: one(path, 1))
+    due = tmp_path / "publish_due"
+    due.touch(), G.publish_when_due()                                            # its own lock does not stop it twice
+    assert sent == [False] and not due.exists()
+    other = subprocess.Popen([sys.executable, "-c", "import sys\nfrom pathlib import Path\nfrom qwen_c import sec_store\nwith sec_store.one_at_a_time(Path(sys.argv[1]), 1):\n    print('in', flush=True); sys.stdin.read()",
+                              str(tmp_path / "publishing.lock")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=Path(__file__).resolve().parents[2])
+    assert other.stdout.readline().strip() == b"in"
+    try:
+        due.touch(), G.publish_when_due()
+        assert sent == [False] and due.exists() and "held by another program" in told[-1]        # it waits, says so, and stays due
+        with pytest.raises(SystemExit):
+            G.publish()
+    finally:
+        other.kill(), other.wait()
+    G.publish_when_due()                                                         # the lock goes with the process that held it
+    assert sent == [False, False] and not due.exists()
 
 
 def test_the_worker_publishes_in_batches(tmp_path, monkeypatch):
