@@ -60,17 +60,18 @@ def test_a_site_update_its_host_never_built_is_told_after_an_hour(monkeypatch, t
     monkeypatch.setattr(watch.paths, "resolve", lambda key: tmp_path)
     asked = []
 
-    def api(state, statuses):
+    def api(statuses, after=("11:00", "11:58")):
         def run(a):
             asked.append(a[1])
-            return json.dumps({"state": state, "statuses": statuses} if a[1].endswith("/status") else
-                              {"sha": "a" * 40, "commit": {"committer": {"date": "2026-12-07T11:00:00Z"}}})
+            return json.dumps({"state": "failure", "statuses": statuses} if a[1].endswith("/status") else [{"sha": "a" * 40}] if "/deployments" in a[1] else
+                              {"commits": [{"commit": {"committer": {"date": f"2026-12-07T{t}:00Z"}}} for t in after]})
         return run
     now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
-    assert watch.site_build(now - timedelta(minutes=1), api("pending", [])) is None and len(asked) == 1          # still time to build
-    assert watch.site_build(now, api("success", [{"context": "host"}])) is None
-    assert "no build started" in watch.site_build(now, api("pending", []))
-    assert "(failure)" in watch.site_build(now, api("failure", [{"context": "host"}]))
+    assert watch.site_build(now - timedelta(minutes=1), api([])) is None and len(asked) == 2          # still time to build
+    assert watch.site_build(now, api([], after=())) is None                                            # the newest is built
+    assert "no build started" in watch.site_build(now, api([]))
+    told = watch.site_build(now, api([{"context": "host", "description": "Deployment rate limited"}]))  # a newer update came two minutes ago: 2026-12-30
+    assert "none of the last 2 updates" in told and "2026-12-07T11:00Z (Deployment rate limited)" in told
 
 
 def test_the_answer_of_gh_is_read_as_utf_8_whatever_a_commit_message_holds(monkeypatch, tmp_path):

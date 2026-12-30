@@ -343,7 +343,7 @@ def meter_failed(arm, error, now=None, notify=None):
     return alerts.flag(f"meter:{arm}", problem, after=METER_ALERT_AFTER, now=now, notify=notify)
 
 
-def wait_for_quota(home=None):
+def wait_for_quota(home=None, do_publish=False):
     """Returns the meter once the current arm's allowances are at or above their floors; sleeps to the reset (an hour at most) otherwise.
     With `home`, the arm is chosen again before every reading: both arms low used to wait on the home arm's reset alone, so the worker sat
     out Gemini's weekly reset (days) after Sonnet's five-hour allowance had come back (2026-11-20)."""
@@ -366,6 +366,8 @@ def wait_for_quota(home=None):
         if reset:
             secs = (datetime.fromisoformat(reset.replace("Z", "+00:00")) - datetime.now(timezone.utc)).total_seconds() + 120
         log(f"quota: {k} has {left:.1%} left (floor {FLOORS[k]:.0%}), resets {reset}; waiting")
+        if do_publish:
+            publish_when_due(at_once=True)
         time.sleep(min(max(secs, 120), 3600))
 
 
@@ -1361,6 +1363,7 @@ def publish():
                 g("rebase", "--abort")
                 sys.exit("ABORT: rebase conflict against origin/main")
             if g("push", "origin", "main").returncode == 0:
+                (SITE / "published_at").touch()
                 print("pushed gemini site files", g("rev-parse", "--short", "HEAD").stdout.strip(), flush=True)
                 return
             time.sleep(4)
@@ -1370,6 +1373,29 @@ def publish():
         g("checkout", "-q", "--", *SITE_FILES)
         g("clean", "-fdq", "--", *SITE_FILES)
         qwen_site.LOCK.unlink(missing_ok=True)
+
+
+PUBLISH_GAP = timedelta(minutes=30)
+
+
+def publish_when_due(at_once=False):
+    """The worker's publish: what is marked due (SITE/publish_due), at most every PUBLISH_GAP. The site's host builds 100 updates a day; on 2026-12-30 one after every stock made 178, and
+    those over the limit were refused, the day's prices among them. What is still due goes with the next stock or the next pass of the task (15 minutes). `at_once`: a stock the operator
+    asked for, or before a long wait."""
+    due, sent = SITE / "publish_due", SITE / "published_at"
+    if not due.exists() or (not at_once and sent.exists() and time.time() - sent.stat().st_mtime < PUBLISH_GAP.total_seconds()):
+        return
+    due.unlink()                                # before the build: a stock finished meanwhile marks it again
+    try:
+        publish()
+        alerts.flag("publish", None)
+        if on_hold():
+            due.touch()
+    except (SystemExit, subprocess.TimeoutExpired) as e:      # a git step that timed out is a failed publish, not a dead worker
+        due.touch()
+        log(f"publish failed: {e}")
+        alerts.flag("publish", f"Website publishing fails ({str(e)[:120]}); the site shows older reports until it works.",
+                    after=timedelta(hours=1))
 
 
 def resting(now=None):
@@ -1801,6 +1827,8 @@ def work(max_names, do_publish):
     try:
         swap()
         watch.hourly()                          # the other jobs' failures that their exit codes do not show (operator 2026-12-07)
+        if do_publish and not formation_hold():
+            publish_when_due()                  # what the last pass left
         done, faults = 0, []
         while max_names is None or done < max_names:
             if formation_hold():
@@ -1808,7 +1836,7 @@ def work(max_names, do_publish):
                 break
             choose_arm(home)
             maybe_check_filings()
-            before = {} if NO_CALLS else wait_for_quota(home)   # before the name is claimed: a claim held through a long quota wait is taken over by another arm, and the name was then read twice (2026-11-18)
+            before = {} if NO_CALLS else wait_for_quota(home, do_publish)   # before the name is claimed: a claim held through a long quota wait is taken over by another arm, and the name was then read twice (2026-11-18)
             if handed_over(home):
                 log(f"the everyday work goes to {daily_arm()} from today")
                 break
@@ -1848,13 +1876,8 @@ def work(max_names, do_publish):
                             f"Site worker: the {ARM} reader's calls fail ({t}: analysis {status}); reports are published without the reading.",
                             after=timedelta(hours=2))
             if do_publish:
-                try:
-                    publish()
-                    alerts.flag("publish", None)
-                except (SystemExit, subprocess.TimeoutExpired) as e:      # a git step that timed out is a failed publish, not a dead worker
-                    log(f"publish failed: {e}")
-                    alerts.flag("publish", f"Website publishing fails ({str(e)[:120]}); the site shows older reports until it works.",
-                                after=timedelta(hours=1))
+                (SITE / "publish_due").touch()
+                publish_when_due(at_once=queued is True)
         for name in faults if len(faults) < OWN_FAULTS else ():
             tell_defect(name)
         return 0

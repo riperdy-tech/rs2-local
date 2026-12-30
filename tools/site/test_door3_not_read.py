@@ -130,7 +130,7 @@ def test_the_records_name_the_arm_that_read_each_name(site, monkeypatch):
     monkeypatch.setattr(G, "maybe_check_filings", lambda: None)
     readers, names, seen = iter(["sonnet", "helium", "sonnet"]), iter([("A", "list", False), ("B", "list", False), None]), []
     monkeypatch.setattr(G, "choose_arm", lambda home: None)
-    monkeypatch.setattr(G, "wait_for_quota", lambda home: G.set_arm(next(readers)) or {})
+    monkeypatch.setattr(G, "wait_for_quota", lambda home, do_publish: G.set_arm(next(readers)) or {})
     monkeypatch.setattr(G, "next_name", lambda: next(names))
     G.ONDEMAND.mkdir()
     (G.ONDEMAND / "A.json").write_text("{}", encoding="utf-8")

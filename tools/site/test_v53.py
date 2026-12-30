@@ -194,3 +194,41 @@ def test_a_fault_of_our_own_leaves_the_earlier_report_and_stops_the_worker(tmp_p
     assert "keeps its earlier report" in told["defect:AAA"] and told["defect:DDD"] is None
     assert G.refusal("EEE", "list", "2026-12-30T00:00:00Z", CORRUPT) == "refused" and read("EEE")["valued"] is False         # no earlier report: the refusal is written
     assert G.refusal("DDD", "list", "2026-12-30T00:00:00Z", "packet refused: qwen_c.packet.PacketRefused: [no_cik] none") == "refused"
+
+
+def test_the_worker_publishes_in_batches(tmp_path, monkeypatch):
+    """The site's host builds 100 updates a day; one after every stock went over it (2026-12-30)."""
+    import os
+    import time
+    import gemini_ondemand as G
+    sent = []
+    monkeypatch.setattr(G, "SITE", tmp_path)
+    monkeypatch.setattr(G, "log", lambda *a: None)
+    monkeypatch.setattr(G.alerts, "flag", lambda *a, **k: None)
+
+    def publish(fail=False):
+        if fail:
+            raise SystemExit("ABORT: push failed")
+        sent.append(1)
+        (tmp_path / "published_at").touch()
+    monkeypatch.setattr(G, "publish", publish)
+    due = tmp_path / "publish_due"
+    G.publish_when_due(at_once=True)
+    assert sent == []                                                            # nothing is due
+    due.touch(), G.publish_when_due()
+    assert len(sent) == 1 and not due.exists()
+    due.touch(), G.publish_when_due()
+    assert len(sent) == 1 and due.exists()                                       # minutes later: it waits
+    G.publish_when_due(at_once=True)
+    assert len(sent) == 2 and not due.exists()                                   # the operator asked for the stock
+    old = time.time() - G.PUBLISH_GAP.total_seconds() - 1
+    due.touch(), os.utime(tmp_path / "published_at", (old, old)), G.publish_when_due()
+    assert len(sent) == 3
+    due.touch(), os.utime(tmp_path / "published_at", (old, old))
+    monkeypatch.setattr(G, "publish", lambda: publish(fail=True))
+    G.publish_when_due()
+    assert due.exists()                                                          # a failed one stays due
+    monkeypatch.setattr(G, "publish", publish)
+    (tmp_path / "publish_hold.txt").write_text("2999-01-01T00:00:00Z", encoding="utf-8")
+    G.publish_when_due()
+    assert due.exists()                                                          # and one on hold

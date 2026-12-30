@@ -5,8 +5,9 @@ at most once an hour. It reads only; it stops, restarts or changes nothing.
 
   workflow:<file>   the newest finished run of a stock-screener GitHub workflow (WORKFLOWS) failed: the local task that dispatches it
                     ended well, so nothing else sees it (6 failures in the 100 runs before 2026-12-07)
-  site_build        the newest commit of the site was not built by its host SITE_BUILD after it was pushed: the push itself ended well, and on
-                    2026-12-25 the host passed one over in silence
+  site_build        an update of the site was not built by its host SITE_BUILD after it was pushed, nor any since: the push itself ended well. On
+                    2026-12-25 the host passed one over in silence; on 2026-12-30 it refused most of a day's, and a look at the newest update
+                    alone saw nothing, because a newer one came every two minutes
   control_agent     the control agent (a 5-minute task whose .vbs wrapper always exits 0, so a crash is invisible to the scheduler) has
                     not stamped its hourly state sync (cache/state_sync_last.json, written even when the sync raises) for AGENT_QUIET
   telegram_bot      the request bot has not polled Telegram for BOT_QUIET (it retries forever and only prints its errors)
@@ -66,17 +67,16 @@ def workflows(run=None):
 
 
 def site_build(now, run=None):
-    """The newest commit on the site's main without a finished build, once it is SITE_BUILD old. `run(args)` as in workflows()."""
+    """The oldest commit on the site's main that came after the last build (GitHub's newest Production deployment), once it is SITE_BUILD old. `run(args)` as in workflows()."""
     run = run or gh
-    c = json.loads(run(["api", "repos/{owner}/{repo}/commits/main"]))
-    at = c["commit"]["committer"]["date"]
-    if _age(at, now) < SITE_BUILD:
+    built = json.loads(run(["api", "repos/{owner}/{repo}/deployments?environment=Production&per_page=1"]))
+    since = json.loads(run(["api", f"repos/{{owner}}/{{repo}}/compare/{built[0]['sha']}...main"]))["commits"] if built else []
+    if built and (not since or _age(since[0]["commit"]["committer"]["date"], now) < SITE_BUILD):
         return None
-    state = json.loads(run(["api", f"repos/{{owner}}/{{repo}}/commits/{c['sha']}/status"]))
-    if state["state"] == "success":
-        return None
-    return (f"The site's newest update ({c['sha'][:9]}, {at[:16]}Z) was not built by its host ({state['state'] if state['statuses'] else 'no build started'}); "
-            f"stockpeak.net shows older data until the next update is built.")
+    state = json.loads(run(["api", "repos/{owner}/{repo}/commits/main/status"]))
+    why = state["statuses"][0].get("description") or state["state"] if state["statuses"] else "no build started"
+    return (f"The site's host has built none of the last {len(since)} updates, the first of {since[0]['commit']['committer']['date'][:16]}Z ({why}); " if since else f"The site's host has built nothing ({why}); ") + \
+        "stockpeak.net shows older data until the next update is built."
 
 
 def control_agent(now, main):
