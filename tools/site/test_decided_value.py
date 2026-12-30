@@ -742,12 +742,18 @@ def test_the_held_non_operating_amount_is_taken_out_of_the_held_constant_and_not
     assert inputs.bridge_x_margin(ab, [b["op_margin0"]], [b["R0"]])[0] * b["R0"] == pytest.approx(ab["x0"], rel=1e-12)
 
 
+def still_running(monkeypatch):
+    """v5.9: the current year shows the base year's side items, so no check asks about them."""
+    monkeypatch.setattr(D, "side_this_year", lambda b, f, ev: {"run": b["nonop"]["k_other0"], "ttm": b["nonop"]["k_other0"], "days": 273, "end": "2026-09-30"})
+
+
 def test_holding_less_than_the_base_year_raises_the_value_and_holding_more_lowers_it(tmp_path, monkeypatch):
     base = D.value_inputs(arrange(tmp_path, monkeypatch)[1], C.R, reply()["inputs"])[0]
     up = adj_run(tmp_path, monkeypatch, {"non_operating_recurring": MEDIAN}, nonop=HIGH_LIKE)[0]
     down = adj_run(tmp_path, monkeypatch, {"non_operating_recurring": MEDIAN}, nonop=DROP_LIKE)[0]
     assert down["decided"]["adjustments"]["nonop_taken_out"] == pytest.approx(-2.62e6)                # a negative change: k0 rises, x0 falls
     assert up["values"]["base"] > base > down["values"]["base"]
+    still_running(monkeypatch)
     held = adj_run(tmp_path, monkeypatch, {"non_operating_recurring": MEDIAN}, nonop=LOW_LIKE)[0]     # v3.8.1: no check trips, the answer is unused
     n = held["decided"]["adjustments"]["non_operating"]
     assert held["values"]["base"] == pytest.approx(base, rel=1e-12) and n["mode"] == "base_year_default" and n["unused_answer"] == "historical_anchor"
@@ -768,6 +774,7 @@ def test_null_adjustments_leave_the_base_and_the_values_exactly_as_they_were(tmp
     a = res["decided"]["adjustments"]
     assert a["cash_not_free"] is None and a["nonop_taken_out"] == 0.0 and a["stamps"] == [] and a["k0_after"] == a["k0_before"] and a["excess_cash_after"] == a["excess_cash_before"]
     assert res["values"]["base"] == D.value_inputs(b, C.R, reply()["inputs"])[0]
+    still_running(monkeypatch)
     held = adj_run(tmp_path, monkeypatch, {}, nonop=LOW_LIKE)[0]                       # a history no check trips: null holds the base year
     assert held["status"] == "ok" and held["values"] == res["values"] and held["decided"]["adjustments"]["non_operating"]["mode"] == "base_year_default"
 

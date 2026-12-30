@@ -22,6 +22,7 @@ TREND_LIKE = [12, 42, 76, 167, 185]             # a stream growing every year
 STEADY_LIKE = [100, 104, 98, 101, 103]
 SAME_SIGN_LIKE = [114, 1905, 686, 208, 520]     # a cost filed every year, volatile in size
 PRICE = 50.0
+STILL = lambda b: {"run": b["nonop"]["k_other0"], "ttm": b["nonop"]["k_other0"], "days": 273, "end": "2026-09-30"}      # noqa: E731  the current year still shows the base year's amount
 
 
 def _neutral(b, bar, r):
@@ -34,7 +35,7 @@ def _b(series, lines=None, k0_interest=5 * M, k0_nci=0.0, monkeypatch=None, neut
     b = {"fy0": E0, "k0": k0 + k0_interest, "k0_interest": k0_interest, "k0_nci": k0_nci,
          "nonop": {"history": hist, "k_other0": k0, "lines": lines or {}, "years_left_out": []}}
     monkeypatch.setattr(D.checks, "_neutral_op", neutral)
-    b["nonop_profile"] = D.nonop_profile(b, {}, 0.09, PRICE)
+    b["nonop_profile"] = D.nonop_profile(b, {}, 0.09, PRICE, STILL(b))
     return b
 
 
@@ -332,7 +333,7 @@ def test_the_check_tests_a_filed_operating_income_against_gross_profit_less_sga(
 def _op_b(series, oi, gp, sga, rev, monkeypatch):
     b = _b(series, monkeypatch=monkeypatch)
     b["nonop"]["op_check"] = inputs.op_check(_facts(oi, gp, sga, rev), E0)
-    b["nonop_profile"] = D.nonop_profile(b, {}, 0.09, PRICE)
+    b["nonop_profile"] = D.nonop_profile(b, {}, 0.09, PRICE, STILL(b))
     return b
 
 
@@ -382,3 +383,75 @@ def test_a_short_history_counts_as_a_leak_where_the_base_year_cost_offsets_a_per
     gain = _op_b([-282], oi, gp, sga, rev, monkeypatch)["nonop_profile"]["op"]
     assert not gain["leak"]                                                                           # a net gain offsets nothing
     assert D.short_leak(1, 282 * M, 291 * M) and not D.short_leak(3, 282 * M, 291 * M)                # a testable history keeps the k_cost rule
+
+
+# ---- the current year (v5.9, 2026-12-31): the base year's amount is held only while it still comes in ----
+
+ONE_OFF_LIKE = [-100, -75, -28, -42, -89]       # an income every year, the last one a gain on a stake that is sold: no spike
+
+
+def _now(series, run_, ttm, days=273, monkeypatch=None):
+    b = _b(series, monkeypatch=monkeypatch)
+    b["nonop_profile"] = D.nonop_profile(b, {}, 0.09, PRICE, {"run": run_ * M, "ttm": None if ttm is None else ttm * M, "days": days, "end": "2026-09-30"})
+    return b
+
+
+def test_an_amount_the_current_year_no_longer_shows_is_asked_about(monkeypatch):
+    before = _b(ONE_OFF_LIKE, monkeypatch=monkeypatch)["nonop_profile"]
+    assert not before["spike"] and not before["flips"] and not before["stopped"]
+    pf = _now(ONE_OFF_LIKE, -17, -13, monkeypatch=monkeypatch)["nonop_profile"]
+    assert pf["stopped"] and pf["flagged"] and pf["left"] == -17 * M
+    assert not _now(ONE_OFF_LIKE, -88, -90, monkeypatch=monkeypatch)["nonop_profile"]["flagged"]
+    assert not _now(ONE_OFF_LIKE, -400, -300, monkeypatch=monkeypatch)["nonop_profile"]["flagged"]            # a one-off of the CURRENT year says nothing against the base year
+    other = _now(STEADY_LIKE, -60, -20, monkeypatch=monkeypatch)["nonop_profile"]
+    assert other["stopped"] and other["left"] == 0.0                                                          # a cost that turned into a gain: nothing of it is left, and the gain is not held
+
+
+def test_one_quarter_alone_does_not_say_an_item_has_stopped(monkeypatch):
+    assert not _now(ONE_OFF_LIKE, 0, -88, days=91, monkeypatch=monkeypatch)["nonop_profile"]["stopped"]
+    assert _now(ONE_OFF_LIKE, 0, -60, days=91, monkeypatch=monkeypatch)["nonop_profile"]["stopped"]
+    late = _now(ONE_OFF_LIKE, 0, -88, monkeypatch=monkeypatch)["nonop_profile"]                               # three quarters without it, the gain in the base year's last one
+    assert late["stopped"] and late["left"] == -88 * M                                                        # asked; without a good answer code holds what the twelve months still show
+
+
+def test_without_a_neutral_value_the_rough_size_must_be_twice_as_large(monkeypatch):
+    b = dict(_b(ONE_OFF_LIKE, monkeypatch=monkeypatch, neutral=lambda b, bar, r: (None, "unavailable")), tau=0.0, shares=89 * M / 0.09 / PRICE)      # the whole amount for ever is worth the price
+    gone = lambda share: D.nonop_profile(b, {}, 0.09, PRICE, {"run": -89 * M * (1 - share), "ttm": None, "days": 273, "end": "2026-09-30"})      # noqa: E731
+    assert gone(0.5)["value_basis"] == "unavailable" and not gone(0.08)["stopped"] and gone(0.12)["stopped"]
+
+
+def test_the_answer_on_a_stopped_amount(monkeypatch):
+    b = _now(ONE_OFF_LIKE, -17, -13, monkeypatch=monkeypatch)
+    assert "an amount the current year no longer shows" in run(b, None)[0][0]
+    for anchor in ("base_year", "median_5y"):
+        assert any("far more than the current year shows" in x for x in run(b, _nr("historical_anchor", anchor=anchor))[0])
+    small = _nr("itemized", items=[_item(5)])
+    p, d, rec = run(b, small)
+    assert p == [] and rec["k_recur"] == -5 * M and d == -84 * M
+    big = _nr("itemized", items=[_item(40)])
+    assert any("far more than the current year shows" in x for x in run(b, big)[0])
+    assert any(x.startswith("non_operating_above_the_current_year") for x in run(b, big, attempt=2)[2]["flags"])
+    p, d, rec = run(b, None, attempt=2)
+    assert p == [] and rec["mode"] == "fallback" and rec["k_recur"] == -17 * M and "still shows" in rec["flags"][0]
+
+
+def test_a_heavy_amount_without_a_figure_of_the_current_year_is_asked_and_may_be_kept(monkeypatch):
+    def blind(series):
+        b = _b(series, monkeypatch=monkeypatch)
+        return dict(b, nonop_profile=D.nonop_profile(b, {}, 0.09, PRICE))
+    b = blind(STEADY_LIKE)
+    assert b["nonop_profile"]["asked"] and b["nonop_profile"]["flagged"]
+    assert run(b, _nr("historical_anchor", anchor="base_year"))[:2] == ([], 0.0)
+    assert run(b, None)[0] and run(b, None, attempt=2)[2]["k_recur"] == 103 * M                               # no answer: the base year, as before
+    assert not blind([1, 1.1, 1, 1.2, 1.1])["nonop_profile"]["asked"] and not blind([90, 100])["nonop_profile"]["asked"]      # light; too short to test, as before
+
+
+def test_the_current_years_amount_is_on_the_base_years_definition():
+    f = {"interest_expense": {"values": [{"end": E0, "value": 20 * M, "tag": "InterestExpense"}]}}
+    b = {"fy0": E0, "k0_interest": 20 * M, "cash_interest_pretax": 3 * M, "nonop": {"k_other0": -40 * M}}
+    side = {"days": 365, "end": "2026-09-30", "oi": (100 * M, 90 * M), "pretax": (95 * M, 105 * M), "interest": (12 * M, 10 * M), "interest_tag": "InterestExpense"}
+    assert D.side_this_year(b, f, {"side": side}) == {"run": -4 * M, "ttm": -22 * M, "days": 365, "end": "2026-09-30"}      # 100-95-12+3; -40 + (-7) - (90-105-10)
+    other = D.side_this_year(b, f, {"side": dict(side, interest_tag="InterestPaidNet")})
+    assert other["run"] == -12 * M                                                                            # another line than the base year's: the base year's interest by days
+    assert D.side_this_year(b, f, {"side": None}) is None and D.side_this_year(b, f, None) is None
+    assert D.side_this_year(dict(b, nonop={"k_other0": -40 * M, "cash_apart": 3 * M}), f, {"side": side})["run"] == -7 * M

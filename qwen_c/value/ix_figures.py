@@ -36,7 +36,7 @@ from itertools import combinations
 from qwen_c import packet, sec_store
 from qwen_c.value import ixbrl
 
-IX_FIGURES_VERSION = "m3q.ix_figures.v6"   # v6 2026-12-29 a figure repeated in the text in coarser rounding is one figure (_agreed). v5 2026-12-29 fill_preferred. v4 2026-12-26 convertible_notes; medium-term notes are debt lines. v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
+IX_FIGURES_VERSION = "m3q.ix_figures.v7"   # v7 2026-12-31 long-term notes under any name among the debt lines of the balance sheet. v6 2026-12-29 a figure repeated in the text in coarser rounding is one figure (_agreed). v5 2026-12-29 fill_preferred. v4 2026-12-26 convertible_notes; medium-term notes are debt lines. v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
 STAMP = "ix_read"
 SHARES_STAMP = "shares_from_ix_class_members"
 ANNUAL_DAYS = (350, 380)         # facts.py: a fiscal year
@@ -138,7 +138,7 @@ def floor_plan_series(doc, form):
 
 
 # ---------------------------------------------------------------------------------- debt as the balance sheet prints it (A5, 2026-12-25)
-SHEET_DEBT = re.compile(r"debt|notespayable|mediumtermnotes|seniornotes|notesdue|notesandloans|convertible|loan|borrowing|commercialpaper|lines?ofcredit|creditfacilit|bond|debenture|mortgage|"
+SHEET_DEBT = re.compile(r"debt|notespayable|termnotes|seniornotes|notesdue|notesandloans|convertible|loan|borrowing|commercialpaper|lines?ofcredit|creditfacilit|bond|debenture|mortgage|"
                         r"financelease|capitallease|financingobligation|subordinated", re.I)
 SHEET_NOT_DEBT = re.compile(r"receivable|securities|heldforsale|prepaid|preferred|commonstock|asset|investment|tax|interestpayable|accruedinterest|otherthan|fairvalue|operating|"
                             r"deferred|floorplan|warehouse|futureroyalt|futurerevenue|assessment|communitydevelopment|performance", re.I)

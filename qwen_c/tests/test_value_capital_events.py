@@ -171,10 +171,23 @@ def test_a_figure_the_interim_does_not_give_is_none():
     assert a["plant"] is a["intangibles"] is a["capex"] is a["da"] is a["da_year"] is a["amort_year"] is None and not a["finite"] and a["schedule"]["years"] == [None] * 5
 
 
+def test_the_items_below_operating_income_of_the_year_to_date_and_of_the_year_before():
+    was, then = "2024-01-01", "2024-09-30"
+    rows = {("us-gaap", "OperatingIncomeLoss"): [fact(S, E3, 90.0, Q3), fact(was, then, 80.0, Q3), fact(S, "2025-06-30", 50.0, Q2)],
+            ("us-gaap", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"): [fact(S, E3, 85.0, Q3), fact(was, then, 130.0, Q3)],
+            ("us-gaap", "InterestExpense"): [fact(S, E3, 12.0, Q3)]}
+    got = facts.capital_events(cf(base_rows(rows)), T, FY0, subs())["side"]
+    assert got == {"days": 273, "end": E3, "oi": (90.0, 80.0), "pretax": (85.0, 130.0), "interest": (12.0, None), "interest_tag": "InterestExpense"}
+    assert facts.capital_events(cf(base_rows({k: v for k, v in rows.items() if k[1] != "OperatingIncomeLoss"})), T, FY0, subs())["side"] is None
+    del rows[("us-gaap", "InterestExpense")]
+    assert facts.capital_events(cf(base_rows(rows)), T, FY0, subs())["side"]["interest"] is None
+
+
 # ---- what pension and retiree plans owe (2026-12-30) ----------------------------------------------------------------------------------------
 def _pension(**tags):
     names = {"total": "PensionAndOtherPostretirementDefinedBenefitPlansLiabilitiesNoncurrent", "pension": "DefinedBenefitPensionPlanLiabilitiesNoncurrent",
-             "retiree": "OtherPostretirementDefinedBenefitPlanLiabilitiesNoncurrent", "insurance": "CashSurrenderValueOfLifeInsurance", "securities": "MarketableSecuritiesNoncurrent"}
+             "retiree": "OtherPostretirementDefinedBenefitPlanLiabilitiesNoncurrent", "insurance": "CashSurrenderValueOfLifeInsurance", "securities": "MarketableSecuritiesNoncurrent",
+             "post": "PostemploymentBenefitsLiabilityNoncurrent"}
     row = lambda end, v: {"val": v, "end": end, "filed": end, "accn": end, "form": "10-Q"}      # noqa: E731
     return facts.pension_owed({"facts": {"us-gaap": {names[k]: {"units": {"USD": [row(e, v) for e, v in r.items()]}} for k, r in tags.items()}}}, datetime(2026, 12, 30, tzinfo=timezone.utc))
 
@@ -184,6 +197,7 @@ def test_the_plans_deficit_is_the_newest_balance_total_or_parts():
     assert _pension(total={"2026-09-30": 554}, pension={"2026-09-30": 129}, retiree={"2026-09-30": 10})["value"] == 554.0          # the total holds the parts
     assert _pension(total={"2026-09-30": 545}, insurance={"2026-09-30": 306}, securities={"2026-09-30": 235})["set_aside"] == 541.0
     assert _pension(total={"2024-12-31": 545}) is None and _pension(total={"2026-09-30": 0}) is None and _pension(insurance={"2026-09-30": 306}) is None      # old, nothing owed, no plan
+    assert _pension(post={"2026-09-30": 8100})["value"] == 8100.0 and _pension(post={"2026-09-30": 90}, pension={"2026-09-30": 484})["value"] == 484.0          # v34: some file all of it as postemployment
 
 
 # ---- what the insurers inside a company must hold (v33) ----

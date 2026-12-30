@@ -184,6 +184,8 @@ def test_every_debt_line_of_the_balance_sheet_is_read_whatever_its_name():
                       ("x:LiabilitySaleOfFutureRoyaltiesNoncurrent", 500.0), ("x:FloorPlanNotesPayable", 60.0)))
     assert own["debt"][0][1] == 696.0 and own["debt_current"][0][1] == 0.0
     assert read(*sheet(("us-gaap:AccountsPayableCurrent", 5.0)))["debt"][0][1] == 0.0                         # read, and no debt printed
+    notes = read(*sheet(("us-gaap:LongTermNotesReceivable", 9.0), ("us-gaap:SeniorNotesCurrent", 5.0), ("us-gaap:SeniorLongTermNotes", 30.0), ("us-gaap:MediumtermNotesNoncurrent", 7.0)))
+    assert notes["debt"][0][1] == 42.0                                                                        # v34: long-term notes under any name, never those it holds itself
 
 
 def test_a_total_and_a_detail_of_a_line_are_not_added_to_it():
