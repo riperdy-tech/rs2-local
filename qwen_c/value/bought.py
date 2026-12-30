@@ -93,11 +93,12 @@ def plant(a, s, mc, price, sold):
 
 def sold_after(a, events, mc):
     """A business sold after the newest interim report: that report's balances still hold its plant and its intangibles, so what left is taken as its share of the revenue (the
-    read's growth_from_deals), in place on `a`; the record or None. Known by proceeds told beside the statement's own row, or by half of the revenue gone and no fall in the balances."""
+    read's growth_from_deals), in place on `a`; the record or None. Known by proceeds told beside the statement's own row, or by half of the revenue gone where no row holds the proceeds."""
     g, sale = events.get("growth_from_deals") or (0.0, 0.0), events["figures"]["disposals_received"]
     gone, parts = min(1.0, -(g[0] + g[1] * (1 + g[0]))), sale.get("parts") or []
     later = sum(p["amount"] for p in parts if not p["row"]) if any(p["row"] for p in parts) else 0.0
-    if sale["amount"] < LEAST * mc or gone < SOLD_LEAST or not (later > sale["amount"] / 2 or gone >= 0.5):
+    in_statement = sale.get("source") == "xbrl" or any(p["row"] for p in parts) or any("|" in q["quote"] for q in sale.get("quotes") or [])
+    if sale["amount"] < LEAST * mc or gone < SOLD_LEAST or not (later > sale["amount"] / 2 or gone >= 0.5 and not in_statement):
         return None
     left, ppe = 1 - gone, a.get("ppe")
     if ppe:

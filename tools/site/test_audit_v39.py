@@ -248,3 +248,15 @@ def test_a_years_cash_counts_from_the_middle_of_the_year_and_the_cash_held_does_
     assert mid == pytest.approx(late * 1.09 ** 0.5)
     held = 10 * M / b["shares"]
     assert D.desk_value(dict(b, mid_year=True, excess_cash=10 * M), R, INP)[0] == pytest.approx(mid + held)          # face, not half a year of return
+
+
+# ---- the opening debt (v5.6) ----
+
+@pytest.mark.net_cash
+def test_the_forecast_starts_from_the_debt_at_the_end_of_the_year():
+    b = _b()
+    v, late = (D.value_inputs(dict(b, debt_end_to_average=x), R, INP)[1] for x in (1.0, 1.5))
+    assert D.value_inputs(b, R, INP)[1]["debt"] == v["debt"] and late["debt"][0] == pytest.approx(1.5 * v["debt"][0]) and late["kd_from"] == v["kd_from"]
+    assert late["x_all"] == pytest.approx(v["x_all"])                                              # the business and its other items are the same: only the lenders' part moves
+    assert D.value_inputs(dict(b, debt_end_to_average=0.0), R, INP)[1]["debt"][0] == 0.0           # all of it repaid within the year
+    assert D.value_inputs(dict(b, debt_end_to_average=1.5), R, INP)[0] < D.value_inputs(b, R, INP)[0] < D.value_inputs(dict(b, debt_end_to_average=0.5), R, INP)[0]

@@ -1,7 +1,11 @@
 """decided.v5.3 (2026-12-30): a capital event since the base year given as the exact sum of amounts printed in its quotes counts, and its parts are kept."""
 from decimal import Decimal
 
+import pytest
+
 import decided_value as D
+import test_audit_v39 as A39
+from test_audit_v39 import M
 from test_decided_value import Q3END
 
 ROW = {"id": "F3", "quote": "Proceeds from disposal of vessels | 247,177,233 | 11,000,000"}
@@ -100,3 +104,24 @@ def test_cash_paid_for_shares_is_one_printed_line():
     texts = {q["id"]: q["quote"] for q in (ROW, SAID)}
     obj = {"since_base_year": {"interim_date": Q3END, **{k: None for k in D.SINCE_KEYS}, "buybacks_paid": {"value": 414577233, "scale": "units", "quotes": [ROW, SAID]}}}
     assert D.read_events(obj, {"fy0": "2025-12-31"}, texts, Q3END, xbrl=True)[1]["dropped"] == ["buybacks_paid"]
+
+
+# ---- what pension and retiree plans owe (v5.6) ----
+
+def test_the_plans_deficit_is_charged_after_tax_and_after_what_is_set_aside():
+    got = {"value": 794.0, "set_aside": 0.0, "end": Q3END}
+    q = D.pension_charge(got, 998.0)
+    assert q["charge"] == pytest.approx(794.0 * (1 - D.tracked.TAX_LEVEL)) and q["owed"] == 794.0
+    assert D.pension_charge(dict(got, value=545.0, set_aside=541.0), 3759.0) is None and D.pension_charge(dict(got, set_aside=900.0), 998.0) is None      # covered, more than covered
+    assert D.pension_charge(got, 80000.0) is None and D.pension_charge(None, 998.0) is None and D.pension_charge(got, None) is None                      # under 1% of the market value
+
+
+def test_a_claim_is_taken_off_after_the_net_cash_was_held_against_the_filed_one():
+    bal = {"cash": 300.0 * M, "st": 0.0, "debt": 20.0 * M, "end": Q3END}
+    plain = A39._b(excess_cash=5 * M)
+    plain = dict(plain, capital=dict(plain["capital"], balance=bal))
+    owed = dict(plain, capital=dict(plain["capital"], pension={"owed": 10 * M, "set_aside": 0.0, "charge": 8 * M, "end": Q3END}, disputed_tax={"charge": 1 * M}))
+    sold = A39._events(disposals_received=400 * M)                                               # more than the interim's balance shows: held to it
+    (a0, r0), (a1, r1) = D.adjust_base(plain, None, 0.0, sold), D.adjust_base(owed, None, 0.0, sold)
+    assert r0["capital_position"]["disposal_held_to_interim"] == r1["capital_position"]["disposal_held_to_interim"] and r1["pension"]["charge"] == 8 * M and "pension" not in r0
+    assert a1["excess_cash"] == pytest.approx(a0["excess_cash"] - 9 * M)

@@ -169,3 +169,18 @@ def test_the_interims_balances_and_what_moved_them_since_the_base_year():
 def test_a_figure_the_interim_does_not_give_is_none():
     a = facts.capital_events(cf(base_rows()), T, FY0, subs())["assets"]
     assert a["plant"] is a["intangibles"] is a["capex"] is a["da"] is a["da_year"] is a["amort_year"] is None and not a["finite"] and a["schedule"]["years"] == [None] * 5
+
+
+# ---- what pension and retiree plans owe (2026-12-30) ----------------------------------------------------------------------------------------
+def _pension(**tags):
+    names = {"total": "PensionAndOtherPostretirementDefinedBenefitPlansLiabilitiesNoncurrent", "pension": "DefinedBenefitPensionPlanLiabilitiesNoncurrent",
+             "retiree": "OtherPostretirementDefinedBenefitPlanLiabilitiesNoncurrent", "insurance": "CashSurrenderValueOfLifeInsurance", "securities": "MarketableSecuritiesNoncurrent"}
+    row = lambda end, v: {"val": v, "end": end, "filed": end, "accn": end, "form": "10-Q"}      # noqa: E731
+    return facts.pension_owed({"facts": {"us-gaap": {names[k]: {"units": {"USD": [row(e, v) for e, v in r.items()]}} for k, r in tags.items()}}}, datetime(2026, 12, 30, tzinfo=timezone.utc))
+
+
+def test_the_plans_deficit_is_the_newest_balance_total_or_parts():
+    assert _pension(pension={"2025-12-31": 75, "2026-09-30": 484}, retiree={"2025-12-31": 300, "2026-09-30": 310}) == {"value": 794.0, "set_aside": 0, "end": "2026-09-30"}
+    assert _pension(total={"2026-09-30": 554}, pension={"2026-09-30": 129}, retiree={"2026-09-30": 10})["value"] == 554.0          # the total holds the parts
+    assert _pension(total={"2026-09-30": 545}, insurance={"2026-09-30": 306}, securities={"2026-09-30": 235})["set_aside"] == 541.0
+    assert _pension(total={"2024-12-31": 545}) is None and _pension(total={"2026-09-30": 0}) is None and _pension(insurance={"2026-09-30": 306}) is None      # old, nothing owed, no plan

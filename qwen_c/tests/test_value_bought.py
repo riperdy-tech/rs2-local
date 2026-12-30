@@ -234,3 +234,14 @@ def test_most_of_the_revenue_gone_from_unchanged_balances_is_a_sale_after_them()
     e = dict(events(sold=60.0), growth_from_deals=[-0.8, 0.0])                                   # one amount, from a sentence or a row: not known which
     assert bought.apply(a, e, 0.0)["sold_after"]["kept"] == pytest.approx(0.2)
     assert bought.apply(own(), dict(e, growth_from_deals=[-0.3, 0.0]), 0.0) is None
+    for known in ({"source": "xbrl"}, {"source": "read", "quotes": [{"id": "a", "quote": "Proceeds from the sale | 60 | 0"}]}):                # the statement holds it: so do its balances
+        assert bought.apply(own(), dict(e, figures=dict(e["figures"], disposals_received={"amount": 60.0, **known})), 0.0) is None
+
+
+# ---- the debt the forecast starts from (v41) -----------------------------------------------------------------------------------------------
+def test_the_year_end_debt_over_the_average_the_interest_was_paid_on():
+    owed = lambda *x: decided(debt_noncurrent=series(list(x)))["debt_end_to_average"]      # noqa: E731       1 more is due within the year
+    assert decided()["debt_end_to_average"] == 1.0 and owed(19, 19, 19, 19, 39) == pytest.approx(40 / 30) and owed(19, 19, 19, 39, 19) == pytest.approx(20 / 30)
+    assert "opening_debt_is_the_year_end_debt:1.33_of_the_average" in decided(debt_noncurrent=series([19, 19, 19, 19, 39]))["stamps"]
+    assert not [s for s in decided(debt_noncurrent=series([19, 19, 19, 19, 20]))["stamps"] if s.startswith("opening_debt")]
+    assert "debt_end_to_average" not in base()                                                   # the older methods stay as they were
