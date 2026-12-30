@@ -31,7 +31,7 @@ import decided_value as D  # noqa: E402
 from qwen_c import contract, runner, tasks  # noqa: E402
 from qwen_c.value import checks, coe, desk, distributions, facts, forecast_fin, inputs, menu, ranges, run as vrun, task as vtask  # noqa: E402
 
-DECIDED_VERSION = "decided.fin.v8.6 2026-12-29 preferred stock from the statement of equity"   # v8.6 (2026-12-29): ix_figures.fill_preferred. v8.5: inputs v35, own_holders_shares, as decided.v4.9. v8.4: coe v8, as decided.v4.8; with_new_shares. v8.3: a convertible note counts once, as decided.v4.7. v8.2: ranges v2, as decided.v4.6. v8.1: as decided.v4.1.1. v8: the points for the countries, as decided.v4.1. v7: the market premium of two methods (coe v6), low and high from what happened to similar companies (ranges.py), as decided.v4.0. v6 (operator 2026-12-23) mid-year cash and the insurers' minimum beta, as decided.v3.10   # v5 the value at the rate lower and higher by the beta's error (rate_band), as the operating route: whether a verdict rests on the rate was never known here   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
+DECIDED_VERSION = "decided.fin.v8.7 2026-12-31 the price of a filed share"   # v8.7 (2026-12-31): shares given or bought back are counted at the price of a filed share, and the dividend beside them is a filed share's (decided_value.filed_price). v8.6 (2026-12-29): ix_figures.fill_preferred. v8.5: inputs v35, own_holders_shares, as decided.v4.9. v8.4: coe v8, as decided.v4.8; with_new_shares. v8.3: a convertible note counts once, as decided.v4.7. v8.2: ranges v2, as decided.v4.6. v8.1: as decided.v4.1.1. v8: the points for the countries, as decided.v4.1. v7: the market premium of two methods (coe v6), low and high from what happened to similar companies (ranges.py), as decided.v4.0. v6 (operator 2026-12-23) mid-year cash and the insurers' minimum beta, as decided.v3.10   # v5 the value at the rate lower and higher by the beta's error (rate_band), as the operating route: whether a verdict rests on the rate was never known here   # v4 the share count is the year end's and then the newest interim's, and what buying back and issuing shares since cost leaves the value (current_shares), as the operating route has had since v3.7   # v3 dividends paid since the base year leave the value, as decided.v3.9 (D.capital_position)   # v2 FB1: a yearly return above 1 is accepted up to the highest filed in the last three years (a lender rebuilding its book: 4 of 4 runs refused at 1.08-1.12, then cut to 0.98-0.99 to pass); the long-run return stays inside (0, 1)
 METHOD = D.METHOD                          # "decided.v1": the report reads both families' results by this name; the route is `financial`
 ROUTE = "financial"
 FAMILIES = vrun.FINANCIAL
@@ -379,13 +379,14 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     paid = div["per_share"] * market_cap / price if div and market_cap and price else 0.0
     T_ = runner._parse_t(packet["decision_time_utc"])
     year, _ = distributions.paid_since(packet["ticker"], str((T_ - timedelta(days=365)).date()), T_, online=online)
-    now = current_shares(f, b, D.code_capital_events(cik, runner._parse_t(packet["decision_time_utc"]), b["fy0"], root), price)
+    a_share = D.filed_price(packet["ticker"], price, market_cap, b["shares"], online=online)
+    now = current_shares(f, b, D.code_capital_events(cik, runner._parse_t(packet["decision_time_utc"]), b["fy0"], root), a_share)
     conv = D.convertible_terms(f, b)
     if conv and now["from"] == "at_the_interim":
         conv["in_count"] = now["convertibles"]
     b = dict(b, excess_cash=b["excess_cash"] - paid - now["cost"], shares=now["shares"], **({"convertibles": conv} if conv else {}),
              range_key=range_key(f, b), capital={"market_cap": market_cap, "price": price, "dividends": div, "dividends_absent": why_div, "taken_off": paid, "shares": now,
-                                                       "dividends_year": year["per_share"] if year else None})
+                                                       "dividends_year": year["per_share"] * (a_share / price if price else 1.0) if year else None})
     result.update(family=family, base=b, bar=bar, cost_of_equity=r, coe=prov, facts_provenance=f.get("_provenance"),
                   stamps=b["stamps"] + prov.get("stamps", []) + list(checks.FIN_STAMPS))     # capital_constraint_not_modeled: as the menu route
     old_value, old_how = old_defaults(b, bar, r)                       # code only: before any call
@@ -422,7 +423,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
                 problems = numeric_problems(obj, r, rec) + D.quote_problems(verified)
             if not problems:
                 try:
-                    issued = with_new_shares(b, r, obj["inputs"], price)
+                    issued = with_new_shares(b, r, obj["inputs"], a_share)
                     vals, problems, base_v = values(issued[0], r, obj["inputs"], obj["ranges"])
                 except AssertionError as e:                               # an engine defect is recorded, never a crash
                     att.update(outcome="engine_defect", problems=[str(e)])
@@ -449,7 +450,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     flags += D.converted_flag(b, base_v)
     if new_shares:
         flags.append(f"growth_paid_in_new_shares: {sum(new_shares['new_equity']):,.0f} of equity beyond what the company earns, dividends of those years with it; {new_shares['new_shares']:,.0f} new shares at "
-                     f"{price:.2f} join the {b['shares']:,.0f}" + (f", which already hold {new_shares['in_the_count'] / price:,.0f} issued for no cash" if new_shares["in_the_count"] else ""))
+                     f"{a_share:.2f} join the {b['shares']:,.0f}" + (f", which already hold {new_shares['in_the_count'] / a_share:,.0f} issued for no cash" if new_shares["in_the_count"] else ""))
     if why_div:
         flags.append(f"dividends_since_base_year_not_read: {why_div}")
     dec = {"route": ROUTE, "situation": obj["situation"], "inputs": inp, "ranges": rng, "risks": obj["biggest_risks"], "confidence": obj["confidence"],
@@ -464,7 +465,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
     if new_shares:
         dec["new_shares"] = new_shares
     dec["distribution"] = base_v["distribution"]
-    dec["rate_band"] = D.rate_band(b, r, inp, rng, prov["half_width"], lambda x, rr, i, g: values(with_new_shares(x, rr, i, price)[0], rr, i, g))
+    dec["rate_band"] = D.rate_band(b, r, inp, rng, prov["half_width"], lambda x, rr, i, g: values(with_new_shares(x, rr, i, a_share)[0], rr, i, g))
     if news:
         dec["news"] = D.news_record(news, texts, verified, news_out)
         if dec["news"]["cited"]:

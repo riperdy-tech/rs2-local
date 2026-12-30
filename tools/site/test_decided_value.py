@@ -769,6 +769,14 @@ def test_both_adjustments_together_add_up_on_the_one_copy(tmp_path, monkeypatch)
     assert res["values"]["base"] == pytest.approx(D.value_inputs(hb, C.R, reply()["inputs"])[0], rel=1e-12)
 
 
+def test_the_run_measures_the_side_items_against_the_price_of_a_filed_share(tmp_path, monkeypatch):
+    seen, real = [], D.nonop_profile
+    monkeypatch.setattr(D, "filed_price", lambda t, price, mc, shares, online: seen.append((price, mc, shares)) or 2.0)
+    monkeypatch.setattr(D, "nonop_profile", lambda b, bar, r, price, now=None: seen.append(price) or real(b, bar, r, price, now))
+    res, b, _, _ = adj_run(tmp_path, monkeypatch, {"non_operating_recurring": MEDIAN}, nonop=HIGH_LIKE)
+    assert seen[0][1:] == (180e6, b["shares"]) and seen[1] == 2.0 and res["decided"]["adjustments"]["non_operating"]["profile"]["price"] == 2.0
+
+
 def test_null_adjustments_leave_the_base_and_the_values_exactly_as_they_were(tmp_path, monkeypatch):
     res, b, bar, sent = adj_run(tmp_path, monkeypatch, {})
     a = res["decided"]["adjustments"]

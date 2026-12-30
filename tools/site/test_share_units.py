@@ -30,6 +30,22 @@ def test_a_split_since_the_filing_moves_the_values_and_is_said():
     assert same["value_base"] == 50.0 and same["share_unit_note"] is None
 
 
+def test_a_value_per_filed_share_is_set_beside_the_price_of_a_filed_share(monkeypatch):
+    """An ADS of 25 shares at $50: an item worth $0.40 a share is a fifth of the $2 a share costs, not 1% of $50 (2026-12-31)."""
+    import decided_value as D
+    asked, splits = [], []
+    monkeypatch.setattr(D.distributions, "split_units", lambda t, online: (asked.append(t) or splits, None))
+    price = lambda quoted, filed=1000.0: D.filed_price("AAA", 50.0, 50.0 * quoted, filed, online=False)      # noqa: E731
+    assert price(40.0) == pytest.approx(2.0) and price(2000.0) == pytest.approx(100.0) and price(1440.0) == 50.0      # 25 shares an ADS; two ADSs a share; 44% more shares and no split on record
+    splits.append(1.5), asked.clear()
+    assert price(1440.0) == pytest.approx(75.0) and asked == ["AAA"]                   # a 3 for 2 split since the filing
+    asked.clear()
+    assert price(1060.0) == 50.0 and asked == []                                       # dilution alone: the quoted price, and the record of splits is not asked
+    assert D.filed_price("AAA", None, 1.0, 1.0, online=False) is None and D.filed_price("AAA", 50.0, None, 1.0, online=False) == 50.0
+    monkeypatch.setattr(D.distributions, "split_units", lambda t, online: (None, "no record"))
+    assert price(1440.0) == 50.0
+
+
 def test_an_equity_value_of_zero_is_a_value():
     row = {"equity_value": 0.0, "filed_shares": 100.0, "value_per_filed_share": {"bear": 0.0, "base": 0.0, "bull": 0.0}}
     qwen_site.quote_units({"AAA": (row, {})}, {"AAA": {"price": 20.0, "marketCap": 20.0 * 100}})
