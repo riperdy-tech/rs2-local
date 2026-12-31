@@ -189,13 +189,37 @@ def _fetch(url):
     return status, data
 
 
+_INDEX = {}      # receipts file -> [its change time, the bytes read, its lines, {url: the last line of it}]
+
+
+def _index(root):
+    """{url: its last receipt's line}. The file only grows and one valuation asks for some thirty addresses, so it is read once a process and then only what was added
+    (2026-12-31: 34 MB read whole for each address was half the time of a valuation). A file that shrank or changed without growing is read again."""
+    p = root / RECEIPTS
+    if not p.exists():
+        return {}
+    st, seen = p.stat(), _INDEX.get(p)
+    if seen is None or st.st_size < seen[1] or (st.st_size == seen[1] and st.st_mtime_ns != seen[0]):
+        seen = [0, 0, 0, {}]
+    if st.st_size > seen[1]:
+        with open(p, "rb") as fh:
+            fh.seek(seen[1])
+            added = fh.read(st.st_size - seen[1])
+        n, last = seen[2], dict(seen[3])
+        for n, line in enumerate(added.splitlines(), seen[2] + 1):
+            if line.strip():
+                try:
+                    last[json.loads(line).get("url")] = line
+                except json.JSONDecodeError:
+                    raise StoreCorrupt(f"{p} line {n} is not a receipt (a torn append?)") from None
+        _INDEX[p] = [st.st_mtime_ns, st.st_size, n, last]
+    return _INDEX[p][3] if p in _INDEX else {}
+
+
 def latest_receipt(url, *, root=None):
     """The last receipt of `url` in the store, or None."""
-    hit = None
-    for r in _receipts(_root(root)):
-        if r.get("url") == url:
-            hit = r
-    return hit
+    line = _index(_root(root)).get(url)
+    return None if line is None else json.loads(line)
 
 
 def get(url, *, online, root=None):

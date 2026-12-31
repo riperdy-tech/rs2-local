@@ -195,3 +195,21 @@ def test_two_processes_never_write_over_each_others_receipts(tmp_path):
     assert [p.wait(timeout=120) for p in procs] == [0, 0, 0]
     rows = sec_store._receipts(tmp_path)
     assert len(rows) == 180 and len({r["sha256"] for r in rows}) == 180
+
+
+def test_the_index_of_receipts_follows_a_growing_file_and_reads_a_changed_one_again(tmp_path):
+    """2026-12-31: each address read 34 MB of receipts whole. The last receipt of an address is now kept and only what was added is read."""
+    p = tmp_path / sec_store.RECEIPTS
+    line = lambda url, sha: json.dumps({"url": url, "sha256": sha}) + "\n"                                                    # noqa: E731
+    p.write_text(line("a", "1") + line("b", "2"), encoding="utf-8")
+    assert sec_store.latest_receipt("a", root=tmp_path)["sha256"] == "1" and sec_store.latest_receipt("c", root=tmp_path) is None
+    with open(p, "a", encoding="utf-8") as fh:
+        fh.write(line("a", "3") + line("c", "4"))
+    assert [sec_store.latest_receipt(u, root=tmp_path)["sha256"] for u in "abc"] == ["3", "2", "4"]
+    p.write_text(line("a", "9"), encoding="utf-8")                                                                             # shorter: another file
+    assert sec_store.latest_receipt("a", root=tmp_path)["sha256"] == "9" and sec_store.latest_receipt("b", root=tmp_path) is None
+    with open(p, "a", encoding="utf-8") as fh:
+        fh.write('{"url": "d", "sh')
+    for _ in range(2):                                                                                                         # told each time, never half kept
+        with pytest.raises(sec_store.StoreCorrupt, match="line 2 "):
+            sec_store.latest_receipt("a", root=tmp_path)

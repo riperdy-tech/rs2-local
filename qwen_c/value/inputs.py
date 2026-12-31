@@ -412,7 +412,7 @@ def interest_substitute(f, e0):
 
 INTEREST_SAME = 0.005      # two filed figures are one and the same within this share
 INTEREST_PART = 2.0        # cash interest paid above this many times the filed line and the interest on cash together: the line is a part of the interest, not net
-INTEREST_INSIDE = 0.25     # interest filed as operating income is inside operating income where what else stands between that and pretax income is at most this share of it
+INTEREST_INSIDE = 0.25     # interest filed as operating income is inside operating income where what else stands between that and pretax income is at most this share of it and of the bill interest on cash
 INTEREST_NET_SHARE = 0.5   # cash interest paid above the filed line by this share of the bill interest on cash or more: the line is net of interest income
 
 
@@ -884,7 +884,7 @@ def base(f, *, market_cap, bill_rate, tau_override=None, interest_override=None,
         if apart or free:
             k0_int, concept, apart, rate_on, as_filed = interest_basis(f, e0, oi[e0] - pt[e0], k0_int, i_pre if free else 0.0, tagged=e0 in ie, derived=apart)
         earned = _by_end(f, "interest_income_operating").get(e0)           # 2026-12-31: a payment company earns interest on its customers' money as revenue. What code imputes on that cash
-        if free and not apart and not as_filed and earned is not None and i_pre > 0 and earned >= INTEREST_NET_SHARE * i_pre and abs(oi[e0] - pt[e0] - k0_int) <= INTEREST_INSIDE * earned:
+        if free and not apart and not as_filed and earned is not None and i_pre > 0 and earned >= INTEREST_NET_SHARE * i_pre and abs(oi[e0] - pt[e0] - k0_int) <= INTEREST_INSIDE * min(earned, i_pre):
             apart = True                                                   # then stood among the "other" items as a cost of the same size; the read took it out there, and code a second time with the cash
             stamps.append("interest_on_cash_inside_operating_income")
         if concept:
