@@ -1167,7 +1167,24 @@ def test_a_wait_with_both_arms_low_ends_on_the_fallback_arm_once_its_allowance_i
     monkeypatch.setattr(G.time, "sleep", lambda s: (naps.append(s), left.update(sonnet=0.5)))      # the fallback's allowance resets during the wait
     try:
         m = G.wait_for_quota("gemini")
-        assert G.ARM == "sonnet" and len(naps) == 1 and all(v[0] == 0.5 for v in m.values())
+        assert G.ARM == "sonnet" and sum(naps) == 1800 and all(v[0] == 0.5 for v in m.values())
+    finally:
+        G.set_arm("gemini")
+
+
+def test_a_worker_waiting_for_its_allowance_stands_aside_when_asked(monkeypatch):
+    """2026-12-31: a worker at the week's floor would have waited three days, and with it every change of the engine that needs the workers out."""
+    hold, naps = [False], []
+    monkeypatch.setattr(G, "meter", lambda: {k: (0.0, None) for k in G.FLOORS})
+    monkeypatch.setattr(G, "log", lambda msg: None)
+    monkeypatch.setattr(G, "formation_hold", lambda: hold[0])
+    monkeypatch.setattr(G.time, "sleep", lambda s: (naps.append(s), hold.__setitem__(0, len(naps) == 3)))
+    try:
+        assert G.wait_for_quota("gemini") == {} and naps == [60, 60, 60]
+        left = iter([0.0, 0.5])                                                                             # within a name it waits on: the name is finished first
+        monkeypatch.setattr(G, "meter", lambda: dict.fromkeys(G.FLOORS, (next(left), None)))
+        monkeypatch.setattr(G, "formation_hold", lambda: True)
+        assert G.wait_for_quota() and sum(naps[3:]) == 1800
     finally:
         G.set_arm("gemini")
 

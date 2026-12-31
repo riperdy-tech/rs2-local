@@ -349,9 +349,12 @@ def meter_failed(arm, error, now=None, notify=None):
 def wait_for_quota(home=None, do_publish=False):
     """Returns the meter once the current arm's allowances are at or above their floors; sleeps to the reset (an hour at most) otherwise.
     With `home`, the arm is chosen again before every reading: both arms low used to wait on the home arm's reset alone, so the worker sat
-    out Gemini's weekly reset (days) after Sonnet's five-hour allowance had come back (2026-11-20)."""
+    out Gemini's weekly reset (days) after Sonnet's five-hour allowance had come back (2026-11-20). With `home` no name is in hand, and a worker asked to stand
+    aside returns {} within a minute: one that waited three days for the week's reset held up every change of the engine (2026-12-31)."""
     while True:
         if home is not None:
+            if formation_hold():
+                return {}
             choose_arm(home)
             if handed_over(home):               # never sit out an allowance the next arm does not need
                 return {}
@@ -371,7 +374,10 @@ def wait_for_quota(home=None, do_publish=False):
         log(f"quota: {k} has {left:.1%} left (floor {FLOORS[k]:.0%}), resets {reset}; waiting")
         if do_publish:
             publish_when_due(at_once=True)
-        time.sleep(min(max(secs, 120), 3600))
+        for _ in range(int(min(max(secs, 120), 3600) // 60)):
+            if home is not None and formation_hold():
+                break
+            time.sleep(60)
 
 
 def _ask_gemini(text, timeout):
@@ -1909,6 +1915,9 @@ def work(max_names, do_publish):
             choose_arm(home)
             maybe_check_filings()
             before = {} if NO_CALLS else wait_for_quota(home, do_publish)   # before the name is claimed: a claim held through a long quota wait is taken over by another arm, and the name was then read twice (2026-11-18)
+            if formation_hold():                    # asked while it waited for its allowance
+                log("standing aside for the formation read")
+                break
             if handed_over(home):
                 log(f"the everyday work goes to {daily_arm()} from today")
                 break
