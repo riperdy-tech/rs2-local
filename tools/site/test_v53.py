@@ -262,5 +262,5 @@ def test_the_worker_publishes_in_batches(tmp_path, monkeypatch):
     assert due.exists()                                                          # a failed one stays due
     monkeypatch.setattr(G, "publish", publish)
     (tmp_path / "publish_hold.txt").write_text("2999-01-01T00:00:00Z", encoding="utf-8")
-    G.publish_when_due()
-    assert due.exists()                                                          # and one on hold
+    G.publish_when_due(), G.publish_when_due(at_once=True)
+    assert due.exists() and len(sent) == 4                                       # and one on hold, for which nothing is built

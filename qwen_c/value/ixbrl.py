@@ -96,8 +96,15 @@ def number(text, fmt):
 
 def _shown_negative(html, start):
     """Whether the cell holding the tag at `start` prints it in parentheses or after a minus sign (the text before the tag in its cell)."""
-    pre = _TAGS.sub("", html[max(html.rfind("<td", 0, start), 0):start]).replace("&#160;", " ").replace(chr(0xA0), " ").strip()
-    return pre.endswith(("(", "-", chr(0x2212), chr(0x2013)))
+    back = 1024
+    while True:                                   # only the last character counts, so it looks back no further than it has to: a filing without "<td" was read from its start for every figure
+        a = max(0, start - back)
+        cell = html.rfind("<td", a, start)
+        lo = cell if cell >= 0 else a if a == 0 else html.find("<", a, start)      # never from the middle of a tag
+        pre = _TAGS.sub("", html[lo:start]).replace("&#160;", " ").replace(chr(0xA0), " ").strip() if lo >= 0 else ""
+        if pre or cell >= 0 or a == 0:
+            return pre.endswith(("(", "-", chr(0x2212), chr(0x2013)))
+        back *= 8
 
 
 def parse(html):

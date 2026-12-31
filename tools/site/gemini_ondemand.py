@@ -1434,11 +1434,12 @@ PUBLISH_GAP = timedelta(minutes=30)
 def publish_when_due(at_once=False, again=False):
     """The worker's publish: what is marked due (SITE/publish_due), at most every PUBLISH_GAP. The site's host builds 100 updates a day; on 2026-12-30 one after every stock made 178, and
     those over the limit were refused, the day's prices among them. What is still due goes with the next stock or the next pass of the task (15 minutes). `at_once`: a stock the operator
-    asked for, or before a long wait. `again`: see publish()."""
+    asked for, or before a long wait. `again`: see publish(). While updates are on hold nothing is built either: with a hold on, every worker built the whole list after every stock, one
+    after the other, and that took longer than the stocks (2026-12-31)."""
     due, sent = SITE / "publish_due", SITE / "published_at"
     if again:
         due.touch()
-    nothing_to_send = lambda: not due.exists() or (not at_once and sent.exists() and time.time() - sent.stat().st_mtime < PUBLISH_GAP.total_seconds())      # noqa: E731
+    nothing_to_send = lambda: not due.exists() or on_hold() or (not at_once and sent.exists() and time.time() - sent.stat().st_mtime < PUBLISH_GAP.total_seconds())      # noqa: E731
     if nothing_to_send():
         return
     try:

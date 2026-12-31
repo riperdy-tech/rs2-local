@@ -96,6 +96,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import date, datetime, time, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -232,7 +233,16 @@ def _accepted_earliest(value):
 def effective_at(accepted_utc, calendar=None):
     """The open of the first full NYSE session after the acceptance's Eastern date; at or after 17:30 ET one more session. A policy proxy
     for public dissemination, never an observed first-public time."""
-    calendar = calendar or _calendar()
+    return _effective_at(accepted_utc) if calendar is None else _effective(accepted_utc, calendar)
+
+
+@lru_cache(maxsize=100_000)
+def _effective_at(accepted_utc):
+    """On the calendar of today: one valuation asks this of the same thousand filings some forty times."""
+    return _effective(accepted_utc, _calendar())
+
+
+def _effective(accepted_utc, calendar):
     loc = accepted_utc.astimezone(EASTERN)
     target = pd.Timestamp(loc.date() + timedelta(days=1))
     if target < calendar.first_session:          # 3N 2026-10-29: a pre-2005 filing (funds); effective by the calendar's first open, before any T
