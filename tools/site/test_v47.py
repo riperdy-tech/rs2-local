@@ -50,6 +50,22 @@ def test_a_line_tagged_gross_with_nothing_beside_it_is_net():
     assert "cash_apart" not in _base()["nonop"]                                                                            # 1 of interest in a gap of 3: a gross line and other items
 
 
+def test_interest_earned_as_revenue_on_customers_money_is_no_other_item():
+    """A payment company: nothing but 1 of interest between operating and pretax income; the interest its cash earns is revenue. The amount code imputes on the cash stood among the
+    "other" items as a cost: the read set it to nothing, and code took it out again with the customers' money (2026-12-31)."""
+    flat = {"pretax_income": _s(8.9, 9.9, 10.9, 11.9, 12.9), "operating_income": _s(10, 11, 12, 13, 14)}
+    earns = lambda x: _base(interest_income_operating=_s(x, x, x, x, x, tag="InterestIncomeOperating"), **flat)      # noqa: E731
+    before, b = _base(**flat), earns(0.5)
+    assert before["nonop"]["k_other0"] == pytest.approx(0.1 * M + BILL_INTEREST) and "cash_apart" not in before["nonop"]
+    assert b["nonop"]["k_other0"] == pytest.approx(0.1 * M) and b["nonop"]["cash_apart"] == pytest.approx(BILL_INTEREST) and "interest_on_cash_inside_operating_income" in b["stamps"]
+    assert (b["k0"], b["x0"], b["excess_cash"]) == pytest.approx((before["k0"], before["x0"], before["excess_cash"]))                       # whose it is, not how much
+    customers = {"amount": b["excess_cash"], "what": "customers' money", "quotes": []}
+    a, _ = D.adjust_base(b, customers, b["nonop"]["k_other0"])
+    assert a["k0"] == pytest.approx(b["k0_interest"] + b["k0_nci"])                                                                         # the interest is left, once
+    assert "cash_apart" not in earns(0.05)["nonop"]                                                                                           # a small part of what the cash would earn
+    assert "cash_apart" not in _base(interest_income_operating=_s(0.5, 0.5, 0.5, 0.5, 0.5, tag="InterestIncomeOperating"))["nonop"]          # 2 of other items beside it: not told apart
+
+
 def test_a_stored_forecast_stands_where_only_the_split_of_the_charges_changed():
     seen = lambda **k: D.seen_by_read({"R0": 1.0, "k0": 3.0, "k0_interest": 2.0, "nonop": {"history": {"a": 1.0}}, **k})      # noqa: E731
     calm, flagged = {"flagged": False, "years": 5}, {"flagged": True, "years": 5}
