@@ -224,15 +224,15 @@ def recompute(d, v):
     after = (v["kd_to"] * (1 - d["tau_long"]) * debt[n] * (1 + d["g_T"] / 2) - d["g_T"] * debt[n]) / (r - d["g_T"]) / (1 + r) ** n
     pv = sum((f + x) / (1 + r) ** t for t, (f, x) in enumerate(zip(v["flows_all"], lenders), 1)) + v["tv_pv"] + after + v["shield_after_n_pv"]
     out = ((pv - sum(x / (1 + r) ** t for t, x in enumerate(lenders, 1)) - after) * v["rollforward_factor"] + d["excess_cash"]) / d["shares"]
-    ok = lambda a, c: abs(a - c) <= 1e-9 * max(1.0, abs(a), abs(c))                                       # noqa: E731
+    ok = lambda a, c, size=0.0: abs(a - c) <= max(1e-9 * max(1.0, abs(a), abs(c)), 1e-12 * size)         # noqa: E731  size: sales; a flow near 0 is billions less billions
     for t in range(1, 6):                                                                                 # the unlevered flow of each of the first five years from the inputs
         a, da, cx = v["amort_path"][t - 1], v["da_path"][t - 1], d["capex"][t - 1]
         wc = d["w"] * (R0[t] - R0[t - 1] - (d.get("bought_revenue") or [0.0] * 5)[t - 1])
         u = (d["op_margin"][t - 1] * R0[t] - d["other"] - d["nci"] * R0[t]) * (1 - tau_t(t)) + a - d.get("amort_no_saving", 0.0) * tau_t(t) * (a + v["amort_flat_path"][t - 1]) - (cx - da) - wc - (d["p_ratio"] - d["rou_ratio"]) * R0[t]
-        if not ok(u, v["flows_all"][t - 1] + lenders[t - 1]):
+        if not ok(u, v["flows_all"][t - 1] + lenders[t - 1], R0[t]):
             raise AssertionError(f"V1: the year-{t} flow before debt {v['flows_all'][t - 1] + lenders[t - 1]} != {u} recomputed")
         want = max(0.0, debt[t - 1] + d["delta"] * (cx - da + wc + (max(0.0, da - cx) if d.get("real_estate") else 0.0)))
-        if not ok(want, debt[t]):
+        if not ok(want, debt[t], R0[t]):
             raise AssertionError(f"V1: the year-{t} debt {debt[t]} != {want} recomputed")
     if min(debt) < 0 or not ok(out, v["value_per_share"]):
         raise AssertionError(f"V1: value per share {v['value_per_share']} != {out} recomputed, or a debt under 0")

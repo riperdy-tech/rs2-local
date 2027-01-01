@@ -169,3 +169,19 @@ def test_a_short_or_thin_tax_record_a_tax_law_of_its_own_and_a_rate_outside_the_
     assert T.tax_long(0.10, *rates(0.1, 0.1, 0.1, pre=1.0), "2025-12-31")[1]["weight"] == 0.15      # a pretax margin of 1%: its rates say nothing
     assert T.tax_long(0.02, *rates(0.0, 0.3, 0.1), "2025-12-31", own_law=True)[0] == 0.02
     assert T.tax_long(0.70, *rates(0.7, 0.3, 0.1), "2025-12-31")[0] == 0.70
+
+
+def test_a_flow_of_nearly_nothing_in_dollars_is_no_engine_defect():
+    """2027-01-02: billions less billions leave a flow of about 0, and the rounding of sales is more than a billionth of that flow."""
+    def big(m):
+        x = d(interest0=0.0, delta=0.0, op_margin=[m] + [0.15] * 4)
+        return dict(x, **{k: [1e9 * y for y in x[k]] for k in ("revenue", "capex", "amort_schedule")}, shares=1e9, excess_cash=5e9)
+    first = lambda m: T.value(big(m))["flows_all"][0]                                                                  # noqa: E731
+    lo, hi = -0.5, 0.5
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if first(mid) < 0 else (lo, mid)
+    assert abs(first(lo)) < 1e-3
+    for k in range(40):
+        x = big(lo + k * 1e-16)
+        T.recompute(x, T.value(x))
