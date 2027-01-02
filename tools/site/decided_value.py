@@ -1066,6 +1066,11 @@ def pension_charge(got, mc):
     return {"owed": got["value"], "set_aside": got["set_aside"], "charge": owed * (1 - tracked.TAX_LEVEL), "end": got["end"]} if mc and mc > 0 and owed >= PENSION_LEAST * mc else None
 
 
+def regulated_utility(f, b, family):
+    """Whether the company's debt is renewed at what utilities under rate regulation pay (tracked.SPREAD_LATER_REGULATED)."""
+    return family == "operating" and str(f.get("_sic") or "").strip() in map(str, tracked.REGULATED_SIC) and (b.get("op_margin0") or 0.0) >= tracked.REGULATED_MARGIN
+
+
 PENSION_LEAST = 0.01
 OWNERS_GROWTH, OWNERS_DOMINANT = 0.025, 0.25
 
@@ -1650,7 +1655,7 @@ def desk_value(b, r, inp):
     d = {"revenue": rev, "op_margin": [float(m) for m in inp["op_margin"]], "op_margin_long": float(inp["long_run_op_margin"]),
          "capex": [float(inp["capex_to_revenue"]) * R for R in rev[1:]], "d_ratio": max(0.0, b["d_ratio"]), "ppe": b.get("ppe"), "short_lived": b.get("short_lived"), "w": b["w"], "p_ratio": b["p_ratio"], "rou_ratio": b["rou_ratio"],
          "amort_schedule": b["amort_schedule"], "amort_thereafter": b["amort_thereafter"], "amort_no_saving": b.get("amort_no_saving", 0.0), "bought_revenue": bought_revenue(b, rev), "other": b["k0"] - interest - nci, "nci": nci / b["R0"], "interest0": interest * b.get("debt_end_to_average", 1.0),
-         "kd": b["kd"], "delta": b["delta"], "tau": b["tau"], "tau_long": b.get("tau_long", b["tau"]), "rf": cap.get("rf"), "country_debt": cap.get("country_debt", 0.0), "em_borrower": cap.get("em_borrower", False), "treasury_sold": cap.get("treasury_sold"), "baa": cap.get("baa"),
+         "kd": b["kd"], "delta": b["delta"], "tau": b["tau"], "tau_long": b.get("tau_long", b["tau"]), "rf": cap.get("rf"), "country_debt": cap.get("country_debt", 0.0), "em_borrower": cap.get("em_borrower", False), "regulated": cap.get("regulated", False), "treasury_sold": cap.get("treasury_sold"), "baa": cap.get("baa"),
          "r": float(r), "g_T": float(inp["terminal_growth"]), "F": int(inp["fade_years"]),
          "ronic0": ron if inputs.E0_DEFERRED in b["stamps"] else b["ronic0"],      # no base-year return to start from: the read's long-run return throughout
          "ronic_T": ron, "shares": b["shares"], "excess_cash": b["excess_cash"], "stub_days": b["stub_days"], "real_estate": bool(b.get("real_estate")), "mid_year": bool(b.get("mid_year"))}
@@ -1852,6 +1857,7 @@ def value(packet_path, cik, sector, market_cap, *, family, analysis=None, seed=r
                          "dividends_absent": why_div, "balance": (code_ev or {}).get("balance"),
                          "treasury_sold": rs2_data.bill_rate_mean(str(date.fromisoformat(b["fy0"]) - timedelta(days=1826)), b["fy0"], "DGS10")[0] if family != "financial" else None,
                          "baa": rs2_data.bill_rate_mean(str(T_.date() - timedelta(days=91)), str(T_.date()), "BAA10Y")[0] if family != "financial" else None,
+                         "regulated": regulated_utility(f, b, family),
                          "disputed_tax": disputed_tax_charge((code_ev or {}).get("disputed_tax")) if family != "financial" else None,     # book equity is net of it already
                          "pension": pension_charge((code_ev or {}).get("pension"), market_cap) if family != "financial" else None,
                          "insurers": insurers_cash((code_ev or {}).get("insurers"), b["excess_cash"], market_cap) if family != "financial" else None})

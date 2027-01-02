@@ -23,7 +23,7 @@ import math
 
 from qwen_c.value import desk
 
-VERSION = "m3q.tracked.v6"     # v6 2026-12-30 plant of a business bought since the base year (bought_path), no working capital on the revenue it brought, no tax saving on amortization that has none. v5 2026-12-29 assets that run off within a short life, and amortization without a schedule, are written off no further than their balance. v4 2026-12-29 a filed rate outside OWN_RATE says nothing about what the market will ask. v3 2026-12-28 the refinanced spread as companies later paid it: part own spread, part coverage, part size. v2 2026-12-26 short_lived: software and contract costs written off over five years. v1 2026-12-24
+VERSION = "m3q.tracked.v7"     # v7 2027-01-02 regulated utilities refinance at a spread of their own. v6 2026-12-30 plant of a business bought since the base year (bought_path), no working capital on the revenue it brought, no tax saving on amortization that has none. v5 2026-12-29 assets that run off within a short life, and amortization without a schedule, are written off no further than their balance. v4 2026-12-29 a filed rate outside OWN_RATE says nothing about what the market will ask. v3 2026-12-28 the refinanced spread as companies later paid it: part own spread, part coverage, part size. v2 2026-12-26 short_lived: software and contract costs written off over five years. v1 2026-12-24
 DeskRefusal = desk.DeskRefusal
 REFI_YEARS = 10                # how long until the whole debt has been refinanced
 TAX_YEARS = 5
@@ -37,6 +37,10 @@ SPREAD_AT = ((1.5, .0509), (2.25, .0321), (2.75, .0275), (3.25, .0184), (3.75, .
 # strong ones (0.4 against 1.7). Steps for coverage under 1.5 add nothing: those who lasted paid no more
 SPREAD_LATER = (.0176, .260, .372, -.0025)
 SPREAD_LATER_RE = (.0091, .449, .293, 0.0)       # real estate (609 pairs, 55 companies), coverage before depreciation as here: its own spread lasts longer
+# Utilities under rate regulation (1,439 pairs, 83 companies; check98_utility_debt.py): their coverage says nothing about what they pay later (.09, error .10), their customers carry the
+# interest. The general rule asked .7 points too much on average and 1.0 to 1.7 at a coverage under 3; theirs misses by 0.99 points against 1.33
+# (that held for a wide spread of their own too). Under an operating margin of 10% it is a seller of fuel under a utility's code, and the general rule is right (2.9 paid, 2.9 against 2.3)
+SPREAD_LATER_REGULATED, REGULATED_SIC, REGULATED_MARGIN = (.0223, .187, 0.0, -.0028), (4911, 4923, 4924, 4931, 4932, 4941), .10
 # The level moves with the market's own spread (Moody's Baa less the 10-year Treasury): 2.16 points on average over the years of those pairs, which count it 0.72 to 1. LEVEL_GAP: what
 # interest over debt holds beyond the yield lenders ask (old dear coupons of years in which yields fell, fees), against our own names' debt at market (check63_level_today.py)
 BAA_THEN, LEVEL_GAP = .0216, -.0036
@@ -52,7 +56,7 @@ TAX_MIN_MARGIN = .03                             # a year whose pretax profit is
 TONNAGE_SIC = (4400, 4412)                       # shipping: taxed by the ship's tonnage
 
 
-def spread(coverage, own, sales, real_estate=False, baa=None):
+def spread(coverage, own, sales, real_estate=False, baa=None, regulated=False):
     """The spread over the Treasury a debt is refinanced at. own: the rate paid now less the mean 10-year Treasury of the five years the debt was sold in; None: it says nothing, and the
     one the other terms lead to stands in, before the level is moved to today's. baa: the market's
     Baa spread of the last three months (None: as in the years of the fit)."""
@@ -60,7 +64,7 @@ def spread(coverage, own, sales, real_estate=False, baa=None):
     if above:
         (c0, s0), (c1, s1) = SPREAD_AT[above[-1]], SPREAD_AT[min(above[-1] + 1, len(SPREAD_AT) - 1)]
         table = s0 + (s1 - s0) * (coverage - c0) / (c1 - c0) if c1 > c0 else s0
-    a, b, c, d = SPREAD_LATER_RE if real_estate else SPREAD_LATER
+    a, b, c, d = SPREAD_LATER_RE if real_estate else SPREAD_LATER_REGULATED if regulated else SPREAD_LATER
     held = lambda x, lo, hi: min(max(x, lo), hi)                                                        # noqa: E731
     rest = a + c * table + d * math.log(held(sales, *SALES_FITTED) / 2e9)
     return max(SPREAD_MIN, LEVEL_GAP + ((baa - BAA_THEN) if baa is not None else 0.0) + (rest / (1 - b) if own is None else rest + b * held(own, *OWN_SPREAD)))
@@ -132,7 +136,7 @@ def bought_path(ppe):
 
 def value(d):
     """d: revenue R_0..R_5, op_margin 1..5, op_margin_long, capex 1..5, d_ratio, ppe, short_lived (or None), w, p_ratio, rou_ratio, amort_schedule, amort_thereafter, other, nci (share of
-    revenue), interest0, kd (or None), delta, tau, tau_long, rf (or None), country_debt (absent: 0), em_borrower (absent: no), treasury_sold (the mean Treasury of the five years to the base year's end; absent or None: rf), baa (the market's Baa spread now, or None), r, g_T, F, ronic0, ronic_T, shares, excess_cash, stub_days, mid_year, real_estate.
+    revenue), interest0, kd (or None), delta, tau, tau_long, rf (or None), country_debt (absent: 0), em_borrower (absent: no), treasury_sold (the mean Treasury of the five years to the base year's end; absent or None: rf), baa (the market's Baa spread now, or None), regulated (absent: no), r, g_T, F, ronic0, ronic_T, shares, excess_cash, stub_days, mid_year, real_estate.
     Returns the value per share and the schedule, in desk.value_operating's names where the two share a thing."""
     R, m, cx, F = [float(x) for x in d["revenue"]], [float(x) for x in d["op_margin"]], [float(x) for x in d["capex"]], int(d["F"])
     r, gT, delta, tau, tau_l = (float(d[k]) for k in ("r", "g_T", "delta", "tau", "tau_long"))
@@ -177,7 +181,7 @@ def value(d):
         own = kd0 - (rf if sold is None else sold) - (d.get("country_debt", 0.0) if d.get("em_borrower") else 0.0)       # what its countries add is put on top below
         kd1, own = rf, own if OWN_RATE[0] <= kd0 <= OWN_RATE[1] else None
         for _ in range(30):
-            kd1 = rf + spread(profit / (kd1 * owed), own, R[0], re, d.get("baa"))
+            kd1 = rf + spread(profit / (kd1 * owed), own, R[0], re, d.get("baa"), bool(d.get("regulated")))
             kd1 += d.get("country_debt", 0.0) if d.get("em_borrower") else min(d.get("country_debt", 0.0), max(0.0, kd0 - kd1))
     kd_t = lambda t: kd0 + (kd1 - kd0) * min(1.0, t / REFI_YEARS)                                       # noqa: E731
     # years 1 to 5

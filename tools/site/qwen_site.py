@@ -72,7 +72,8 @@ NO_VALUE = {
 
 # the kinds value_family does not build, in plain words (its SIC notes, and its filed-evidence note for a real estate trust)
 NOT_BUILT_KIND = {"reit_or_real_estate": "a real estate company or trust", "real estate investment trust": "a real estate company or trust",
-                  "blank_check_shell": "a blank-check shell company", "conglomerate_or_holding_company": "a holding company or conglomerate"}
+                  "blank_check_shell": "a blank-check shell company", "conglomerate_or_holding_company": "a holding company or conglomerate",
+                  "loans are royalties it bought": "a company that lives on drug royalties it bought"}
 
 
 def not_routed(family_reason):

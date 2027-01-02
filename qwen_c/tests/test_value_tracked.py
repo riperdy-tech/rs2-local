@@ -80,6 +80,15 @@ def test_the_spread_by_hand():
     assert T.spread(3.0, 0.02, 2e9, True) == pytest.approx(0.02120435)             # real estate: -.0036 + .0091 + .449*.02 + .293*.02295
 
 
+def test_a_utility_under_rate_regulation_refinances_at_a_spread_its_coverage_does_not_move():
+    s = lambda c, **k: T.spread(c, 0.02, 2e9, regulated=True, **k)                                                      # noqa: E731
+    assert s(1.0) == s(3.0) == s(12.0) == pytest.approx(0.02244)                                                       # -.0036 + .0223 + .187*.02
+    assert s(2.1) < T.spread(2.1, 0.02, 2e9) and s(2.1, baa=0.0152) == pytest.approx(0.02244 - 0.0064)
+    weak = {"interest0": 7.0, "kd": 0.05}
+    general, own_rule = run(**weak), run(**weak, regulated=True)
+    assert general["coverage"] < 3 and own_rule["kd_to"] < general["kd_to"] and own_rule["value_per_share"] > general["value_per_share"]
+
+
 def test_the_level_moves_one_for_one_with_the_markets_own_spread():
     assert T.spread(1.0, 0.02, 2e9, baa=0.0152) == pytest.approx(0.0381348 - 0.0064) and T.spread(3.0, 0.02, 2e9, True, baa=0.0316) == pytest.approx(0.02120435 + 0.0100)
     assert T.spread(1.0, 0.02, 2e9, baa=0.0216) == pytest.approx(T.spread(1.0, 0.02, 2e9))

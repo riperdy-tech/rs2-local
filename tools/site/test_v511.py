@@ -170,3 +170,49 @@ def test_quarters_of_sixteen_weeks_and_a_moved_year_are_quarters():
     q = facts._quarter
     assert (q("2026-03-01", "2026-06-20"), q("2026-03-01", "2026-09-12"), q("2026-02-01", "2026-11-07")) == (1, 2, 3)
     assert q("2026-06-01", "2026-09-30") == 1 and q("2026-01-01", "2026-05-31") is None and q("2026-01-01", "2026-12-31") is None
+
+
+# ---- utilities under rate regulation ----
+def test_a_regulated_utility_is_told_by_its_code_and_its_margin():
+    r = lambda sic, m, family="operating": D.regulated_utility({"_sic": sic}, {"op_margin0": m}, family)                # noqa: E731
+    assert r("4911", .25) and r(4924, .10) and not r("4911", .06) and not r("4911", None) and not r("3674", .25) and not r("4911", .25, "real_estate")
+
+
+# ---- a report the shared data lacks ----
+def _subs(*rows):
+    col = lambda k: [r[k] for r in rows]                                                                                 # noqa: E731
+    return {"filings": {"recent": {k: col(k) for k in ("accessionNumber", "form", "filingDate", "reportDate", "acceptanceDateTime", "primaryDocument")}}}
+
+
+def _row(accn, form, filed, report):
+    return {"accessionNumber": accn, "form": form, "filingDate": filed, "reportDate": report, "acceptanceDateTime": f"{filed}T16:30:00.000Z", "primaryDocument": "a.htm"}
+
+
+def test_a_report_the_shared_data_holds_nothing_of_is_read_from_its_own_document(monkeypatch):
+    facts._OWN_DOCUMENTS.clear()
+    fact = lambda name, v, start=None, end=Q_END, dims=(), unit="USD", dec=-5: ixbrl.Fact(name, start, end, dims, unit, dec, v, 1, 1, False)      # noqa: E731
+    doc = ixbrl.Doc([fact("us-gaap:Revenues", 1_200_000.0, "2026-01-01"), fact("us-gaap:Revenues", 1_234_567.0000000002, "2026-01-01", dec=None), fact("us-gaap:Assets", 9e6), fact("x:Own", 1.0),
+                     fact("us-gaap:Assets", 5e6, dims=(("dei:LegalEntityAxis", "x:SubsidiaryMember"),)), fact("dei:EntityCommonStockSharesOutstanding", 7e6, end="2026-10-20", unit="shares")])
+    read = []
+    monkeypatch.setattr(facts.sec_store, "get", lambda url, **k: read.append(url) or b"<html/>")
+    monkeypatch.setattr(facts.ix_figures.ixbrl, "parse", lambda html: doc)
+    subs = _subs(_row("0000000001-26-000009", "10-Q", "2026-10-28", Q_END), _row("0000000001-26-000005", "10-Q", "2026-07-28", "2026-06-30"), _row("0000000001-26-000001", "10-K", "2026-02-18", "2025-12-31"))
+    old = {"end": "2025-12-31", "val": 8e6, "accn": "0000000001-26-000001", "form": "10-K", "fp": "FY", "filed": "2026-02-18"}
+    cf = lambda: {"facts": {"us-gaap": {"Assets": {"units": {"USD": [dict(old)]}}}}}                                     # noqa: E731
+    T = datetime(2027, 1, 2, tzinfo=timezone.utc)
+    got = cf()
+    assert facts._from_own_documents(1, got, subs, T, online=False, root=None) == ["0000000001-26-000009"] and len(read) == 1      # the newest quarter alone: not June, not the annual it has
+    gaap = got["facts"]["us-gaap"]
+    assert [r["val"] for r in gaap["Revenues"]["units"]["USD"]] == [1_234_567.0] and [r["val"] for r in gaap["Assets"]["units"]["USD"]] == [8e6, 9e6]     # the exact one; not the subsidiary's
+    assert got["facts"]["dei"]["EntityCommonStockSharesOutstanding"]["units"]["shares"][0]["end"] == "2026-10-20" and "x" not in got["facts"]
+    assert gaap["Revenues"]["units"]["USD"][0]["start"] == "2026-01-01" and "start" not in gaap["Assets"]["units"]["USD"][1]
+    facts._from_own_documents(1, cf(), subs, T, online=False, root=None)
+    assert len(read) == 1                                                                                                 # a document is read once
+    assert facts._from_own_documents(1, cf(), subs, datetime(2026, 9, 1, tzinfo=timezone.utc), online=False, root=None) == ["0000000001-26-000005"]     # as of September: June
+    facts._OWN_DOCUMENTS.clear()
+
+    def absent(url, **k):
+        raise facts.sec_store.StoreError("not stored")
+    monkeypatch.setattr(facts.sec_store, "get", absent)
+    same = cf()
+    assert facts._from_own_documents(1, same, subs, T, online=False, root=None) == [] and same == cf()                    # cannot be had: as before
