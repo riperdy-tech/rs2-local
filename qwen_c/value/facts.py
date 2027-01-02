@@ -13,12 +13,13 @@ instants at a fiscal-year end of the same forms. Nothing is defaulted: a missing
 """
 import json
 import re
+import statistics
 from datetime import date, datetime, timedelta, timezone
 
 from qwen_c import packet, sec_store
 from qwen_c.value import ix_figures
 
-FACTS_VERSION = "m3q.facts.v39"   # v39 2027-01-02: what a regulator's prices leave on the balance sheet. v38 2027-01-02: the write-offs and the research bought that the reported months of year 1 hold. v37 2027-01-02: a report SEC's shared data holds nothing of is read from its own document; quarters of 16 weeks; depreciation and amortization from the one line of the cash flow under a name of its own. v36 2027-01-02: the minority holders' profit from its parts, or consolidated less own profit, where its plain tag is not filed. v35 2026-12-31 auxiliary: interest_income_operating. v34 2026-12-31: _interim_side; retiree benefits filed as postemployment benefits; long-term notes among the debt lines of the balance sheet. v33 2026-12-30: insurers_hold. v32 2026-12-30: pension_owed. v31 2026-12-30 auxiliary: intangibles_gross, intangibles_written_off. v30 2026-12-30 auxiliary: amortization_ifrs, tax_liability_intangibles, tax_asset_intangibles; capital_events' assets. v29 2026-12-29 auxiliary: depreciation_line, software_net, software_written_off, intangibles_finite. v28 2026-12-28 disputed_tax. v27 2026-12-26 plant filed together with finance leases; auxiliary: interest_net, interest_expense_other, interest_income, software and intangibles bought, shares_of_convertibles; an interim's shares of convertibles and stock given for companies. v26 2026-12-25 the debt lines the annual balance sheet prints and a year end's current debt that a later quarter shows (both where asked for). v25 2026-12-25 financing_liabilities_ifrs (auxiliary). v24 2026-12-25 floor_plan_notes and floor_plan_interest from the annual filing's own tags, where asked for. v23 2026-12-25 loans_noncurrent and unsecured_debt_noncurrent (auxiliary). v22 2026-12-23 short-term investments also under ifrs-full:CurrentInvestments and us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent where neither earlier tag is filed; cash_and_st_total (auxiliary: caps them where the cash line holds them already); capital_events also returns the interim's balance and tax rate; no other series moves   # v21 2026-12-22 capital_events also returns the interim's own basic and diluted weighted counts (dilution); no existing series moves   # v20 2026-12-20 operating-income check (auxiliary, the decided method only): gross profit, cost of revenue, SG&A, G&A and selling expense; no existing series moves   # v19 2026-12-20 G2 (auxiliary, the decided method only): the tagged lines below operating income (equity-method income, foreign-exchange gains, debt extinguishment, investment gains, other non-operating, pension non-service cost), shown in the record; no existing series moves   # v18 2026-12-19 G1/G5 (auxiliary, the decided method only): the cash total including restricted cash, the restricted-cash figures, the basic weighted-average count and preferred in temporary equity; no existing series moves   # v17 2026-11-19 available-for-sale debt securities, total and maturing within one year (auxiliary: read by inputs only where no short-term investment tag is filed); no existing series moves   # v16 2026-11-19 finance-lease liability concepts (auxiliary: read by inputs only where no debt tag resolves and the base would be refused); no existing series moves   # v15 2026-11-19 WO_UV5: a capex or D&A series read from the filing's inline XBRL holds the filing's own years only (the feed's years under another tag are dropped); interest_expense_ifrs (auxiliary: ifrs-full:InterestExpense, read by inputs only where the finance-cost bundle gives a cost of debt outside the band); no existing series moves for a name the filing's inline XBRL was not read for   # v14 2026-11-19 WO_UV3: figures read from the newest annual filing's inline XBRL where companyfacts lacks them and the base would be refused (ix_figures: a year not ingested, capital spending under a company's own tags, one-segment D&A, class-of-stock share counts), each verified by a second filed figure and stamped ix_read; no existing series moves   # v13 2026-11-19 WO_UV2: cash interest paid also under us-gaap:InterestPaid; auxiliary senior-notes, line-of-credit, partnership-unit, redeemable-NCI, total assets and total liabilities concepts (read by inputs only where the exact figure cannot be read); the ProfitLoss basis also less the redeemable NCI income; pretax income derived from net income, NCI income and the tax provision where its tag is absent or stale and no discontinued operation is filed for the year (no existing series moves)   # v12 2026-11-19 WO_NC9c: re_gain_on_sales and re_impairment (auxiliary, the real-estate record block; no existing concept moves)   # v11 2026-11-18 WO_NC3: statutory_tax_rate, the rate the company files for the base year in its own rate reconciliation (auxiliary; inputs.tax_rate reads it only as the last rung)   # v10 2026-11-18 WO_NC2: labelled substitutes for equity, capex, D&A, current items and pretax income (ITEM_SUBSTITUTES), consulted only where the exact concept lacks a needed year, one tag for every year   # v9 2026-11-17 WO_NC1: labelled fact substitutes (revenue: the largest narrower revenue line; aux period-end share counts and interest paid), consulted only where the exact concept is absent   # v8 2026-11-07 coverage A: parent equity is the filed total where the company files no NCI fact of any kind   # v7 2026-11-03 F_SPEC_valuation_menu v1.3 (F11): `_ytd`, year 1's year-to-date revenue and operating income from the latest 10-Q effective at T, current and prior-year legs from that one filing   # v6 2026-11-03 F_SPEC_valuation_menu F6: derived series, each value stamped: pretax income where no income-tax fact is filed, IFRS diluted shares from basic plus the dilutive effect (EPS-reconciled), equity from the total less NCI; the cost-of-sales D&A line as the last D&A tag; IFRS 16 lease and financing-interest facts for inputs   # v5 2026-11-03 RR_Q7 3: IFRS net income (ProfitLoss, ordinary holders), NCI, diluted EPS, depreciation   # v4 2026-10-31 CROSS_CHECK_Q3b N5: preferred liquidation preference   # v3 2026-10-30 CROSS_CHECK_Q3 5, 6, 11: preferred stock, income to common, AOCI (financial route)   # v2 2026-10-30 CROSS_CHECK_Q 5, 8, 27, 28: debt ladder, latest filing first, revenue total, latest annual
+FACTS_VERSION = "m3q.facts.v40"   # v40 2027-01-02: figures the filings themselves show to be filed wrongly are mended; what was charged and is still owed; dividends paid by the interim. v39 2027-01-02: what a regulator's prices leave on the balance sheet. v38 2027-01-02: the write-offs and the research bought that the reported months of year 1 hold. v37 2027-01-02: a report SEC's shared data holds nothing of is read from its own document; quarters of 16 weeks; depreciation and amortization from the one line of the cash flow under a name of its own. v36 2027-01-02: the minority holders' profit from its parts, or consolidated less own profit, where its plain tag is not filed. v35 2026-12-31 auxiliary: interest_income_operating. v34 2026-12-31: _interim_side; retiree benefits filed as postemployment benefits; long-term notes among the debt lines of the balance sheet. v33 2026-12-30: insurers_hold. v32 2026-12-30: pension_owed. v31 2026-12-30 auxiliary: intangibles_gross, intangibles_written_off. v30 2026-12-30 auxiliary: amortization_ifrs, tax_liability_intangibles, tax_asset_intangibles; capital_events' assets. v29 2026-12-29 auxiliary: depreciation_line, software_net, software_written_off, intangibles_finite. v28 2026-12-28 disputed_tax. v27 2026-12-26 plant filed together with finance leases; auxiliary: interest_net, interest_expense_other, interest_income, software and intangibles bought, shares_of_convertibles; an interim's shares of convertibles and stock given for companies. v26 2026-12-25 the debt lines the annual balance sheet prints and a year end's current debt that a later quarter shows (both where asked for). v25 2026-12-25 financing_liabilities_ifrs (auxiliary). v24 2026-12-25 floor_plan_notes and floor_plan_interest from the annual filing's own tags, where asked for. v23 2026-12-25 loans_noncurrent and unsecured_debt_noncurrent (auxiliary). v22 2026-12-23 short-term investments also under ifrs-full:CurrentInvestments and us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent where neither earlier tag is filed; cash_and_st_total (auxiliary: caps them where the cash line holds them already); capital_events also returns the interim's balance and tax rate; no other series moves   # v21 2026-12-22 capital_events also returns the interim's own basic and diluted weighted counts (dilution); no existing series moves   # v20 2026-12-20 operating-income check (auxiliary, the decided method only): gross profit, cost of revenue, SG&A, G&A and selling expense; no existing series moves   # v19 2026-12-20 G2 (auxiliary, the decided method only): the tagged lines below operating income (equity-method income, foreign-exchange gains, debt extinguishment, investment gains, other non-operating, pension non-service cost), shown in the record; no existing series moves   # v18 2026-12-19 G1/G5 (auxiliary, the decided method only): the cash total including restricted cash, the restricted-cash figures, the basic weighted-average count and preferred in temporary equity; no existing series moves   # v17 2026-11-19 available-for-sale debt securities, total and maturing within one year (auxiliary: read by inputs only where no short-term investment tag is filed); no existing series moves   # v16 2026-11-19 finance-lease liability concepts (auxiliary: read by inputs only where no debt tag resolves and the base would be refused); no existing series moves   # v15 2026-11-19 WO_UV5: a capex or D&A series read from the filing's inline XBRL holds the filing's own years only (the feed's years under another tag are dropped); interest_expense_ifrs (auxiliary: ifrs-full:InterestExpense, read by inputs only where the finance-cost bundle gives a cost of debt outside the band); no existing series moves for a name the filing's inline XBRL was not read for   # v14 2026-11-19 WO_UV3: figures read from the newest annual filing's inline XBRL where companyfacts lacks them and the base would be refused (ix_figures: a year not ingested, capital spending under a company's own tags, one-segment D&A, class-of-stock share counts), each verified by a second filed figure and stamped ix_read; no existing series moves   # v13 2026-11-19 WO_UV2: cash interest paid also under us-gaap:InterestPaid; auxiliary senior-notes, line-of-credit, partnership-unit, redeemable-NCI, total assets and total liabilities concepts (read by inputs only where the exact figure cannot be read); the ProfitLoss basis also less the redeemable NCI income; pretax income derived from net income, NCI income and the tax provision where its tag is absent or stale and no discontinued operation is filed for the year (no existing series moves)   # v12 2026-11-19 WO_NC9c: re_gain_on_sales and re_impairment (auxiliary, the real-estate record block; no existing concept moves)   # v11 2026-11-18 WO_NC3: statutory_tax_rate, the rate the company files for the base year in its own rate reconciliation (auxiliary; inputs.tax_rate reads it only as the last rung)   # v10 2026-11-18 WO_NC2: labelled substitutes for equity, capex, D&A, current items and pretax income (ITEM_SUBSTITUTES), consulted only where the exact concept lacks a needed year, one tag for every year   # v9 2026-11-17 WO_NC1: labelled fact substitutes (revenue: the largest narrower revenue line; aux period-end share counts and interest paid), consulted only where the exact concept is absent   # v8 2026-11-07 coverage A: parent equity is the filed total where the company files no NCI fact of any kind   # v7 2026-11-03 F_SPEC_valuation_menu v1.3 (F11): `_ytd`, year 1's year-to-date revenue and operating income from the latest 10-Q effective at T, current and prior-year legs from that one filing   # v6 2026-11-03 F_SPEC_valuation_menu F6: derived series, each value stamped: pretax income where no income-tax fact is filed, IFRS diluted shares from basic plus the dilutive effect (EPS-reconciled), equity from the total less NCI; the cost-of-sales D&A line as the last D&A tag; IFRS 16 lease and financing-interest facts for inputs   # v5 2026-11-03 RR_Q7 3: IFRS net income (ProfitLoss, ordinary holders), NCI, diluted EPS, depreciation   # v4 2026-10-31 CROSS_CHECK_Q3b N5: preferred liquidation preference   # v3 2026-10-30 CROSS_CHECK_Q3 5, 6, 11: preferred stock, income to common, AOCI (financial route)   # v2 2026-10-30 CROSS_CHECK_Q 5, 8, 27, 28: debt ladder, latest filing first, revenue total, latest annual
 ANNUAL_FORMS = {"10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A"}
 
 # concept -> (kind, [(taxonomy, tag, unit)] in priority order). Each fiscal year takes the value of the highest-priority tag that has that
@@ -851,7 +852,7 @@ def _interim_assets(rows, accn, start, end, fy0):
 def _interim_balance(rows, accn, end, fy0, start):
     """The filing's own cash, short-term investments and debt at `end` (the base year's concepts and inputs.debt_total's rules, else the senior notes): {"cash", "st",
     "debt"}; None where the cash or the debt is not filed there. Also "debt_then", the debt at the base year's end as the same filing gives it by the same rule, and
-    "financing", the net cash of all financing since, and "free_cash", that of operations less capital spending (None where not filed)."""
+    "financing", the net cash of all financing since, "earned", that of operations, "free_cash", that less capital spending, and "dividends", those paid by then (None where not filed)."""
     from . import inputs
 
     def at(day):
@@ -872,9 +873,10 @@ def _interim_balance(rows, accn, end, fy0, start):
         got = [{float(x["val"]) for x in rows(tax, tag, unit) if x["accn"] == accn and (x.get("start"), x.get("end")) == (start, end)} for tax, tag, unit in tags]
         return next((next(iter(v)) for v in got if len(v) == 1), None)
     cash_of = lambda what: flow(*[("us-gaap", f"NetCashProvidedByUsedIn{what}Activities{x}", "USD") for x in ("", "ContinuingOperations")])      # noqa: E731
-    earned, spent = cash_of("Operating"), flow(*CONCEPTS["capex"][1])
+    earned, spent = cash_of("Operating"), flow(*CONCEPTS["capex"][1], ("us-gaap", "PaymentsToAcquireOtherProductiveAssets", "USD"))
     return {"cash": f["cash"]["values"][0]["value"], "st": f["st_investments"]["values"][0]["value"] if "st_investments" in f else 0.0, "debt": debt, "end": end,
-            "debt_then": then, "financing": cash_of("Financing"), "free_cash": None if earned is None or spent is None else earned - spent}
+            "debt_then": then, "financing": cash_of("Financing"), "earned": earned, "free_cash": None if earned is None or spent is None else earned - spent,
+            "dividends": flow(*[("us-gaap", t, "USD") for t in ("PaymentsOfDividendsCommonStock", "PaymentsOfDividends", "PaymentsOfOrdinaryDividends")])}
 
 
 DISPUTED_TAX = {"liability": ((("LiabilityForUncertainTaxPositionsCurrentAndNoncurrent",),), (("LiabilityForUncertainTaxPositionsNoncurrent", "LiabilityForUncertaintyInIncomeTaxesNoncurrent"),
@@ -915,6 +917,29 @@ def pension_owed(cf, T, subs=None, oldest=460):
     _, balance = _newest_balances(cf, T, subs, oldest)
     owed = balance(PENSION)
     return dict(owed, set_aside=sum(got["value"] for tag in SET_ASIDE if (got := balance((((tag,),),))))) if owed and owed["value"] > 0 else None
+
+
+STILL_OWED = {"lawsuits and settlements": ((("LitigationReserve",),), (("LitigationReserveCurrent",), ("LitigationReserveNoncurrent",)), (("EstimatedLitigationLiability",),),
+                                           (("EstimatedLitigationLiabilityCurrent",), ("EstimatedLitigationLiabilityNoncurrent",)), (("LossContingencyAccrualAtCarryingValue",),),
+                                           (("LossContingencyAccrualCarryingValueCurrent",), ("LossContingencyAccrualCarryingValueNoncurrent",))),
+              "restructuring": ((("RestructuringReserve",),), (("RestructuringReserveCurrent",), ("RestructuringReserveNoncurrent",)))}
+
+
+def still_owed(cf, T, end, subs=None):
+    """What the balance sheet of the year end `end` held for lawsuits and for restructuring already charged to profit and not yet paid (2027-01-02): {kind: amount} of those filed,
+    or None. The first way with a figure at that day; a part not filed counts nothing."""
+    eligible, known = eligible_accessions(subs, T) if subs else {}, {r["accession"] for r in packet._filing_rows(subs)} if subs else set()
+    gaap, out = (cf.get("facts") or {}).get("us-gaap") or {}, {}
+
+    def at(tag):
+        got = [f for f in ((gaap.get(tag) or {}).get("units") or {}).get("USD") or [] if f["end"] == end and not f.get("start") and _eligible(f, eligible, known, T)[0]]
+        return float(max(got, key=lambda f: f.get("filed") or "")["val"]) if got else None
+    for kind, ways in STILL_OWED.items():
+        sums = ([v for (t,) in way if (v := at(t)) is not None] for way in ways)
+        v = next((sum(v) for v in sums if v), 0.0)
+        if v > 0:
+            out[kind] = v
+    return out or None
 
 
 REDEEMABLE = ((("RedeemableNoncontrollingInterestEquityCarryingAmount",),), (("RedeemableNoncontrollingInterestEquityCommonCarryingAmount",),),
@@ -1202,6 +1227,56 @@ def _from_own_documents(cik, cf, subs, T, *, online, root):
     return added
 
 
+OVERHEAD_LEFT_OUT, CHARGES_LEFT_OUT, COMPUTED_FITS = 0.10, 0.15, 0.15        # of the filed operating income: how far it stands above gross profit less overhead, and above pretax income
+#                                                                              before interest and write-offs; of the computed one: how far it may miss that in the middle year
+
+
+def mend(cf, T):
+    """What the filed figures themselves show to be filed wrongly, put right in the parsed companyfacts `cf`, in place, so that every reader of them gets it (2027-01-02):
+    {"operating_income": ..., "capex_sign": ...} of what was done, {} for nothing.
+    capex_sign: money paid for plant, filed as a negative number, has its sign turned (one company files its annual reports so, and its spending read as -1.5% of sales).
+    operating_income: one company files the total of its divisions, before overhead and research, as its operating income: 36% of sales where it earned 22%. Where in the last three to
+    five fiscal years (one of them may fail) the filed figure stands OVERHEAD_LEFT_OUT of itself or more above gross profit less overhead (less research, where that is a line of its own)
+    and CHARGES_LEFT_OUT or more above pretax income before interest and write-offs, and the computed figure comes within COMPUTED_FITS of that and nearer to it than the filed one, the
+    computed one stands in its place, in every annual and quarterly report that files the parts."""
+    gaap, done = (cf.get("facts") or {}).get("us-gaap") or {}, {}
+    for tax, tag, unit in CONCEPTS["capex"][1]:
+        for f in (((cf.get("facts") or {}).get(tax) or {}).get(tag) or {"units": {}})["units"].get(unit) or []:
+            if isinstance(f.get("val"), (int, float)) and f["val"] < 0:
+                f["val"] = -f["val"]
+                done.setdefault("capex_sign", {})[f["end"]] = tag
+
+    def rows(tag):
+        return [f for f in (gaap.get(tag) or {"units": {}})["units"].get("USD") or [] if f.get("start") and isinstance(f.get("val"), (int, float)) and (f.get("filed") or "") <= str(T.date())]
+
+    def yearly(*tags):
+        out = {}
+        for tag in reversed(tags):                                                              # the first tag wins
+            out.update({f["end"]: float(f["val"]) for f in sorted(rows(tag), key=lambda f: f.get("filed") or "") if f.get("form") in ANNUAL_FORMS and 350 <= (_duration_days(f) or 0) <= 380})
+        return out
+    filed, gross, over, research = (yearly(t) for t in ("OperatingIncomeLoss", "GrossProfit", "SellingGeneralAndAdministrativeExpense", "ResearchAndDevelopmentExpense"))
+    pretax, interest = yearly(*[t for tax, t, _ in CONCEPTS["pretax_income"][1] if tax == "us-gaap"]), yearly(*[t for tax, t, _ in CONCEPTS["interest_expense"][1] if tax == "us-gaap"])
+    years = [e for e in sorted(filed) if all(e in x for x in (gross, over, pretax, interest)) and filed[e] > 0][-5:]
+    if len(years) < 3 or years[-1] != max(filed):
+        return done
+    written_off = [yearly(t) for t in ("GoodwillImpairmentLoss", "AssetImpairmentCharges")]
+    before = {e: pretax[e] + interest[e] + sum(w.get(e, 0.0) for w in written_off) for e in years}
+    far = lambda own: statistics.median(abs(own[e] - before[e]) for e in years)                # noqa: E731
+    ways = {False: {e: gross[e] - over[e] for e in years}, **({True: {e: gross[e] - over[e] - research[e] for e in years}} if all(e in research for e in years) else {})}
+    with_research = min(ways, key=lambda k: far(ways[k]))
+    own = ways[with_research]
+    enough = lambda gap, least: sum(gap[e] >= least * filed[e] for e in years) >= max(3, len(years) - 1)                                      # noqa: E731
+    if not (enough({e: filed[e] - own[e] for e in years}, OVERHEAD_LEFT_OUT) and enough({e: filed[e] - before[e] for e in years}, CHARGES_LEFT_OUT)
+            and far(own) < far(filed) and far(own) <= COMPUTED_FITS * statistics.median(abs(own[e]) for e in years)):
+        return done
+    less = ("SellingGeneralAndAdministrativeExpense",) + (("ResearchAndDevelopmentExpense",) if with_research else ())
+    parts = [{(f["start"], f["end"], f.get("accn")): float(f["val"]) for f in rows(t)} for t in less]
+    at = lambda f: [x.get((f["start"], f["end"], f.get("accn"))) for x in parts]               # noqa: E731
+    gaap["OperatingIncomeLoss"] = {"units": {"USD": [dict(f, val=float(f["val"]) - sum(at(f))) for f in rows("GrossProfit") if None not in at(f)]}}
+    done["operating_income"] = {"filed": {e: filed[e] for e in years}, "used": own, "research_taken_off": with_research}
+    return done
+
+
 def fetch(cik, T, *, online, root=None):
     """The companyfacts and submissions bytes through sec_store, parsed, with provenance. A snapshot fetched after T is stamped. Reports companyfacts holds nothing of are added from
     their own documents (_from_own_documents)."""
@@ -1215,6 +1290,8 @@ def fetch(cik, T, *, online, root=None):
                       "stamp": "snapshot_after_T" if (fetched is None or fetched > T) else None}
     if added := _from_own_documents(cik, docs["companyfacts"], docs["submissions"], T, online=online, root=root):
         prov["companyfacts"]["added_from_own_documents"] = added
+    if mended := mend(docs["companyfacts"], T):
+        prov["companyfacts"]["mended"] = mended
     return docs["companyfacts"], docs["submissions"], prov
 
 
@@ -1233,6 +1310,10 @@ def build(cik, T, *, online, root=None, years=8, substitute_revenue=False, subst
         if later:
             out["debt_current_shown_later"] = {"values": later}
     out["_sic"] = subs.get("sic")
+    if mended := prov["companyfacts"].get("mended"):
+        out["_mended"] = mended
+        if "operating_income" in mended and "_ytd" in out:
+            out["_ytd"]["before_write_offs"] = True                             # the figure put in its place holds no write-off and no restructuring
     out["_regulated"] = regulated_shares(cf, (out.get("revenue") or {}).get("values", [])[-1:])
     out["_provenance"] = dict(prov, facts_version=FACTS_VERSION, T=T.astimezone(timezone.utc).isoformat(), **({"ix_document": out["_ix"]} if "_ix" in out else {}))
     return out

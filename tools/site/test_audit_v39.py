@@ -120,7 +120,7 @@ def test_cash_is_never_worth_more_than_its_face():
 
 def test_the_proceeds_of_a_large_sale_are_held_to_the_interims_balance():
     b = _b()
-    b["capital"]["balance"] = {"cash": 30 * M, "st": 5 * M, "debt": 10 * M, "end": "2026-09-30"}                      # filed net cash 25
+    b["capital"]["balance"] = {"cash": 30 * M, "st": 5 * M, "debt": 10 * M, "end": "2026-09-30", "dividends": 1 * M}  # filed net cash 25
     b["capital"]["dividends"] = {"per_share": 0.1, "payments": [], "from": "a", "to": "b"}                            # 1 million
     a, rec = D.adjust_base(b, None, 0.0, _events(disposals_received=50 * M))                                         # implied: 7 + 50 - 20 = 37
     assert rec["capital_position"]["disposal_held_to_interim"]["taken_off"] == pytest.approx(11 * M)                 # 37 - (25 + 1)
@@ -140,7 +140,7 @@ def test_the_interims_balance_and_tax_come_from_the_filing():
     for tag, v in (("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", 50.0), ("IncomeTaxExpenseBenefit", 12.0)):
         g[tag] = {"units": {"USD": [Y.fact(CE.S, CE.E3, v, CE.Q3)]}}
     ev = facts.capital_events(c, Y.T, CE.FY0, Y.subs())
-    assert ev["balance"] == {"cash": 30.0, "st": 0.0, "debt": 10.0, "end": CE.E3, "debt_then": None, "financing": None, "free_cash": None} and ev["tax"]["rate"] == pytest.approx(0.24)
+    assert ev["balance"] == {"cash": 30.0, "st": 0.0, "debt": 10.0, "end": CE.E3, "debt_then": None, "financing": None, "free_cash": None, "earned": None, "dividends": None} and ev["tax"]["rate"] == pytest.approx(0.24)
     del g["LongTermDebtNoncurrent"], g["LongTermDebtCurrent"]
     g["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"]["units"]["USD"][0]["val"] = -5.0
     ev = facts.capital_events(c, Y.T, CE.FY0, Y.subs())

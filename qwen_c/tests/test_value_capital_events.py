@@ -163,7 +163,7 @@ def test_the_interims_balances_and_what_moved_them_since_the_base_year():
     assert a["plant"] == (100.0, 180.0) and a["intangibles"] == (40.0, 90.0) and a["finite"] and (a["capex"], a["da"], a["amort"]) == (7.0, 17.0, 6.0)
     assert a["da_year"] == pytest.approx(8.0 * 365 / 92) and a["amort_year"] == pytest.approx(3.0 * 365 / 91) and a["elapsed"] == pytest.approx(273 / 365)
     assert a["schedule"] == {"rest": 5.0, "years": [20.0, 18.0, None, None, None], "after": None}
-    assert ce["balance"] == {"cash": 4.0, "st": 0.0, "debt": 70.0, "end": E3, "debt_then": 20.0, "financing": -15.0, "free_cash": 5.0}
+    assert ce["balance"] == {"cash": 4.0, "st": 0.0, "debt": 70.0, "end": E3, "debt_then": 20.0, "financing": -15.0, "free_cash": 5.0, "earned": 12.0, "dividends": None}
 
 
 def test_a_figure_the_interim_does_not_give_is_none():

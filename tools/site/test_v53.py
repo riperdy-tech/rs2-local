@@ -66,7 +66,7 @@ def test_what_came_in_after_the_interim_balance_is_not_held_to_it():
 
 
 # ---- debt that came with a business bought; the growth it brought ----------------------------------------------------------------------
-BAL = {"cash": 50.0, "st": 0.0, "debt": 600.0, "end": Q3END, "debt_then": 100.0, "financing": -120.0, "free_cash": 100.0}
+BAL = {"cash": 50.0, "st": 0.0, "debt": 600.0, "end": Q3END, "debt_then": 100.0, "financing": -120.0, "free_cash": 100.0, "dividends": 20.0}
 
 
 def deal(paid=40.0, stock=200.0, **bal):
