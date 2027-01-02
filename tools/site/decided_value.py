@@ -1119,9 +1119,16 @@ def pension_charge(got, mc):
     return {"owed": got["value"], "set_aside": got["set_aside"], "charge": owed * (1 - tracked.TAX_LEVEL), "end": got["end"]} if mc and mc > 0 and owed >= PENSION_LEAST * mc else None
 
 
+REGULATED_BALANCES, REGULATED_PLANT = 0.05, 0.40      # shares of total assets
+
+
 def regulated_utility(f, b, family):
-    """Whether the company's debt is renewed at what utilities under rate regulation pay (tracked.SPREAD_LATER_REGULATED)."""
-    return family == "operating" and str(f.get("_sic") or "").strip() in map(str, tracked.REGULATED_SIC) and (b.get("op_margin0") or 0.0) >= tracked.REGULATED_MARGIN
+    """Whether the company's debt is renewed at what utilities under rate regulation pay (tracked.SPREAD_LATER_REGULATED): the industry code, the margin, and the
+    marks only regulated prices leave (facts.regulated_shares). The code alone took a gas exporter and a power producer for one (2027-01-02, found the same day);
+    with the marks 24 of 24 utilities pass and none of 11 producers and exporters (check100_regulated_marks.py)."""
+    s = f.get("_regulated") or {}
+    return (family == "operating" and str(f.get("_sic") or "").strip() in map(str, tracked.REGULATED_SIC) and (b.get("op_margin0") or 0.0) >= tracked.REGULATED_MARGIN
+            and (s.get("balances", 0.0) >= REGULATED_BALANCES or s.get("plant", 0.0) >= REGULATED_PLANT))
 
 
 PENSION_LEAST = 0.01

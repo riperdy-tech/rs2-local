@@ -173,9 +173,21 @@ def test_quarters_of_sixteen_weeks_and_a_moved_year_are_quarters():
 
 
 # ---- utilities under rate regulation ----
-def test_a_regulated_utility_is_told_by_its_code_and_its_margin():
-    r = lambda sic, m, family="operating": D.regulated_utility({"_sic": sic}, {"op_margin0": m}, family)                # noqa: E731
+def test_a_regulated_utility_is_told_by_its_code_its_margin_and_what_only_regulated_prices_leave():
+    marks = {"balances": .10, "plant": 0.0}
+    r = lambda sic, m, family="operating", s=marks: D.regulated_utility({"_sic": sic, "_regulated": s}, {"op_margin0": m}, family)      # noqa: E731
     assert r("4911", .25) and r(4924, .10) and not r("4911", .06) and not r("4911", None) and not r("3674", .25) and not r("4911", .25, "real_estate")
+    assert r("4911", .25, s={"balances": 0.0, "plant": .45}) and not r("4924", .45, s={"balances": .015, "plant": .36}) and not r("4924", .45, s=None)     # a gas exporter, a power producer
+
+
+def test_the_marks_are_read_from_the_newest_balance_sheet():
+    one = lambda v, end="2026-09-30", **k: {"units": {"USD": [{"end": end, "val": v, "filed": "2026-11-01", **k}]}}                                     # noqa: E731
+    g = {"Assets": one(1000.0), "RegulatoryAssetsNoncurrent": one(60.0), "RegulatoryAssetsCurrent": one(10.0), "RegulatoryLiabilities": one(30.0), "RegulatoryLiabilityNoncurrent": one(25.0),
+         "PublicUtilitiesPropertyPlantAndEquipmentNet": one(700.0), "PublicUtilitiesPropertyPlantAndEquipmentPlantInService": one(900.0, end="2019-12-31")}
+    base = [{"end": "2025-12-31"}]
+    assert facts.regulated_shares({"facts": {"us-gaap": g}}, base) == {"balances": .10, "plant": .70}
+    assert facts.regulated_shares({"facts": {"us-gaap": {"Assets": one(1000.0)}}}, base) == {"balances": 0.0, "plant": 0.0}
+    assert facts.regulated_shares({"facts": {"us-gaap": {}}}, base) is None and facts.regulated_shares({"facts": {"us-gaap": g}}, []) is None
 
 
 # ---- a report the shared data lacks ----
