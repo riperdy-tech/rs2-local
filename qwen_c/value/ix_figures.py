@@ -36,7 +36,7 @@ from itertools import combinations
 from qwen_c import packet, sec_store
 from qwen_c.value import ixbrl
 
-IX_FIGURES_VERSION = "m3q.ix_figures.v7"   # v7 2026-12-31 long-term notes under any name among the debt lines of the balance sheet. v6 2026-12-29 a figure repeated in the text in coarser rounding is one figure (_agreed). v5 2026-12-29 fill_preferred. v4 2026-12-26 convertible_notes; medium-term notes are debt lines. v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
+IX_FIGURES_VERSION = "m3q.ix_figures.v8"   # v8 2027-01-02 a convertible note due this year is owed until the month it falls due. v7 2026-12-31 long-term notes under any name among the debt lines of the balance sheet. v6 2026-12-29 a figure repeated in the text in coarser rounding is one figure (_agreed). v5 2026-12-29 fill_preferred. v4 2026-12-26 convertible_notes; medium-term notes are debt lines. v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
 STAMP = "ix_read"
 SHARES_STAMP = "shares_from_ix_class_members"
 ANNUAL_DAYS = (350, 380)         # facts.py: a fiscal year
@@ -114,7 +114,7 @@ def balance_lines(cik, subs, T, assets, *, online, root=None):
             raise
         return {}
     doc = ixbrl.parse(html)
-    notes = convertible_notes(doc, max(assets), T.year) if assets else []
+    notes = convertible_notes(doc, max(assets), T, html) if assets else []
     return {**(floor_plan_series(doc, row["form"]) if "floorplan" in html.lower() else {}), **sheet_debt(doc, assets, row["form"]), **({"_convertibles": notes} if notes else {})}
 
 
@@ -180,11 +180,25 @@ NOTE_OWED_WHOLE = re.compile(r"^Convertible(Debt|NotesPayable|LongTermNotesPayab
 NOTE_FACE = "DebtInstrumentFaceAmount"
 
 
-def convertible_notes(doc, end, year):
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def month_due(name, year, html):
+    """The month a note due in `year` falls due: from its name, else from the filing's text where the one month of that year it names a little after the word convertible; or None."""
+    near = [i for i, m in enumerate(MONTHS, 1) if re.search(m + r"(\d{1,2})?,?" + str(year), name)]
+    if not near and html:
+        text = re.sub(r"(&#160;|&nbsp;|\s)+", " ", re.sub(r"<[^>]+>", " ", html))
+        said = re.finditer(rf"\b(?:due|matur\w+)\b[^.]{{0,60}}?\b({'|'.join(MONTHS)}) (?:\d{{1,2}} ?, ?)?{year}\b", text)
+        near = [MONTHS.index(m.group(1)) + 1 for m in said if "onvertible" in text[max(0, m.start() - 1500):m.start()]]
+    return near[0] if len(set(near)) == 1 else None
+
+
+def convertible_notes(doc, end, T, html=""):
     """[{"name", "conversion_price", "principal", "cap"}] of the convertible notes the annual filing shows owed at `end` (its fiscal-year end), dearest
     conversion last. A note is the member of the debt axis its conversion price is filed under; its principal is the amount owed under the same
     member at `end` (or, for the only such note, the balance sheet's own convertible line), at the face amount where the two are within 10%. `cap`:
-    the price up to which bought calls hand the new shares back, where one is filed. Left out: a note whose name says it fell due by `year`; a price filed
+    the price up to which bought calls hand the new shares back, where one is filed. Left out: a note whose name says it fell due in a year before T's, or in
+    T's own in a month before T's (month_due; no month known: still owed, as the filing shows it); a price filed
     for a redemption period or an end of a range (some file the price the notes are called at, 101.7% of par, under the conversion price's tag); and a note
     not named convertible where the filing gives no conversion ratio either."""
     member = lambda f: next((m.split(":")[-1] for ax in ("DebtInstrumentAxis", "LongtermDebtTypeAxis") for a, m in f.dims if a.split(":")[-1] == ax), None)     # noqa: E731
@@ -199,7 +213,8 @@ def convertible_notes(doc, end, year):
              max([f.value for f in fs if f.name.split(":")[-1] == NOTE_FACE], default=None) for m, fs in owed.items()}
     due = lambda m: next((int(y) for y in re.findall(r"20[2-5]\d", m)), None)                       # noqa: E731
     ratio = any(f.name.split(":")[-1] == "DebtInstrumentConvertibleConversionRatio1" and f.value for f in doc.facts)
-    live = [m for m in prices if (CONVERTIBLE.search(m) or (kinds[m] and ratio)) and not (due(m) and due(m) <= year)]
+    gone = lambda m: due(m) is not None and (due(m) < T.year or (due(m) == T.year and (month_due(m, T.year, html) or T.month) < T.month))                                 # noqa: E731
+    live = [m for m in prices if (CONVERTIBLE.search(m) or (kinds[m] and ratio)) and not gone(m)]
     if len(live) == 1 and not kinds[live[0]]:
         whole = {f.name: f.value for f in dollars if not f.dims and f.end == end and NOTE_OWED_WHOLE.match(f.name.split(":")[-1])}
         kinds[live[0]] = sum(whole.values()) or None

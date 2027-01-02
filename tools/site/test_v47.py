@@ -1,7 +1,7 @@
 """decided.v4.7 (outside review 2026-12-26): the interest the income statement charges; short-lived spending written off over five years; a convertible note
 counted once; a share count that jumps is told. Generic canned companies only."""
 import sys
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -14,6 +14,7 @@ import gemini_ondemand as G  # noqa: E402
 from test_audit_v386 import C, E0, M, _base, _s  # noqa: E402
 from qwen_c.value import ix_figures, ixbrl, tracked  # noqa: E402
 
+NOW = date(2026, 12, 31)
 BILL_INTEREST = 7 * M * 0.04          # the canned company's cash at the bill rate
 
 
@@ -119,17 +120,17 @@ def _doc(note="ConvertibleNotesDue2030Member", *more):
 def test_a_note_is_read_with_what_is_owed_on_it_and_its_cap():
     at = {"DebtInstrumentAxis": "ConvertibleNotesDue2030Member"}
     doc = _doc("ConvertibleNotesDue2030Member", _fact("LongTermDebt", 98 * M, **at), _fact("DerivativeCapPrice", 80.0, "USD/shares", "2025-02-01"))
-    assert ix_figures.convertible_notes(doc, E0, 2026) == [{"name": "ConvertibleNotesDue2030Member", "conversion_price": 50.0, "principal": 100 * M, "cap": 80.0}]
+    assert ix_figures.convertible_notes(doc, E0, NOW) == [{"name": "ConvertibleNotesDue2030Member", "conversion_price": 50.0, "principal": 100 * M, "cap": 80.0}]
     line = _doc("ConvertibleNotesDue2030Member", _fact("ConvertibleNotesPayableNetNoncurrent", 97 * M))                        # the balance sheet's own line, for the only note
-    assert ix_figures.convertible_notes(line, E0, 2026)[0]["principal"] == 100 * M
-    assert ix_figures.convertible_notes(_doc(), E0, 2026) == []                                                              # nothing owed at the year end
+    assert ix_figures.convertible_notes(line, E0, NOW)[0]["principal"] == 100 * M
+    assert ix_figures.convertible_notes(_doc(), E0, NOW) == []                                                              # nothing owed at the year end
     due = _doc("ConvertibleNotesDue2026Member", _fact("LongTermDebt", 98 * M, DebtInstrumentAxis="ConvertibleNotesDue2026Member"))
-    assert ix_figures.convertible_notes(due, E0, 2026) == [] and len(ix_figures.convertible_notes(due, E0, 2025)) == 1        # it has fallen due since
+    assert ix_figures.convertible_notes(due, E0, date(2027, 1, 2)) == [] and len(ix_figures.convertible_notes(due, E0, date(2025, 12, 31))) == 1   # it has fallen due since
     plain = _fact("LongTermDebt", 98 * M, DebtInstrumentAxis="SeniorNotesDue2030Member")
-    assert ix_figures.convertible_notes(_doc("SeniorNotesDue2030Member", plain), E0, 2026) == []                             # the price's tag alone does not make it convertible
-    assert ix_figures.convertible_notes(_doc("SeniorNotesDue2030Member", plain, _fact("DebtInstrumentConvertibleConversionRatio1", 0.02, "pure")), E0, 2026)[0]["principal"] == 100 * M
+    assert ix_figures.convertible_notes(_doc("SeniorNotesDue2030Member", plain), E0, NOW) == []                             # the price's tag alone does not make it convertible
+    assert ix_figures.convertible_notes(_doc("SeniorNotesDue2030Member", plain, _fact("DebtInstrumentConvertibleConversionRatio1", 0.02, "pure")), E0, NOW)[0]["principal"] == 100 * M
     called = _fact("DebtInstrumentConvertibleConversionPrice1", 1.017, "USD/shares", DebtInstrumentRedemptionPeriodAxis="DebtInstrumentRedemptionPeriodOneMember", **at)
-    assert ix_figures.convertible_notes(_doc("ConvertibleNotesDue2030Member", _fact("LongTermDebt", 98 * M, **at), called), E0, 2026)[0]["conversion_price"] == 50.0
+    assert ix_figures.convertible_notes(_doc("ConvertibleNotesDue2030Member", _fact("LongTermDebt", 98 * M, **at), called), E0, NOW)[0]["conversion_price"] == 50.0
 
 
 def _b(in_count=0.0, cap=None, price=50.0):
@@ -255,3 +256,17 @@ def test_an_eight_k_on_a_completed_deal_reads_the_stock_again():
     from test_gemini_filings import hit
     row = lambda items: ("A-8", "8-K", "2026-11-05T14:00:00.000Z", "2026-11-05", items)                                  # noqa: E731
     assert hit(row("2.01,2.03,9.01")) == ("8-K 2.01", "A-8") and hit(row("2.01,2.02")) == ("8-K", "A-8") and hit(row("1.01,8.01")) is None
+
+
+def test_a_note_due_this_year_is_owed_until_the_month_it_falls_due():
+    """2027-01-02: on 1 January every note due that year counted as repaid, and the holders' new shares were left out of the value."""
+    def note(name):
+        return _doc(name, _fact("LongTermDebt", 98 * M, DebtInstrumentAxis=name))
+    n = lambda name, day, html="": len(ix_figures.convertible_notes(note(name), E0, day, html))             # noqa: E731
+    assert n("ConvertibleNotesDue2027Member", date(2027, 1, 2)) == 1                                        # no month known: as the filing shows it
+    assert n("ConvertibleNotesMaturingInAugust2027Member", date(2027, 8, 20)) == 1 and n("ConvertibleNotesMaturingInAugust2027Member", date(2027, 9, 1)) == 0
+    says = "<p>In 2020 the company sold $100 million of 1% convertible senior notes. The convertible notes will <b>mature on</b> March&#160;15, 2027, unless converted earlier.</p>"
+    assert n("ConvertibleNotesDue2027Member", date(2027, 3, 1), says) == 1 and n("ConvertibleNotesDue2027Member", date(2027, 4, 1), says) == 0
+    two = says + "<p>The other convertible notes are due September 1, 2027.</p>"
+    assert n("ConvertibleNotesDue2027Member", date(2027, 4, 1), two) == 1                                    # which of the two is not known
+    assert n("ConvertibleNotesDue2027Member", date(2028, 1, 1), says) == 0
