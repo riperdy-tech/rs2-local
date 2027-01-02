@@ -36,7 +36,7 @@ from itertools import combinations
 from qwen_c import packet, sec_store
 from qwen_c.value import ixbrl
 
-IX_FIGURES_VERSION = "m3q.ix_figures.v8"   # v8 2027-01-02 a convertible note due this year is owed until the month it falls due. v7 2026-12-31 long-term notes under any name among the debt lines of the balance sheet. v6 2026-12-29 a figure repeated in the text in coarser rounding is one figure (_agreed). v5 2026-12-29 fill_preferred. v4 2026-12-26 convertible_notes; medium-term notes are debt lines. v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
+IX_FIGURES_VERSION = "m3q.ix_figures.v9"   # v8 2027-01-02 a convertible note due this year is owed until the month it falls due. v7 2026-12-31 long-term notes under any name among the debt lines of the balance sheet. v6 2026-12-29 a figure repeated in the text in coarser rounding is one figure (_agreed). v5 2026-12-29 fill_preferred. v4 2026-12-26 convertible_notes; medium-term notes are debt lines. v3 2026-12-25 sheet_debt, the debt lines the balance sheet prints. v2 WO_UV5: a pooled series read from the filing comes from the filing's columns alone
 STAMP = "ix_read"
 SHARES_STAMP = "shares_from_ix_class_members"
 ANNUAL_DAYS = (350, 380)         # facts.py: a fiscal year
@@ -47,9 +47,10 @@ CLASS_AXIS = "StatementClassOfStockAxis"
 # for this reading, and the investing arithmetic still holds without it.
 PAYMENT_WORDS = {"Payments", "Payment", "Purchase", "Purchases", "Investment", "Investments", "Additions", "Addition", "Acquire", "Acquisition",
                  "Acquisitions", "Expenditure", "Expenditures"}
-ASSET_WORDS = {"Vessel", "Vessels", "Property", "Plant", "Equipment", "Aircraft", "Rig", "Rigs", "Fleet", "Ship", "Ships", "Productive", "Assets"}
+ASSET_WORDS = {"Vessel", "Vessels", "Property", "Plant", "Equipment", "Aircraft", "Rig", "Rigs", "Fleet", "Ship", "Ships", "Productive", "Assets",
+               "Machinery", "Software", "Buildings", "Building", "Systems"}
 FILLER_WORDS = {"To", "For", "Of", "In", "And", "Other", "Under", "Construction", "Including", "Attached", "Time", "Charter", "Agreements", "Classified",
-                "As", "Investing", "Activities", "Capital", "Newbuilding", "Newbuildings", "Advances"}
+                "As", "Investing", "Activities", "Capital", "Newbuilding", "Newbuildings", "Advances", "Water", "Waste", "Using", "Company", "Funds"}
 CAPEX_WORDS = PAYMENT_WORDS | ASSET_WORDS | FILLER_WORDS
 _WORD = re.compile(r"[A-Z][a-z0-9]*|[A-Z]+(?![a-z])")
 OPERATING_TOTAL = re.compile(r"(NetCash.*Operating|CashFlowsFromUsedIn.*Operating)")
@@ -369,7 +370,10 @@ def is_capex_tag(name):
     """Whether the tag (prefix:LocalName) names a payment to acquire vessels, property, plant or equipment, by the words of CAPEX_WORDS only."""
     w = _words(name.split(":")[-1])
     s = set(w)
-    return bool(w) and s <= CAPEX_WORDS and bool(s & PAYMENT_WORDS) and bool(s & ASSET_WORDS)
+    return bool(w) and (s <= CAPEX_WORDS and bool(s & PAYMENT_WORDS) and bool(s & ASSET_WORDS) or s in PLAIN_CAPEX)
+
+
+PLAIN_CAPEX = ({"Capital", "Expenditures"}, {"Proceeds", "Payments", "From", "Capital", "Expenditures"}, {"Payments", "For", "Capital", "Expenditures"})
 
 
 def investing_section(doc):
@@ -474,6 +478,50 @@ def fill_da(out, absent, src, excludes, keep, note=None):
     return sorted(new)
 
 
+DA_WORDS = {"Depreciation", "Amortization", "Depletion", "And", "Of", "Intangible", "Intangibles", "Asset", "Assets", "Property", "Plant", "Equipment", "Expense", "Total", "Leasehold", "Improvements"}
+
+
+def is_da_tag(name):
+    """Whether the tag names depreciation and amortization together and nothing else (an impairment in it, or the cost of borrowing, is another word)."""
+    local = re.sub(r"(Excluding\w*(Financ|Debt)\w*|IncludingDiscontinuedOperations)$", "", name.split(":")[-1])         # what it leaves out is the cost of borrowing: nothing else in it
+    s = set(_words(local))
+    return s <= DA_WORDS and {"Depreciation", "Amortization"} <= s
+
+
+def fill_da_line(out, absent, src, keep, note=None):
+    """Reading 3b (2027-01-02). Depreciation and amortization from the one line of the cash-flow statement that adds both back under a name companyfacts does not hold or our
+    list does not know: read for each year whose operating lines add to the filed subtotal, where it adds a year `out` lacks. A section with two such lines is not read. The series
+    then holds the filing's years only. Returns the years read."""
+    have = {v["end"] for v in (out.get("da") or {}).get("values", [])}
+    for table, hi in sorted({(f.table, f.row) for f in src.doc.facts if not f.dims and f.row is not None and OPERATING_TOTAL.search(f.name) and _is_flow(f)}):
+        cells = [f for f in src.doc.facts if f.table == table and f.row is not None and f.row < hi and not f.dims and _is_flow(f)]
+        rows = {f.row for f in cells if is_da_tag(f.name)}
+        if len(rows) != 1:
+            continue
+        years = {}
+        for s in [f for f in src.doc.facts if f.table == table and f.row == hi and not f.dims and _is_flow(f)]:
+            col = [f for f in cells if (f.start, f.end) == (s.start, s.end)]
+            line = [f for f in col if f.row in rows]
+            tol = (len(col) + 1) / 2 * max(_half_unit(f.decimals) * 2 for f in col + [s])
+            if len(line) == 1 and line[0].value > 0 and not line[0].neg and _adds_up(col, s, tol):
+                years[s.end] = line[0]
+        if not [e for e in years if e not in have]:
+            continue
+        _replace(out, absent, "da", [_value(src, "da", e, f.start, f.value, f.name.split(":")[-1], f.name) for e, f in sorted(years.items())], [], keep)
+        if note is not None:
+            note["da"] = {"read": sorted(years), "dropped": sorted(e for e in have if e not in years)}
+        return sorted(e for e in years if e not in have)
+    return []
+
+
+def _adds_up(col, total, tol):
+    """Whether the lines of a section add to its subtotal as printed, subtotals inside it left out: the profit it starts from may be split into parts, and "total adjustments" may be printed."""
+    lines = sorted(col, key=lambda f: f.row)
+    if abs(sum(_shown(f) for f in lines) - _shown(total)) <= tol:
+        return True
+    return any(abs(sum(_shown(f) for f in lines if f is not x) - _shown(total)) <= tol for x in lines)
+
+
 # ---------------------------------------------------------------------------------------------------------------- 4. class-of-stock share counts
 def insurers_capital(cik, subs, T, end, *, online=False, root=None):
     """The largest regulator's capital the newest annual document prints for its insurers at `end`, or None: a company may file it only for a group of them (a dimension), which
@@ -481,6 +529,55 @@ def insurers_capital(cik, subs, T, end, *, online=False, root=None):
     src = load(cik, subs, T, online=online, root=root)
     return max((f.value for f in src.doc.facts if f.name == "us-gaap:StatutoryAccountingPracticesStatutoryCapitalAndSurplusBalance" and f.end == end and f.start is None
                 and f.unit == "USD"), default=None) if src else None
+
+
+COVER_PROOF = 0.10          # the cover's count against the quarter's own average count (27 filers measured 2027-01-02: 25 within 3%, two that bought back heavily within 7%)
+
+
+def cover_shares(doc, end):
+    """{"value", "classes", "average"}: the shares outstanding on the cover of a quarterly report that gives them by class of stock, added up, or None.
+    A member that is the sum of the others is the total and not a class; figures of a subsidiary or co-registrant carry another dimension and are not read.
+    Proven against the average basic count behind the earnings a share of the quarter ending `end` in the same filing (by class where it is filed so): units
+    or votes without a share in the profits are not in that count, and the sum is then not used."""
+    def counts(names, keep):
+        plain, classes = [], {}
+        for f in doc.facts:
+            if f.name in names and f.unit == "shares" and f.value is not None and keep(f):
+                if not f.dims:
+                    plain.append(f)
+                elif len(f.dims) == 1 and f.dims[0][0].split(":")[-1] == CLASS_AXIS:
+                    classes.setdefault(f.dims[0][1], []).append(f)
+        got = {m: _unique(fs) for m, fs in classes.items()}
+        if any(v is None for v in got.values()):
+            return None, 0
+        total = sum(got.values())
+        if len(got) > 2:
+            whole = [m for m, v in got.items() if v > 0 and abs(total - 2 * v) <= 1e-6 * v]
+            if whole:
+                total, got = got[whole[0]], {m: v for m, v in got.items() if m != whole[0]}
+        one = _unique(plain) if plain else None
+        return (one, 1) if one else (total, len(got)) if total > 0 else (None, 0)
+    value, n = counts(("dei:EntityCommonStockSharesOutstanding",), lambda f: f.start is None)
+    quarter = lambda f: f.end == end and f.start is not None and 75 <= ixbrl.duration_days(f) <= 120           # noqa: E731
+    average, _ = counts(BASIC_COUNTS, quarter)
+    if not value or not average or abs(value / average - 1) > COVER_PROOF:
+        return None
+    return {"value": value, "classes": n, "average": average}
+
+
+BASIC_COUNTS = ("us-gaap:WeightedAverageNumberOfSharesOutstandingBasic", "us-gaap:WeightedAverageNumberOfShareOutstandingBasicAndDiluted")
+
+
+def interim_cover(cik, subs, accession, end, *, online=False, root=None):
+    """cover_shares of the filing `accession`'s own document, or None (also where the document cannot be had: the base year's count then stands, and says so)."""
+    row = next((r for r in packet._filing_rows(subs) if r["accession"] == accession and r.get("primary_document")), None)
+    if row is None:
+        return None
+    try:
+        html = sec_store.get(document_url(cik, row), online=online, root=root).decode("utf-8", "ignore")
+    except (sec_store.StoreError, ValueError):
+        return None
+    return cover_shares(ixbrl.parse(html), end)
 
 
 def share_candidates(doc, end):

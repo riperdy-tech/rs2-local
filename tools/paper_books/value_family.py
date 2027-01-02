@@ -37,7 +37,8 @@ if str(ROOT) not in sys.path:
 from qwen_c import packet  # noqa: E402
 from qwen_c.value import facts, inputs  # noqa: E402
 
-FAMILY_VERSION = "f10.family.v3"      # v3 2026-12-22 outside audit: a financial SIC whose balance sheet is funded by its customers' balances is financial (CUSTOMER_FUNDED)   # v2 2026-11-19 WO_UV3: a company whose filings show a real estate investment trust is real estate whatever its SIC (reit_evidence)
+DRUG_SIC = {"2833", "2834", "2835", "2836", "8731"}
+FAMILY_VERSION = "f10.family.v4"      # v4 2027-01-02: bought drug royalties filed as loans do not make a bank      # v3 2026-12-22 outside audit: a financial SIC whose balance sheet is funded by its customers' balances is financial (CUSTOMER_FUNDED)   # v2 2026-11-19 WO_UV3: a company whose filings show a real estate investment trust is real estate whatever its SIC (reit_evidence)
 
 PRE_PROFIT_WINDOW, PRE_PROFIT_MIN_LOSS_YEARS = 4, 3
 INSURANCE_RESERVE_SHARE, LENDING_BOOK_SHARE, FUNDING_SHARE, DEPOSITS_SHARE = 0.10, 0.50, 0.50, 0.50
@@ -208,6 +209,9 @@ def family(cf, subs, f, T):
                          leverage=t["liabilities_share"], nondebt=t["nondebt_liabilities_share"])
     out["route"], out["route_evidence"] = route, rwhy
 
+    if route == "financial" and rwhy.startswith("lending book") and str(sic or "") in DRUG_SIC:      # v4
+        out["family"], out["reason"] = "family_not_built", f"SIC {sic}: a drug company whose loans are royalties it bought; no route built"
+        return out
     if cls in ("financial", "operating") and route == "financial":
         out["family"] = "financial"
     elif cls == "financial" and route == "operating":

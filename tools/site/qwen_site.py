@@ -53,6 +53,7 @@ NO_VALUE = {
     "base_year_not_latest_annual": "the latest annual report's figures are not in SEC's company facts yet",
     "profitloss_basis_unverified": "net income basis does not reconcile with filed EPS",
     "nci_dominant": "minority interests take too large a share of income",
+    "outside_owners_dominant": "outside owners hold far more of its businesses than their share of the profit shows",
     "nci_negative_loss_dominant": "pretax income is negative in most years and dominated by negative non-controlling interest allocations (such as tax-equity structures), so a GAAP residual-earnings valuation is not reliable",
     "stopped_trading": "the shares have stopped trading (taken private, delisted or halted), so there is no market price to compare a value with",
     "coe_unavailable": "cost of equity unavailable for the sector",

@@ -1,0 +1,172 @@
+"""decided.v5.11 (2027-01-02): the newest share count by class of stock; stakes outside owners can sell back; bought drug royalties are no bank; spending and
+depreciation under a company's own label; quarters of 16 weeks. Generic canned companies only."""
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parents[1]), str(HERE.parents[1] / "tools" / "paper_books")]
+import decided_value as D  # noqa: E402
+import value_family as VF  # noqa: E402
+from test_audit_v386 import M, _base  # noqa: E402
+from qwen_c.value import facts, ix_figures, ixbrl  # noqa: E402
+
+Q_END, Q_START = "2026-09-30", "2026-07-01"
+CLASS = "us-gaap:StatementClassOfStockAxis"
+
+
+def _count(value, member=None, name="dei:EntityCommonStockSharesOutstanding", start=None, end="2026-10-26", axis=CLASS):
+    return ixbrl.Fact(name, start, end, ((axis, f"x:{member}"),) if member else (), "shares", 0, value, 0, 0, False)
+
+
+def _average(value, member=None):
+    return _count(value, member, "us-gaap:WeightedAverageNumberOfSharesOutstandingBasic", Q_START, Q_END)
+
+
+def _cover(*facts_):
+    return ix_figures.cover_shares(ixbrl.Doc(list(facts_)), Q_END)
+
+
+# ---- the share count ----
+def test_the_classes_on_the_cover_are_added_up_and_proven_by_the_quarters_own_average():
+    got = _cover(_count(60 * M, "CommonClassAMember"), _count(40 * M, "CommonClassBMember"), _average(101 * M))
+    assert got == {"value": 100 * M, "classes": 2, "average": 101 * M}
+    by_class = _cover(_count(60 * M, "CommonClassAMember"), _count(40 * M, "CommonClassBMember"), _average(61 * M, "CommonClassAMember"), _average(40 * M, "CommonClassBMember"))
+    assert by_class["value"] == 100 * M and by_class["average"] == 101 * M
+
+
+def test_a_total_printed_beside_its_classes_is_not_a_class():
+    got = _cover(_count(60 * M, "CommonClassAMember"), _count(40 * M, "CommonClassBMember"), _count(100 * M, "CommonStockMember"), _average(99 * M))
+    assert (got["value"], got["classes"]) == (100 * M, 2)
+    assert _cover(_count(50 * M, "CommonClassAMember"), _count(50 * M, "CommonClassBMember"), _average(100 * M))["value"] == 100 * M      # two equal classes are two
+
+
+def test_votes_or_units_without_a_share_in_the_profits_and_other_registrants_are_not_counted():
+    assert _cover(_count(60 * M, "CommonClassAMember"), _count(40 * M, "CommonClassBMember"), _average(60 * M)) is None                   # the profit is split over class A alone
+    assert _cover(_count(60 * M, "CommonClassAMember"), _count(40 * M, "CommonClassBMember")) is None                                     # nothing to prove it by
+    other = _count(5 * M, "SubsidiaryMember", axis="dei:LegalEntityAxis")
+    assert _cover(_count(60 * M, "CommonClassAMember"), _count(40 * M, "CommonClassBMember"), other, _average(100 * M))["value"] == 100 * M
+    assert _cover(_count(60 * M, "CommonClassAMember"), _count(61 * M, "CommonClassAMember"), _average(60 * M)) is None                   # one class, two counts
+
+
+def test_a_cover_with_one_plain_count_is_read_as_it_is():
+    assert _cover(_count(80 * M), _average(82 * M)) == {"value": 80 * M, "classes": 1, "average": 82 * M}
+
+
+def test_the_events_take_the_covers_sum_only_where_the_feed_has_no_count(monkeypatch):
+    ev = {"found": True, "accn": "a", "end": Q_END, "form": "10-Q", "filed": "2026-10-28", "shares_outstanding": None, "shares_absent": "no cover-page share count in a"}
+    monkeypatch.setattr(D.facts, "fetch", lambda *a, **k: ({}, {}, None))
+    for k in ("disputed_tax", "pension_owed", "outside_owners", "insurers_hold"):
+        monkeypatch.setattr(D.facts, k, lambda *a, **kw: None)
+    monkeypatch.setattr(D.facts, "capital_events", lambda *a, **k: dict(ev))
+    asked = []
+    monkeypatch.setattr(D.ix_figures, "interim_cover", lambda cik, subs, accn, end, online, root: asked.append((accn, end, online)) or {"value": 9 * M, "classes": 2, "average": 9 * M})
+    got = D.code_capital_events("1", None, "2025-12-31", online=True)
+    assert got["shares_outstanding"]["value"] == 9 * M and got["shares_absent"] is None and asked == [("a", Q_END, True)]
+    ev["shares_outstanding"] = {"value": 8 * M}
+    assert D.code_capital_events("1", None, "2025-12-31")["shares_outstanding"] == {"value": 8 * M} and len(asked) == 1
+    ev["shares_outstanding"] = None
+    monkeypatch.setattr(D.ix_figures, "interim_cover", lambda *a, **k: None)
+    assert D.code_capital_events("1", None, "2025-12-31")["shares_absent"] == "no cover-page share count in a"                        # not proven: as before
+
+
+# ---- outside owners ----
+MC = 1000 * M
+
+
+def _owners(put=None, rest=None, nci=0.0, f=None):
+    b = dict(_base(), k0_nci=nci)
+    got = {"redeemable": put and {"value": put, "end": "2026-09-30"}, "ordinary": rest and {"value": rest, "end": "2026-09-30"}}
+    return b, D.outside_owners_charge(f or {}, b, got, 0.085, MC)
+
+
+def test_a_stake_that_can_be_sold_back_costs_at_least_its_filed_balance():
+    b, q = _owners(put=100 * M)
+    assert q["charge"] == 100 * M and not q["dominant"]
+    b, q = _owners(put=100 * M, nci=5 * M)
+    worth = 5 * M * (1 - b["tau"]) / 0.06
+    assert q["worth"] == pytest.approx(worth) and q["charge"] == pytest.approx(100 * M - worth)
+    assert _owners(put=20 * M, nci=5 * M)[1]["charge"] == 0.0                       # the profit taken off is worth more
+    assert _owners(put=9 * M)[1]["charge"] == 0.0                                   # under 1% of the market value
+    assert _owners()[1] is None and D.outside_owners_charge({}, _base(), None, 0.085, MC) is None
+
+
+def test_an_ordinary_stake_is_not_taken_off_but_a_dominant_one_leaves_no_value():
+    assert _owners(rest=200 * M)[1]["charge"] == 0.0 and not _owners(rest=200 * M)[1]["dominant"]
+    assert _owners(rest=250 * M)[1]["dominant"] and _owners(rest=200 * M, put=50 * M)[1]["dominant"]
+    b, q = _owners(rest=300 * M, nci=10 * M)
+    assert not q["dominant"]                                                        # its share of the profit accounts for it
+    series = {"nci_equity": {"values": [{"end": _base()["fy0"], "value": 400 * M}]}}
+    assert _owners(f=series)[1]["dominant"]                                         # a foreign filer: the annual report's own balance
+
+
+def test_the_charge_leaves_the_cash_and_is_recorded():
+    b, q = _owners(put=100 * M)
+    b = dict(b, capital={"market_cap": MC, "price": None, "outside_owners": q})
+    a, rec = D.adjust_base(b, None, 0.0, None)
+    assert a["excess_cash"] == pytest.approx(b["excess_cash"] - 100 * M) and rec["outside_owners"]["charge"] == 100 * M
+
+
+def test_the_balances_of_outside_owners_are_the_newest_filed():
+    at = lambda end, v: {"end": end, "val": v, "filed": "2026-10-28", "form": "10-Q", "accn": "a"}            # noqa: E731
+    cf = {"facts": {"us-gaap": {"RedeemableNoncontrollingInterestEquityCarryingAmount": {"units": {"USD": [at("2025-12-31", 5.0), at(Q_END, 7.0)]}},
+                                "MinorityInterest": {"units": {"USD": [at(Q_END, 3.0)]}}}}}
+    T = datetime(2027, 1, 2, tzinfo=timezone.utc)
+    assert facts.outside_owners(cf, T) == {"redeemable": {"value": 7.0, "end": Q_END}, "ordinary": {"value": 3.0, "end": Q_END}}
+    assert facts.outside_owners({"facts": {"us-gaap": {}}}, T) is None
+
+
+# ---- the route ----
+def test_bought_royalties_filed_as_loans_make_no_bank():
+    lends = lambda sic: VF._route(sic, 0.0, 0.0, 0.87, 0.9, None, None, "operating")                       # noqa: E731
+    assert lends("2834")[0] == "financial" and lends("2834")[1].startswith("lending book")                   # what family() turns away for DRUG_SIC
+    assert "2834" in VF.DRUG_SIC and not {"7389", "6141", "3523"} & VF.DRUG_SIC
+
+
+# ---- own labels ----
+def test_the_wider_words_name_spending_on_plant_and_nothing_else():
+    yes = ("PaymentsToAcquireMachineryAndEquipment", "PaymentsToAcquirePropertyPlantAndEquipmentIncludingSoftware", "PaymentsForSoftware", "PaymentsToAcquireBuildings",
+           "PaymentsToAcquireWaterSystemsUsingCompanyFunds", "ProceedsPaymentsFromCapitalExpenditures", "PaymentsForCapitalExpenditures")
+    no = ("PaymentsToAcquireBusinessesNetOfCashAcquired", "PaymentsToAcquireInvestments", "ProceedsFromSaleOfPropertyPlantAndEquipment", "PaymentsToAcquireNotesReceivable",
+          "PaymentsForProceedsFromOtherInvestingActivities", "ProceedsFromSaleOfMachineryAndEquipment", "CapitalExpendituresIncurredButNotYetPaid")
+    assert all(ix_figures.is_capex_tag(f"x:{n}") for n in yes) and not any(ix_figures.is_capex_tag(f"x:{n}") for n in no)
+
+
+def test_the_names_of_depreciation_and_amortization():
+    yes = ("DepreciationAndIntangibleAssetAmortization", "DepreciationAndAmortization", "DepreciationAndAmortizationExcludingDebtFinancingCostsAndDiscounts",
+           "DepreciationDepletionAndAmortizationIncludingDiscontinuedOperations")
+    no = ("DepreciationAmortizationAndImpairment", "Depreciation", "AmortizationOfFinancingCosts", "AmortizationOfIntangibleAssets", "DepreciationAndAmortizationIncludingDebtCosts")
+    assert all(ix_figures.is_da_tag(f"x:{n}") for n in yes) and not any(ix_figures.is_da_tag(f"x:{n}") for n in no)
+
+
+def _flow(name, value, row, year=2025, neg=False, table=1):
+    return ixbrl.Fact(name, f"{year}-01-01", f"{year}-12-31", (), "USD", -6, value * M, row, table, neg)
+
+
+def _operating(*more, total=100, year=2025):
+    return [_flow("us-gaap:NetIncomeLoss", 60, 1, year), _flow("x:DepreciationAndIntangibleAssetAmortization", 50, 2, year), _flow("us-gaap:IncreaseDecreaseInInventories", 10, 3, year, True), *more,
+            _flow("us-gaap:NetCashProvidedByUsedInOperatingActivities", total, 9, year)]
+
+
+def _read(doc, have=()):
+    out = {"da": {"tags": [], "values": [{"end": e, "value": 1.0, "tag": "Old"} for e in have]}}
+    src = ix_figures.Source(ixbrl.Doc(doc), "acc", "10-K", "2026-02-20", "2025-12-31", "u")
+    return ix_figures.fill_da_line(out, {}, src, 5), out["da"]["values"]
+
+
+def test_the_one_line_of_the_cash_flow_statement_is_read_where_the_section_adds_up():
+    done, vals = _read(_operating() + _operating(year=2024), have=("2014-12-31",))
+    assert done == ["2024-12-31", "2025-12-31"] and [v["value"] for v in vals] == [50 * M, 50 * M]           # the filing's years only
+    assert _read(_operating(total=130))[0] == []                                                             # the lines do not add up
+    assert _read(_operating(_flow("x:DepreciationAndAmortization", 0, 4)))[0] == []                          # two such lines
+    assert _read(_operating(), have=("2025-12-31",))[0] == []                                                # nothing new
+    assert _read(_operating(_flow("us-gaap:AdjustmentsToReconcileNetIncome", 40, 5)))[0] == ["2025-12-31"]   # a subtotal printed inside the section
+
+
+# ---- the calendar ----
+def test_quarters_of_sixteen_weeks_and_a_moved_year_are_quarters():
+    q = facts._quarter
+    assert (q("2026-03-01", "2026-06-20"), q("2026-03-01", "2026-09-12"), q("2026-02-01", "2026-11-07")) == (1, 2, 3)
+    assert q("2026-06-01", "2026-09-30") == 1 and q("2026-01-01", "2026-05-31") is None and q("2026-01-01", "2026-12-31") is None
