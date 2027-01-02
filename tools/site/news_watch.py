@@ -448,7 +448,8 @@ def verdict_moves(standing):
     if at is not None and price and v in ("BUY", "WATCH"):
         by_chance = price / at - 1 if at > 0 else None
         if v == "WATCH":
-            up = None if by_chance is None else max(up, by_chance)
+            low = s.get("stress_value")                   # held by the profit companies this cheap went on to earn: a higher forecast does not move it
+            up = None if by_chance is None or s.get("stress_missing") in G.stress.UNPROVEN or (low is not None and low <= price) else max(up, by_chance)
         else:
             down = max(down, by_chance)
     return {"verdict": v, "up": up, "down": down}

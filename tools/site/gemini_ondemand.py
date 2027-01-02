@@ -72,7 +72,7 @@ import interest_from_filing  # noqa: E402
 import countries  # noqa: E402
 import wide_search  # noqa: E402
 from qwen_c import packet as P, runner, sec_store  # noqa: E402
-from qwen_c.value import desk, distributions, facts as vfacts, inputs as vinputs, ranges, run as vrun  # noqa: E402
+from qwen_c.value import desk, distributions, facts as vfacts, inputs as vinputs, ranges, stress, run as vrun  # noqa: E402
 
 PY = sys.executable
 EFFORT = "high"                       # operator 2026-11-16: thinking effort is not negotiable
@@ -1156,6 +1156,35 @@ def chance_of(row):
     return ranges.chance(dists, price / k), ranges.price_at(dists, BUY_CHANCE) * k
 
 
+def market_middle(stocks):
+    """stress.middle of today's market: the site's own list of stocks and their filed years (no banks, insurers, real estate or biotech, as in the history)."""
+    p = paths.resolve("screener_data_dir") / "fundamentals_history.json"
+    hist = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    hist, rows = hist.get("tickers", hist), []
+    for s in stocks:
+        h = hist.get(s.get("symbol"))
+        if not h or s.get("sector") in ("Financial Services", "Real Estate") or s.get("industry") == "Biotechnology":
+            continue
+        years = [h[y] for y in sorted(h)[-5:]]
+        last = years[-1]
+        debt = last.get("borrowings_total")
+        if debt is None:
+            debt = sum(last.get(k) or 0 for k in ("debt_lt_noncurrent", "debt_current", "short_term_borrowings_separate"))
+        rows.append((s.get("marketCap"), [(y.get("revenue"), y.get("operating_income")) for y in years], debt - (last.get("cash") or 0) - (last.get("st_investments") or 0)))
+    return stress.middle(rows)
+
+
+def stress_of(row, mid):
+    """(what a quoted share is worth at the profit companies this cheap went on to earn, the mean of the two runs; None) or (None, why it was not tested)."""
+    if row.get("family") not in stress.GROUPS:
+        return None, "kind"
+    k, got = quoted_per_filed(row), [stress.value(x.get("stress"), row.get("market_cap_at_publish"), mid) for x in ((row.get("decided") or {}).get("runs") or {}).values()]
+    why = next((w for v, w in got if v is None), None)
+    if not got or why or not k:
+        return None, why or "old"
+    return sum(v for v, _ in got) / len(got) * k, None
+
+
 def verdict(row, ke, prob):
     """(verdict, reason, alpha in points or None) in the quoted unit. A label, paper only."""
     if not row.get("valued"):
@@ -1184,7 +1213,20 @@ def verdict(row, ke, prob):
         why += f"; the value is above the price in {chance:.0%} of similar cases"
         if chance < BUY_CHANCE:
             return "WATCH", why + f" (BUY needs {BUY_CHANCE:.0%} or more)", a
+    low, untested = row.get("stress_value"), row.get("stress_missing")
+    if untested in stress.UNPROVEN:                     # operator 2027-01-02: the top label needs the test passed
+        return "WATCH", why + "; the filed record is too short or has too little profit to test the value at the profit companies this cheap went on to earn (BUY needs it)", a
+    if low is not None:
+        why += f"; at the profit companies this cheap went on to earn a share is worth {low:.2f}"
+        if low <= price:
+            return "WATCH", why + f", not above the price of {price:.2f} (BUY needs it above)", a
     return "BUY", why, a
+
+
+def _stress_moved(row, base):
+    """The stress value moved with the value itself, for the verdicts on other rates (annotations)."""
+    low = row.get("stress_value")
+    return {"stress_value": None if low is None or not row.get("value_base") else low * base / row["value_base"]}
 
 
 def verdict_differs_at_alt_tax_rate(row, ke, prob, v):
@@ -1194,7 +1236,7 @@ def verdict_differs_at_alt_tax_rate(row, ke, prob, v):
     alt = tr.get("value_alt")
     if not alt:
         return None
-    return verdict(dict(row, value_bear=alt["bear"], value_base=alt["base"], value_bull=alt["bull"],
+    return verdict(dict(row, **_stress_moved(row, alt["base"]), value_bear=alt["bear"], value_base=alt["base"], value_bull=alt["bull"],
                         value_per_filed_share=tr["value_per_filed_share_alt"], seed_base=tr["seed_base_alt"],
                         decided={"distributions": tr.get("distributions_alt")}), ke, prob)[0] != v
 
@@ -1211,7 +1253,7 @@ def verdicts_across_rate_band(row, band, prob, v):
     for side in ("low", "high"):
         at = band[f"values_{side}"]
         move = at["base"] / row["value_per_filed_share"]["base"]                      # each run's own value moves with the mean of the two
-        out[side] = verdict(dict(row, value_bear=at["bear"] * k, value_base=at["base"] * k, value_bull=at["bull"] * k, value_per_filed_share=at,
+        out[side] = verdict(dict(row, **_stress_moved(row, at["base"] * k), value_bear=at["bear"] * k, value_base=at["base"] * k, value_bull=at["bull"] * k, value_per_filed_share=at,
                                  seed_base={s: None if v is None else v * move for s, v in (row.get("seed_base") or {}).items()},
                                  decided={"distributions": band.get(f"distributions_{side}")}), band[f"ke_{side}"], prob)[0]
     return out
@@ -1272,8 +1314,12 @@ def build():
     for t, (row, rep) in rows.items():
         jump = share_jump(row, rep, (), before.get(t)) and share_jump(row, rep, split_units(t), before.get(t))          # the record is read only for a jump
         row["share_jump"] = rep["share_jump"] = jump
+    mid, companies = market_middle(s)
     for row, rep in rows.values():
         ke, prob = value_meta(rep) if row.get("valued") else (None, None)
+        low, untested = stress_of(row, mid) if row.get("valued") and row.get("price_at_publish") else (None, None)
+        for d in (row, rep):
+            d.update(stress_value=low, stress_missing=untested)
         v, why, a = verdict(row, ke, prob)
         held, offer = held_back(rep, (quoted.get(rep["ticker"]) or {}).get("marketCap"))
         if held:                                # no verdict where the value misleads (an offer, a separation, debt left out); the value and alpha stay
@@ -1316,10 +1362,12 @@ def build():
           "list_names": listed, "list_covered": covered, "fill_complete": listed is not None and listed > 0 and covered == listed,
           "verdict_rule": f"Expected value = the low, middle and high values weighted 25/50/25; low and high are the 25th and 75th percentiles of the value over what "
                           f"happened to similar companies. BUY: its return over {H_YEARS} years is {BUY_ALPHA_PTS:g} points a year or more above the required return, "
-                          f"in both runs, which lie within 20% of each other, and the value is above the price in {BUY_CHANCE:.0%} or more of the similar cases. "
+                          f"in both runs, which lie within 20% of each other, the value is above the price in {BUY_CHANCE:.0%} or more of the similar cases, and it stays "
+                          "above the price at the profit that companies with this record and this price went on to earn (qwen_c/value/stress.py). "
                           "WATCH: above zero. AVOID: zero or less. NO_CALL: not valued.",
           "note": "Gemini reading of SEC filings in the place of the local model; values per share from code using Gemini's "
                   "choices, where both seeds agree. Paper only, not investment advice.",
+          "market_cheapness": {"middle": mid, "companies": companies},            # what "cheap" is measured against today (stress.middle; few companies: the table's own)
           "tickers": {t: overlay_row(r) for t, (r, _) in sorted(rows.items())}}
     OVERLAY.write_text(json.dumps(ov, indent=1, sort_keys=True), encoding="utf-8")
     print(f"built {len(rows)} names ({ov['valued_count']} valued) {counts}", flush=True)

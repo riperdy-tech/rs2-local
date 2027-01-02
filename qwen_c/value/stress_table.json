@@ -1,0 +1,31 @@
+{
+ "version": "2027-01-02",
+ "source": "SEC company facts, starts 2010 to 2020; scripts/valuation_checks/build_stress_table.py in stocks-workspace",
+ "cases": 6403,
+ "companies": 1070,
+ "terms": [
+  "average margin",
+  "margin now less average",
+  "the same where below",
+  "x growth",
+  "x log sales in $bn",
+  "x commodity",
+  "x z",
+  "x z above 0"
+ ],
+ "coef": [
+  1.20033,
+  0.80251,
+  -0.66577,
+  0.23778,
+  0.03408,
+  -0.1889,
+  -0.68152,
+  0.19516
+ ],
+ "market": {
+  "day": "2027-01-02",
+  "companies": 1214,
+  "middle": -2.9555
+ }
+}
