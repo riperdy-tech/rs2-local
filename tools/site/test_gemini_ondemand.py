@@ -503,3 +503,32 @@ def test_a_dead_workers_number_given_to_another_program_holds_no_lock(tmp_path, 
     assert not G.take_lock()
     os.utime(G.LOCK, (time.time() - 30 * 86400,) * 2)
     assert G.take_lock()
+
+
+def test_the_reader_uses_the_other_claude_account_until_its_time_is_over(tmp_path, monkeypatch):
+    import types
+    for name in ("SITE", "AGY_CWD", "ARM", "GEM_MODEL", "FLOORS", "LOCK", "USAGE", "EFFORT"):
+        monkeypatch.setattr(G, name, getattr(G, name))              # set_arm changes them: restored after the test
+    monkeypatch.setattr(G, "SITE", tmp_path)
+    monkeypatch.setattr(G, "AGY_CWD", tmp_path / "cwd")
+    monkeypatch.setenv("CLAUDE_EXE", str(tmp_path))
+    seen = []
+    monkeypatch.setattr(G.subprocess, "run", lambda *a, **k: seen.append(k["env"]) or types.SimpleNamespace(stdout=""))
+    G._claude(["x"])
+    G.set_arm("sonnet")
+    own = dict(G.FLOORS)
+    assert seen == [None] and G.claude_account() is None             # no file: the computer's own sign-in and the arm's own floors
+
+    def name_it(until):
+        (tmp_path / "claude_account.json").write_text(json.dumps({"folder": ".other", "until": until, "floors": {"claude-5h": 0.4}}), encoding="utf-8")
+    name_it("2999-01-01T00:00:00Z")
+    G._claude(["x"])
+    assert seen[1]["CLAUDE_CONFIG_DIR"] == str(Path.home() / ".other") and seen[1]["CLAUDE_EXE"] == str(tmp_path)
+    G.set_arm("sonnet")
+    assert G.FLOORS == {**own, "claude-5h": 0.4}
+    G.set_arm("gemini")
+    assert "claude-5h" not in G.FLOORS
+    name_it("2000-01-01T00:00:00Z")
+    G._claude(["x"])
+    G.set_arm("sonnet")
+    assert seen[2] is None and G.FLOORS == own                       # its time is over

@@ -165,6 +165,8 @@ def set_arm(arm):
     global ARM, GEM_MODEL, FLOORS, LOCK, USAGE, EFFORT
     ARM, GEM_MODEL, FLOORS = arm, ARMS[arm]["model"], ARMS[arm]["floors"]
     EFFORT = ARMS[arm].get("effort", "high")
+    if "claude-weekly" in FLOORS:
+        FLOORS = {**FLOORS, **(claude_account() or {}).get("floors", {})}
     if arm != "gemini":
         LOCK, USAGE = SITE / f"worker_{arm}.lock", SITE / f"usage_{arm}.jsonl"
     else:
@@ -266,13 +268,26 @@ def _agy(args, stdin=None, timeout=None):
                           cwd=str(AGY_CWD), timeout=timeout)
 
 
+def claude_account(now=None):
+    """The other Claude account this reader uses for a time, or None for the computer's own sign-in. SITE/claude_account.json:
+    {"folder": its sign-in folder under the home folder, "until": a UTC ISO time, "floors": {...} where it is shared with other work}. Operator
+    2027-01-02: two accounts are signed in and either may be used. A folder that is not signed in fails the meter, which alerts as any meter does."""
+    try:
+        a = json.loads((SITE / "claude_account.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    return a if (now or datetime.now(timezone.utc)) < datetime.fromisoformat(a["until"].replace("Z", "+00:00")) else None
+
+
 def _claude(args, stdin=None, timeout=None):
+    account = claude_account()
+    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(Path.home() / account["folder"])} if account else None
     AGY_CWD.mkdir(parents=True, exist_ok=True)
     exe = os.environ.get("CLAUDE_EXE") or shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude.exe")
     if not Path(exe).exists():
         raise RuntimeError(f"claude not found (CLAUDE_EXE, PATH, ~/.local/bin): {exe}")
     return subprocess.run([exe, *args], input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          cwd=str(AGY_CWD), timeout=timeout)
+                          cwd=str(AGY_CWD), timeout=timeout, env=env)
 
 
 def meter_claude():
